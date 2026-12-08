@@ -1,0 +1,349 @@
+import os
+import re
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+os.environ["NO_PROXY"] = "127.0.0.1,localhost"
+os.environ["no_proxy"] = "127.0.0.1,localhost"
+
+import iss  # noqa: E402
+from fake_gitlab import FakeGitLab  # noqa: E402
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    a, b = FakeGitLab(), FakeGitLab()
+    root = tmp_path / "issues"
+    iss.main(["init", str(root)])
+    (root / "iss.yaml").write_text(f"""
+remotes:
+  a: {{url: "{a.url}", token_env: TOK, timeout: 3}}
+  b: {{url: "{b.url}", token_env: TOK, timeout: 3}}
+  hidden: {{url: "http://127.0.0.1:1", token_env: TOK, timeout: 1}}
+""")
+    proj = root / "work" / "example"
+    (proj / "project.yaml").write_text("repos:\n  api: a:group/api\n  infra: b:ops/infra\n")
+    (root / "work" / "second").mkdir()
+    (root / "work" / "second" / "project.yaml").write_text("repos:\n  vpn: hidden:hidden/repo\n")
+    monkeypatch.setenv("TOK", "secret")
+    monkeypatch.setenv("ISS_ROOT", str(root))
+    yield root, a, b
+    a.stop()
+    b.stop()
+
+
+def run(*args):
+    assert iss.main(list(args)) == 0
+
+
+def issue_file(root, repo, iid):
+    return next((root / "work" / "example" / repo).glob(f"{iid}-*.md"))
+
+
+def fm_edit(path, **kw):
+    iss.update_frontmatter(path, kw)
+
+
+def test_full_flow(env, capsys):
+    root, a, b = env
+    a.add_issue("group/api", "Fix login timeout", "Users get logged out.", ["backend", "status::doing"])
+    a.add_issue("group/api", "Old thing", "", ["status::todo"], state="closed")
+    b.add_issue("ops/infra", "Rotate certs", "", ["priority::high"], due="2026-12-20", estimate=7200)
+
+    run("pull")
+    out = capsys.readouterr().out
+    assert "not reachable" in out  # 'off' remote skipped, others fine
+    f1 = issue_file(root, "api", 1)
+    text = f1.read_text()
+    assert "status: doing" in text and "tags: [backend]" in text
+    board = (root / "work" / "BOARD.md").read_text()
+    assert re.search(r"## doing\n\n- \[/\] \[api#1\]\(example/api/1-fix-login-timeout\.md\) Fix login timeout #doing #backend", board)
+    assert "[infra#1](example/infra/1-rotate-certs.md) Rotate certs #backlog !!! [2026-12-20] est:2h" in board
+    assert "Old thing" in board.split("## done")[1]  # recently closed
+    assert (root / "work" / "example" / "INDEX.md").exists()
+    assert (root / ".git").exists()
+
+    # local edits: title + tag in the file, comment
+    text = f1.read_text().replace("title: Fix login timeout", "title: Fix login timeout on mobile")
+    text = text.replace("tags: [backend]", "tags: [backend, mobile]")
+    text += "Looking into it.\n"
+    f1.write_text(text)
+    run("status")
+    assert "modified" in capsys.readouterr().out
+    run("sync", "-r", "a")
+    i = a.issue("group/api", 1)
+    assert i["title"] == "Fix login timeout on mobile"
+    assert "mobile" in i["labels"] and "status::doing" in i["labels"]
+    assert a.project("group/api")["notes"][1][-1]["body"] == "Looking into it."
+    t = f1.read_text()
+    assert "### @me" in t and t.rstrip().endswith("## New comment")  # comment moved into the comments list
+
+
+def test_three_way_merge_and_conflict(env, capsys):
+    root, a, b = env
+    a.add_issue("group/api", "Title", "line1\nline2\nline3", ["x"])
+    run("pull")
+    f = issue_file(root, "api", 1)
+
+    # non-overlapping: they change description line3 + add label; I change line1 + remove label x
+    a.edit("group/api", 1, description="line1\nline2\nline3 remote", labels=["x", "y"])
+    f.write_text(f.read_text().replace("line1", "line1 local").replace("tags: [x]", "tags: []"))
+    run("sync")
+    i = a.issue("group/api", 1)
+    assert i["description"] == "line1 local\nline2\nline3 remote"
+    assert i["labels"] == ["y"]
+
+    # conflicting title edits -> flagged, nothing pushed
+    a.edit("group/api", 1, title="Their title")
+    fm_edit(f, title="My title")
+    capsys.readouterr()
+    run("sync")
+    assert "conflict in title" in capsys.readouterr().out
+    assert a.issue("group/api", 1)["title"] == "Their title"
+    t = f.read_text()
+    assert "conflict:" in t and "GitLab has: Their title" in t
+    run("sync")
+    assert "unresolved conflict" in capsys.readouterr().out
+    # resolve: keep mine, drop conflict key
+    t = re.sub(r"conflict:.*\n", "", t)
+    f.write_text(t)
+    run("sync")
+    assert a.issue("group/api", 1)["title"] == "My title"
+
+    # description conflict -> markers
+    a.edit("group/api", 1, description="line1 local\nline2 THEIRS\nline3 remote")
+    f.write_text(f.read_text().replace("line2", "line2 MINE"))
+    run("sync")
+    t = f.read_text()
+    assert "<<<<<<< local" in t and ">>>>>>> remote" in t
+    assert a.issue("group/api", 1)["description"].count("THEIRS") == 1
+
+
+def test_board_and_todo_edits(env, capsys):
+    root, a, b = env
+    a.add_issue("group/api", "One", "", ["status::todo"])
+    a.add_issue("group/api", "Two", "", [])
+    a.add_issue("group/api", "Three", "", ["status::todo", "front end"])
+    run("pull", "-r", "a")
+    board_p = root / "work" / "BOARD.md"
+    board = board_p.read_text()
+
+    # move "One" under ## doing, give "Two" a tag/priority/date/estimate
+    lines = board.splitlines()
+    one = next(l for l in lines if "One" in l)
+    lines.remove(one)
+    lines.insert(lines.index("## doing") + 1, one)
+    lines = [l.replace("Two #backlog", "Two #backlog #urgent !! [2026-12-24] est:1h30m") for l in lines]
+    board_p.write_text("\n".join(lines) + "\n")
+
+    # TODO: tick off Three, rename it, keep it in my own section
+    three = next(l for l in board.splitlines() if "Three" in l)
+    (root / "work" / "TODO.md").write_text(
+        "# my list\n\n## this week\n" + three.replace("[ ]", "[x]").replace("Three", "Three renamed") +
+        "\n- [ ] personal note, untouched\n")
+    run("sync", "-r", "a")
+    i1, i2, i3 = (a.issue("group/api", n) for n in (1, 2, 3))
+    assert "status::doing" in i1["labels"] and "status::todo" not in i1["labels"]
+    assert set(i2["labels"]) == {"urgent", "priority::medium"}
+    assert i2["due_date"] == "2026-12-24" and i2["time_stats"]["time_estimate"] == 5400
+    assert i3["state"] == "closed" and i3["title"] == "Three renamed"
+    assert "front end" in i3["labels"]  # label with a space survives #front_end round trip
+
+    todo = (root / "work" / "TODO.md").read_text()
+    assert "## this week" in todo and "personal note, untouched" in todo
+    assert "- [x] [api#3](example/api/3-three.md) Three renamed #done #front_end" in todo
+    board = board_p.read_text()
+    assert board.index("One") > board.index("## doing")
+
+    # remote change flows back into the TODO line
+    a.edit("group/api", 3, title="Three, by someone else")
+    run("pull", "-r", "a")
+    assert "Three, by someone else" in (root / "work" / "TODO.md").read_text()
+
+
+def test_new_issue_and_link_rename(env, capsys):
+    root, a, b = env
+    run("new", "work/example/api", "Write docs #docs #doing ! [2026-12-31] est:3h")
+    newf = next((root / "work" / "example" / "api").glob("new-*.md"))
+    board = (root / "work" / "BOARD.md").read_text()
+    line = next(l for l in board.splitlines() if "Write docs" in l)
+    assert "[api#new]" in line
+    (root / "work" / "TODO.md").write_text("# todo\n\n" + line + "\n")
+    run("sync", "-r", "a")
+    i = a.issue("group/api", 1)
+    assert i["title"] == "Write docs"
+    assert set(i["labels"]) == {"docs", "status::doing", "priority::low"}
+    assert i["time_stats"]["time_estimate"] == 3 * 3600 and i["due_date"] == "2026-12-31"
+    assert not newf.exists()
+    assert "[api#1](example/api/1-write-docs.md)" in (root / "work" / "TODO.md").read_text()
+
+
+def test_remote_comment_and_incremental(env, capsys):
+    root, a, b = env
+    a.add_issue("group/api", "Thing")
+    run("pull", "-r", "a")
+    a.comment("group/api", 1, "Any update?")
+    run("pull", "-r", "a")
+    t = issue_file(root, "api", 1).read_text()
+    assert "### @bob" in t and "Any update?" in t
+    # closed issues are listed with an updated_after window, open ones in full
+    assert any("updated_after" in q and q.get("state") == "closed" for _, _, q in a.calls)
+    assert "1 new comment" in capsys.readouterr().out
+
+
+def test_dry_run_changes_nothing(env, capsys):
+    root, a, b = env
+    a.add_issue("group/api", "Thing")
+    run("pull", "-r", "a")
+    f = issue_file(root, "api", 1)
+    fm_edit(f, title="Changed")
+    before = f.read_text()
+    run("sync", "-r", "a", "-n")
+    assert "would push title=Changed" in capsys.readouterr().out
+    assert a.issue("group/api", 1)["title"] == "Thing" and f.read_text() == before
+
+
+def test_bad_file_is_skipped(env, capsys):
+    root, a, b = env
+    a.add_issue("group/api", "Thing")
+    a.add_issue("group/api", "Other")
+    run("pull", "-r", "a")
+    fm_edit(issue_file(root, "api", 1), status="nonsense")
+    fm_edit(issue_file(root, "api", 2), title="Other edited")
+    run("sync", "-r", "a")
+    assert "not in flow" in capsys.readouterr().out
+    assert a.issue("group/api", 2)["title"] == "Other edited"
+
+
+def test_durations():
+    assert iss.parse_dur("1h30m") == 5400
+    assert iss.parse_dur("1d") == 8 * 3600
+    assert iss.parse_dur(2) == 7200
+    assert iss.fmt_dur(5400) == "1h30m"
+    with pytest.raises(ValueError):
+        iss.parse_dur("soon")
+
+
+def test_boards_command_and_custom_labels(env, capsys):
+    root, a, b = env
+    lst = lambda name, pos: {"id": pos, "label": {"name": name}, "position": pos}
+    a.boards[("groups", "group")] = [
+        {"id": 1, "name": "Development", "hide_backlog_list": False, "lists": [lst("In Progress", 1), lst("To Do", 0)]},
+        {"id": 2, "name": "QA", "hide_backlog_list": True, "labels": [{"name": "qa"}],
+         "lists": [lst("QA::Testing", 0), lst("QA::Tested", 1), {"id": 9, "assignee": {"username": "x"}, "position": 2}]},
+    ]
+    run("boards", "group", "-r", "a")
+    out = capsys.readouterr().out
+    assert 'board “Development”' in out and '{name: to_do, label: "To Do"}' in out
+    assert out.index("to_do") < out.index("in_progress")  # board order
+    assert "default_status: open" in out
+    assert '{name: testing, label: "QA::Testing"}' in out and "scope (premium): labels: qa" in out
+    assert "non-label list" in out and "default_status: testing" in out
+    a.boards[("projects", "group/api")] = []
+    run("boards", "group/api", "-r", "a")
+    assert "has no boards" in capsys.readouterr().out
+
+    # use the Development board as the flow (plain labels, Open = no label)
+    (root / "work" / "workspace.yaml").write_text(
+        'flow:\n  - {name: open, label: null}\n  - {name: to_do, label: "To Do"}\n'
+        '  - {name: in_progress, label: "In Progress", mark: "/"}\n  - {name: closed, closed: true}\n'
+        "default_status: open\n")
+    a.add_issue("group/api", "Both lists", "", ["To Do", "In Progress"])  # free tier allows this
+    a.add_issue("group/api", "Unlabelled")
+    run("pull", "-r", "a")
+    out = capsys.readouterr().out
+    assert "has 2 board labels" in out
+    f = issue_file(root, "api", 1)
+    assert "status: in_progress" in f.read_text()  # furthest along the board wins
+    fm_edit(f, status="to_do")
+    fm_edit(issue_file(root, "api", 2), status="in_progress")
+    run("sync", "-r", "a")
+    assert a.issue("group/api", 1)["labels"] == ["To Do"]
+    assert a.issue("group/api", 2)["labels"] == ["In Progress"]
+    fm_edit(f, status="open")
+    run("sync", "-r", "a")
+    assert a.issue("group/api", 1)["labels"] == [] and a.issue("group/api", 1)["state"] == "opened"
+
+
+def test_readonly_remote_never_writes(env, capsys):
+    root, a, b = env
+    cfg = root / "iss.yaml"
+    cfg.write_text(cfg.read_text().replace("timeout: 3}\n  b:", "timeout: 3, readonly: true}\n  b:", 1))
+    assert "readonly" in cfg.read_text()
+    a.add_issue("group/api", "Thing")
+    run("pull", "-r", "a")
+    f = issue_file(root, "api", 1)
+    fm_edit(f, title="Changed")
+    run("new", "work/example/api", "Brand new")
+    run("sync", "-r", "a")
+    out = capsys.readouterr().out
+    assert "read-only" in out
+    assert a.issue("group/api", 1)["title"] == "Thing"
+    assert len(a.project("group/api")["issues"]) == 1
+    assert "Changed" in f.read_text()          # local edit kept, not lost
+    with pytest.raises(iss.ApiError, match="read-only"):
+        iss.GitLab("a", {"url": a.url, "token": "x", "readonly": True}).req("PUT", "/x")
+
+
+def test_token_without_version_access_still_syncs(env, capsys):
+    root, a, b = env
+    a.version_forbidden = True
+    a.add_issue("group/api", "Thing")
+    run("check")
+    assert "✓ a" in capsys.readouterr().out
+    run("pull", "-r", "a")
+    assert issue_file(root, "api", 1).exists()
+
+
+def test_new_keeps_unsynced_board_edits(env, capsys):
+    root, a, b = env
+    a.add_issue("group/api", "Thing")
+    run("pull", "-r", "a")
+    board = root / "work" / "BOARD.md"
+    board.write_text(board.read_text().replace("Thing #backlog", "Thing #backlog !!"))
+    run("new", "work/example/api", "Another")
+    assert "priority: 2" in issue_file(root, "api", 1).read_text()
+    assert "Thing #backlog !!" in board.read_text()
+
+
+def test_comment_on_older_closed_issue_arrives_and_is_reported(env, capsys):
+    root, a, b = env
+    a.add_issue("group/api", "Old closed", state="closed")
+    a.add_issue("group/api", "Newer closed", state="closed")
+    run("pull", "-r", "a")
+    capsys.readouterr()
+    a.comment("group/api", 1, "Late remark")
+    run("pull", "-r", "a")
+    assert "Late remark" in issue_file(root, "api", 1).read_text()
+    assert "1 new comment" in capsys.readouterr().out
+
+
+def test_dry_run_leaves_files_untouched_but_shows_list_edits(env, capsys):
+    root, a, b = env
+    a.add_issue("group/api", "Thing")
+    run("pull", "-r", "a")
+    board = root / "work" / "BOARD.md"
+    board.write_text(board.read_text().replace("Thing #backlog", "Thing #backlog !!"))
+    snap = {p: p.read_bytes() for p in root.rglob("*") if p.is_file() and ".git" not in p.parts}
+    capsys.readouterr()
+    run("sync", "-r", "a", "-n")
+    out = capsys.readouterr().out
+    assert "add_labels=priority::medium" in out
+    assert {p: p.read_bytes() for p in snap} == snap
+    run("sync", "-r", "a")
+    out = capsys.readouterr().out
+    assert out.count("edited on the list") == 1 and a.issue("group/api", 1)["labels"] == ["priority::medium"]
+
+
+def test_bad_token_is_not_called_unreachable(env, capsys):
+    root, a, b = env
+    cfg = root / "iss.yaml"
+    cfg.write_text(cfg.read_text().replace('token_env: TOK, timeout: 3}\n  b:', 'token: wrong, timeout: 3}\n  b:', 1))
+    run("pull")
+    out = capsys.readouterr().out
+    assert "remote a\n  ✗ skipped, token or access problem" in out
+    assert "remote hidden\n  ✗ skipped, not reachable" in out

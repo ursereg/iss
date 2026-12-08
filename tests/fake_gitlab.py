@@ -1,0 +1,192 @@
+"""Minimal in-memory GitLab REST API (just the endpoints iss uses), for tests."""
+import datetime as dt
+import json
+import re
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, unquote, urlsplit
+
+TOKEN = "secret"
+
+
+class FakeGitLab:
+    def __init__(self):
+        self.projects = {}  # path -> {"issues": {iid: dict}, "notes": {iid: [..]}, "next": int}
+        self.clock = dt.datetime(2026, 12, 1, 9, 0, tzinfo=dt.timezone.utc)
+        self.note_id = 1000
+        self.calls = []
+        self.version_forbidden = False  # like a fine-grained token without Metadata
+        self.boards = {}  # ("groups"|"projects", path) -> [board]
+        self.lock = threading.Lock()
+        handler = type("H", (Handler,), {"gl": self})
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def stop(self):
+        self.server.shutdown()
+
+    def tick(self):
+        self.clock += dt.timedelta(seconds=1)
+        return self.clock.strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+    def project(self, path):
+        return self.projects.setdefault(path, {"issues": {}, "notes": {}, "next": 1})
+
+    # helpers for tests (simulate someone else working in GitLab)
+    def add_issue(self, path, title, description="", labels=(), state="opened", due=None, estimate=0):
+        p = self.project(path)
+        iid = p["next"]
+        p["next"] += 1
+        p["issues"][iid] = {
+            "iid": iid, "title": title, "description": description, "state": state,
+            "labels": sorted(labels), "due_date": due, "updated_at": self.tick(),
+            "web_url": f"{self.url}/{path}/-/issues/{iid}", "author": {"username": "alice"},
+            "assignees": [], "milestone": None, "time_stats": {"time_estimate": estimate},
+            "user_notes_count": 0,
+        }
+        p["notes"][iid] = []
+        return p["issues"][iid]
+
+    def edit(self, path, iid, **kw):
+        i = self.project(path)["issues"][iid]
+        i.update(kw)
+        i["updated_at"] = self.tick()
+        return i
+
+    def comment(self, path, iid, body, author="bob"):
+        p = self.project(path)
+        self.note_id += 1
+        p["notes"][iid].append({"id": self.note_id, "body": body, "author": {"username": author},
+                                "created_at": self.tick(), "system": False})
+        p["issues"][iid]["user_notes_count"] += 1  # like gitlab.com: updated_at does NOT change
+
+    def issue(self, path, iid):
+        return self.project(path)["issues"][iid]
+
+
+class Handler(BaseHTTPRequestHandler):
+    gl: FakeGitLab
+
+    def log_message(self, *a):
+        pass
+
+    def send(self, code, obj, headers=None):
+        body = json.dumps(obj).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def body(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        return json.loads(self.rfile.read(n) or b"{}") if n else {}
+
+    def route(self, method):
+        gl = self.gl
+        if self.headers.get("PRIVATE-TOKEN") != TOKEN:
+            return self.send(401, {"message": "401 Unauthorized"})
+        u = urlsplit(self.path)
+        q = {k: v[0] for k, v in parse_qs(u.query).items()}
+        parts = u.path.split("/")[3:]  # after /api/v4
+        gl.calls.append((method, u.path, q))
+        with gl.lock:
+            if parts == ["version"]:
+                if gl.version_forbidden:
+                    return self.send(403, {"message": "403 Forbidden"})
+                return self.send(200, {"version": "17.0.0-fake"})
+            if len(parts) == 3 and parts[2] == "boards":
+                key = (parts[0], unquote(parts[1]))
+                if key not in gl.boards:
+                    return self.send(404, {"message": "404 Group Not Found"})
+                return self.send(200, gl.boards[key])
+            if len(parts) < 3 or parts[0] != "projects" or parts[2] != "issues":
+                return self.send(404, {"message": "404"})
+            proj = gl.project(unquote(parts[1]))
+            rest = parts[3:]
+            if not rest and method == "GET":
+                items = sorted(proj["issues"].values(), key=lambda i: i["iid"])
+                st = q.get("state", "all")
+                if st != "all":
+                    items = [i for i in items if i["state"] == st]
+                if "updated_after" in q:
+                    ua = q["updated_after"]
+                    items = [i for i in items if norm(i["updated_at"]) >= norm(ua)]
+                if "labels" in q:
+                    want = set(q["labels"].split(","))
+                    items = [i for i in items if want <= set(i["labels"])]
+                per, page = int(q.get("per_page", 20)), int(q.get("page", 1))
+                chunk = items[(page - 1) * per: page * per]
+                nxt = str(page + 1) if page * per < len(items) else ""
+                return self.send(200, chunk, {"X-Next-Page": nxt})
+            if not rest and method == "POST":
+                b = self.body()
+                labels = b.get("labels") or []
+                if isinstance(labels, str):
+                    labels = [l for l in labels.split(",") if l]
+                i = gl.add_issue(unquote(parts[1]), b["title"], b.get("description") or "", labels,
+                                 due=b.get("due_date") or None)
+                i["author"] = {"username": "me"}
+                return self.send(201, i)
+            iid = int(rest[0])
+            if iid not in proj["issues"]:
+                return self.send(404, {"message": "404 Issue Not Found"})
+            i = proj["issues"][iid]
+            if len(rest) == 1 and method == "GET":
+                return self.send(200, i)
+            if len(rest) == 1 and method == "PUT":
+                b = self.body()
+                for k in ("title", "description"):
+                    if k in b:
+                        i[k] = b[k]
+                if "due_date" in b:
+                    i["due_date"] = b["due_date"] or None
+                if b.get("state_event") == "close":
+                    i["state"] = "closed"
+                if b.get("state_event") == "reopen":
+                    i["state"] = "opened"
+                labels = set(i["labels"])
+                if "labels" in b:
+                    labels = {l for l in b["labels"].split(",") if l}
+                labels |= {l for l in b.get("add_labels", "").split(",") if l}
+                labels -= {l for l in b.get("remove_labels", "").split(",") if l}
+                i["labels"] = sorted(labels)
+                i["updated_at"] = gl.tick()
+                return self.send(200, i)
+            if rest[1:] == ["time_estimate"] and method == "POST":
+                d = self.body().get("duration") or q.get("duration")
+                secs = sum(int(n) * {"h": 3600, "m": 60, "d": 28800, "w": 144000}[u]
+                           for n, u in re.findall(r"(\d+)([wdhm])", d))
+                i["time_stats"]["time_estimate"] = secs
+                i["updated_at"] = gl.tick()
+                return self.send(201, i["time_stats"])
+            if rest[1:] == ["reset_time_estimate"] and method == "POST":
+                i["time_stats"]["time_estimate"] = 0
+                i["updated_at"] = gl.tick()
+                return self.send(200, i["time_stats"])
+            if rest[1:] == ["notes"] and method == "GET":
+                return self.send(200, proj["notes"][iid], {"X-Next-Page": ""})
+            if rest[1:] == ["notes"] and method == "POST":
+                gl.note_id += 1
+                n = {"id": gl.note_id, "body": self.body()["body"], "author": {"username": "me"},
+                     "created_at": gl.tick(), "system": False}
+                proj["notes"][iid].append(n)
+                i["user_notes_count"] += 1
+                return self.send(201, n)
+            return self.send(404, {"message": "404"})
+
+    def do_GET(self):
+        self.route("GET")
+
+    def do_POST(self):
+        self.route("POST")
+
+    def do_PUT(self):
+        self.route("PUT")
+
+
+def norm(ts):
+    return dt.datetime.fromisoformat(ts.replace("Z", "+00:00"))

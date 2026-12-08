@@ -1,0 +1,1335 @@
+#!/usr/bin/env python3
+"""iss: keep GitLab issues as plain markdown files and sync them when you ask.
+
+Layout (the root is the folder that holds iss.yaml):
+
+    iss.yaml                       GitLab servers ("remotes")
+    <workspace>/workspace.yaml     kanban flow and priority labels
+    <workspace>/BOARD.md           generated board, editable (move lines, edit tags)
+    <workspace>/TODO.md            your own ordered list; issue lines get refreshed
+    <workspace>/<project>/project.yaml   repos: name -> remote:group/path
+    <workspace>/<project>/INDEX.md       generated index
+    <workspace>/<project>/<repo>/<iid>-slug.md   one file per issue
+    .sync/                         last-synced snapshots and sync state (don't edit)
+
+Commands: init, check, status, board, new, pull, sync.  Run `iss <cmd> -h`.
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import requests
+import yaml
+
+CONFIG = "iss.yaml"
+SYNC_DIR = ".sync"
+MARK_COMMENTS = "<!-- iss:comments (read-only, refreshed on sync) -->"
+MARK_NEW = "<!-- iss:new-comment (write below this heading; posted on next sync) -->"
+FIELDS = ["title", "description", "status", "tags", "priority", "due", "estimate"]
+SCALARS = ["title", "status", "priority", "due", "estimate"]
+
+DEFAULT_FLOW = [
+    {"name": "backlog"}, {"name": "todo"}, {"name": "doing", "mark": "/"},
+    {"name": "on_hold"}, {"name": "testing", "mark": "/"}, {"name": "tested"},
+    {"name": "done", "closed": True},
+]
+DEFAULT_PRIORITY = {1: "priority::low", 2: "priority::medium", 3: "priority::high"}
+
+
+class Unreachable(Exception):
+    """The GitLab server can't be reached (VPN down, timeout...)."""
+
+
+class ApiError(Exception):
+    def __init__(self, msg, status=None):
+        super().__init__(msg)
+        self.status = status
+
+
+class UserError(Exception):
+    pass
+
+
+# --------------------------------------------------------------------------- utils
+
+UNITS = {"w": 5 * 8 * 3600, "d": 8 * 3600, "h": 3600, "m": 60}  # GitLab: 1d = 8h, 1w = 5d
+
+
+def parse_dur(v) -> int:
+    if v in (None, "", 0):
+        return 0
+    if isinstance(v, (int, float)):
+        return int(v * 3600)  # bare number = hours
+    s = str(v).strip().replace(" ", "")
+    if not re.fullmatch(r"(\d+(\.\d+)?[wdhm])+", s):
+        raise ValueError(f"bad estimate {v!r} (use e.g. 3h, 1h30m, 2d)")
+    return int(sum(float(n) * UNITS[u] for n, u in re.findall(r"(\d+(?:\.\d+)?)([wdhm])", s)))
+
+
+def fmt_dur(sec) -> str | None:
+    if not sec:
+        return None
+    h, rem = divmod(int(sec), 3600)
+    m = rem // 60
+    return (f"{h}h" if h else "") + (f"{m}m" if m else "") or "0m"
+
+
+def norm_text(s) -> str:
+    return (s or "").replace("\r\n", "\n").strip()
+
+
+def norm_due(v):
+    if v in (None, ""):
+        return None
+    if isinstance(v, (dt.date, dt.datetime)):
+        return v.strftime("%Y-%m-%d")
+    s = str(v).strip()
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", s):
+        raise ValueError(f"bad due date {v!r} (use YYYY-MM-DD)")
+    return s
+
+
+def norm_tags(v) -> list[str]:
+    if v in (None, ""):
+        return []
+    if isinstance(v, str):
+        v = v.split(",")
+    return sorted({str(t).strip().lstrip("#") for t in v if str(t).strip()})
+
+
+def slug(s: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-")[:50] or "issue"
+
+
+def tagify(label: str) -> str:
+    return label.replace(" ", "_")
+
+
+def rel(path: Path, start: Path) -> str:
+    return Path(os.path.relpath(path, start)).as_posix()
+
+
+def write_if_changed(path: Path, text: str) -> bool:
+    if path.exists() and path.read_text(encoding="utf-8") == text:
+        return False
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    return True
+
+
+def load_yaml(path: Path) -> dict:
+    return yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+
+
+# --------------------------------------------------------------------------- config model
+
+@dataclass
+class Column:
+    name: str
+    label: str | None
+    closed: bool
+    mark: str  # ' ', '/', 'x'
+
+
+class Flow:
+    def __init__(self, cfg: dict):
+        self.cols: list[Column] = []
+        for c in cfg.get("flow") or DEFAULT_FLOW:
+            if isinstance(c, str):
+                c = {"name": c}
+            closed = bool(c.get("closed"))
+            label = c["label"] if "label" in c else (None if closed else f"status::{c['name']}")
+            mark = "x" if closed else (c.get("mark") or " ")
+            self.cols.append(Column(c["name"], label, closed, mark))
+        if not any(c.closed for c in self.cols):
+            self.cols.append(Column("done", None, True, "x"))
+        self.by_name = {c.name: c for c in self.cols}
+        self.by_label = {c.label: c for c in self.cols if c.label}
+        self.labels = set(self.by_label)
+        self.default = cfg.get("default_status") or next(c.name for c in self.cols if not c.closed)
+        if self.default not in self.by_name:
+            raise UserError(f"default_status {self.default!r} is not in the flow")
+        self.first_closed = next(c.name for c in self.cols if c.closed)
+        self.first_doing = next((c.name for c in self.cols if c.mark == "/"), self.default)
+
+    def status_of(self, state: str, labels) -> str:
+        # several board labels (free tier doesn't stop that): take the one furthest along the flow
+        cols = sorted((self.by_label[l] for l in labels if l in self.by_label), key=self.cols.index, reverse=True)
+        if state == "closed":
+            return next((c.name for c in cols if c.closed), self.first_closed)
+        return next((c.name for c in cols if not c.closed), self.default)
+
+    def mark(self, status: str) -> str:
+        c = self.by_name.get(status)
+        return c.mark if c else " "
+
+    def status_from_mark(self, mark: str, current: str) -> str:
+        cur = self.by_name.get(current) or self.by_name[self.default]
+        if mark.lower() == "x":
+            return current if cur.closed else self.first_closed
+        if mark == "/":
+            return current if cur.mark == "/" else self.first_doing
+        return current if cur.mark == " " else self.default
+
+
+class Priority:
+    def __init__(self, cfg):
+        raw = cfg.get("priority") or DEFAULT_PRIORITY
+        self.label = {int(k): v for k, v in raw.items()}
+        self.rev = {v: k for k, v in self.label.items()}
+
+
+@dataclass
+class Repo:
+    ws: "Workspace"
+    project: str
+    name: str
+    remote: str
+    path: str
+    query: dict
+
+    @property
+    def dir(self) -> Path:
+        return self.ws.dir / self.project / self.name
+
+    @property
+    def key(self) -> str:
+        return f"{self.ws.name}/{self.project}/{self.name}"
+
+    @property
+    def ref(self) -> str:
+        return f"{self.remote}:{self.path}"
+
+
+@dataclass
+class Workspace:
+    name: str
+    dir: Path
+    flow: Flow
+    prio: Priority
+    closed_days: int
+    repos: list[Repo] = field(default_factory=list)
+    projects: list[str] = field(default_factory=list)
+    # dry run: list edits held in memory instead of written to the issue files
+    pending: dict[Path, dict] = field(default_factory=dict)
+
+
+class Root:
+    def __init__(self, path: Path):
+        self.dir = path
+        self.cfg = load_yaml(path / CONFIG)
+        self.remotes = self.cfg.get("remotes") or {}
+        for k in self.remotes:
+            if not isinstance(k, str):
+                raise UserError(f"{CONFIG}: remote name {k!r} is read by YAML as a non-string "
+                                "(on/off/yes/no/numbers); quote it or pick another name")
+        self.sync = path / SYNC_DIR
+        self.state_file = self.sync / "state.json"
+        self.state = json.loads(self.state_file.read_text()) if self.state_file.exists() else {}
+        self.state.setdefault("repos", {})
+        self.state.setdefault("rendered", {})
+        self.workspaces: dict[str, Workspace] = {}
+        default_days = (self.cfg.get("defaults") or {}).get("closed_days", 30)
+        for wsfile in sorted(path.glob("*/workspace.yaml")):
+            wcfg = load_yaml(wsfile)
+            ws = Workspace(wsfile.parent.name, wsfile.parent, Flow(wcfg), Priority(wcfg),
+                           int(wcfg.get("closed_days", default_days)))
+            for pfile in sorted(ws.dir.glob("*/project.yaml")):
+                ws.projects.append(pfile.parent.name)
+                for rname, spec in (load_yaml(pfile).get("repos") or {}).items():
+                    if isinstance(spec, str):
+                        remote, _, rpath = spec.partition(":")
+                        spec = {"remote": remote, "path": rpath}
+                    if spec.get("remote") not in self.remotes:
+                        raise UserError(f"{pfile}: repo {rname}: unknown remote {spec.get('remote')!r}")
+                    ws.repos.append(Repo(ws, pfile.parent.name, rname, spec["remote"], spec["path"],
+                                         spec.get("query") or {}))
+            self.workspaces[ws.name] = ws
+
+    def select(self, names) -> list[Workspace]:
+        if not names:
+            return list(self.workspaces.values())
+        bad = [n for n in names if n not in self.workspaces]
+        if bad:
+            raise UserError(f"unknown workspace(s): {', '.join(bad)}; have: {', '.join(self.workspaces)}")
+        return [self.workspaces[n] for n in names]
+
+    def key(self, path: Path) -> str:
+        return rel(path.resolve(), self.dir.resolve())
+
+    def base_dir(self, repo: Repo) -> Path:
+        return self.sync / "base" / repo.key
+
+    def save_state(self):
+        self.sync.mkdir(parents=True, exist_ok=True)
+        self.state_file.write_text(json.dumps(self.state, indent=1, sort_keys=True))
+
+
+def find_root() -> Path:
+    if os.environ.get("ISS_ROOT"):
+        return Path(os.environ["ISS_ROOT"]).expanduser()
+    p = Path.cwd()
+    for d in [p, *p.parents]:
+        if (d / CONFIG).exists():
+            return d
+    raise UserError(f"no {CONFIG} found here or above (run `iss init`, or set ISS_ROOT)")
+
+
+# --------------------------------------------------------------------------- GitLab client
+
+class GitLab:
+    def __init__(self, name: str, cfg: dict):
+        self.name = name
+        self.url = cfg["url"].rstrip("/")
+        self.timeout = cfg.get("timeout", 10)
+        self.cfg = cfg
+        self.readonly = bool(cfg.get("readonly"))
+        self.s = requests.Session()
+        self._token = None
+
+    def token(self) -> str:
+        if self._token is None:
+            c = self.cfg
+            if c.get("token_env"):
+                self._token = os.environ.get(c["token_env"]) or ""
+                if not self._token:
+                    raise ApiError(f"environment variable {c['token_env']} is not set")
+            elif c.get("token_cmd"):
+                r = subprocess.run(c["token_cmd"], shell=True, capture_output=True, text=True)
+                if r.returncode:
+                    raise ApiError(f"token_cmd failed: {r.stderr.strip()}")
+                self._token = r.stdout.strip().splitlines()[0] if r.stdout.strip() else ""
+            else:
+                self._token = c.get("token", "")
+        return self._token
+
+    def req(self, method, path, **kw):
+        if self.readonly and method != "GET":
+            raise ApiError(f"{self.name}: read-only remote, refusing {method} {path}")
+        url = f"{self.url}/api/v4{path}"
+        try:
+            r = self.s.request(method, url, timeout=self.timeout,
+                               headers={"PRIVATE-TOKEN": self.token()}, **kw)
+        except requests.RequestException as e:
+            raise Unreachable(f"{self.name}: {e.__class__.__name__}: {e}") from None
+        if r.status_code >= 400:
+            raise ApiError(f"{self.name}: {method} {path} -> {r.status_code} {r.text[:200]}", r.status_code)
+        return r
+
+    @staticmethod
+    def pid(path):
+        return requests.utils.quote(path, safe="")
+
+    def check(self):
+        """Reachable and token accepted. A 403 still proves both: fine-grained tokens
+        often can't read /version (it needs the instance-level Metadata permission)."""
+        try:
+            return self.req("GET", "/version").json()
+        except ApiError as e:
+            if e.status == 403:
+                return {"version": "? (token can't read /version; that's fine)"}
+            raise
+
+    def pages(self, path, params):
+        params = dict(params, per_page=100, page=1)
+        while True:
+            r = self.req("GET", path, params=params)
+            yield from r.json()
+            nxt = r.headers.get("X-Next-Page")
+            if not nxt:
+                return
+            params["page"] = int(nxt)
+
+    def issues(self, proj, **params):
+        return list(self.pages(f"/projects/{self.pid(proj)}/issues", params))
+
+    def issue(self, proj, iid):
+        return self.req("GET", f"/projects/{self.pid(proj)}/issues/{iid}").json()
+
+    def update(self, proj, iid, data):
+        return self.req("PUT", f"/projects/{self.pid(proj)}/issues/{iid}", json=data).json()
+
+    def create(self, proj, data):
+        return self.req("POST", f"/projects/{self.pid(proj)}/issues", json=data).json()
+
+    def set_estimate(self, proj, iid, secs):
+        base = f"/projects/{self.pid(proj)}/issues/{iid}"
+        if secs:
+            self.req("POST", f"{base}/time_estimate", json={"duration": fmt_dur(secs)})
+        else:
+            self.req("POST", f"{base}/reset_time_estimate")
+
+    def notes(self, proj, iid):
+        out = self.pages(f"/projects/{self.pid(proj)}/issues/{iid}/notes",
+                         {"sort": "asc", "order_by": "created_at"})
+        return [{"id": n["id"], "author": (n.get("author") or {}).get("username", "?"),
+                 "created": n.get("created_at", ""), "body": norm_text(n.get("body"))}
+                for n in out if not n.get("system")]
+
+    def add_note(self, proj, iid, body):
+        self.req("POST", f"/projects/{self.pid(proj)}/issues/{iid}/notes", json={"body": body})
+
+    def boards(self, path):
+        """Boards of a group, or of a project if `path` is not a group."""
+        try:
+            return "group", self.req("GET", f"/groups/{self.pid(path)}/boards").json()
+        except ApiError as e:
+            if "-> 404" not in str(e):
+                raise
+        return "project", self.req("GET", f"/projects/{self.pid(path)}/boards").json()
+
+
+# --------------------------------------------------------------------------- records
+
+def from_remote(js: dict, ws: Workspace) -> dict:
+    labels = js.get("labels") or []
+    return {
+        "title": js.get("title") or "",
+        "description": norm_text(js.get("description")),
+        "status": ws.flow.status_of(js.get("state", "opened"), labels),
+        "tags": sorted(l for l in labels if l not in ws.flow.labels and l not in ws.prio.rev),
+        "priority": max([ws.prio.rev[l] for l in labels if l in ws.prio.rev], default=0),
+        "due": js.get("due_date") or None,
+        "estimate": int((js.get("time_stats") or {}).get("time_estimate") or 0),
+        "meta": {
+            "iid": js["iid"],
+            "url": js.get("web_url"),
+            "author": (js.get("author") or {}).get("username"),
+            "assignees": [a.get("username") for a in js.get("assignees") or []],
+            "milestone": (js.get("milestone") or {}).get("title"),
+            "updated": js.get("updated_at"),
+            "notes_count": js.get("user_notes_count"),
+            "labels_raw": labels,
+        },
+    }
+
+
+@dataclass
+class Local:
+    path: Path
+    rec: dict | None
+    meta: dict
+    new_comment: str
+    conflict: dict | None
+    error: str | None = None
+
+
+def split_file(text: str):
+    if not text.startswith("---\n"):
+        raise ValueError("missing front matter (file must start with ---)")
+    end = text.find("\n---\n", 4)
+    if end < 0:
+        if text.rstrip().endswith("\n---"):
+            end = len(text.rstrip()) - 4
+        else:
+            raise ValueError("front matter is not closed with ---")
+    fm = yaml.safe_load(text[4:end]) or {}
+    body = text[end + 5:]
+    return fm, body
+
+
+def parse_body(body: str):
+    desc, comments, new = body, "", ""
+    if MARK_NEW in desc:
+        desc, new = desc.split(MARK_NEW, 1)
+        new = re.sub(r"^\s*## New comment[ \t]*\n?", "", new, count=1)
+    if MARK_COMMENTS in desc:
+        desc, comments = desc.split(MARK_COMMENTS, 1)
+    return norm_text(desc), norm_text(new)
+
+
+def read_local(path: Path, ws: Workspace) -> Local:
+    try:
+        fm, body = split_file(path.read_text(encoding="utf-8"))
+        fm.update(ws.pending.get(path.resolve(), {}))
+        desc, new = parse_body(body)
+        status = str(fm.get("status") or ws.flow.default)
+        if status not in ws.flow.by_name:
+            raise ValueError(f"status {status!r} not in flow ({', '.join(ws.flow.by_name)})")
+        pr = fm.get("priority") or 0
+        if isinstance(pr, str):
+            pr = len(pr) if set(pr) == {"!"} else int(pr)
+        rec = {
+            "title": str(fm.get("title") or "").strip(),
+            "description": desc,
+            "status": status,
+            "tags": norm_tags(fm.get("tags")),
+            "priority": max(0, min(3, int(pr))),
+            "due": norm_due(fm.get("due")),
+            "estimate": parse_dur(fm.get("estimate")),
+        }
+        if not rec["title"]:
+            raise ValueError("title is empty")
+        meta = {k: fm.get(k) for k in ("iid", "url", "author", "assignees", "milestone", "updated")}
+        return Local(path, rec, meta, new, fm.get("conflict") or None)
+    except Exception as e:  # noqa: BLE001 - report and skip the file
+        return Local(path, None, {}, "", None, f"{path.name}: {e}")
+
+
+def render_issue(rec: dict, meta: dict, repo: Repo, notes: list, new_comment="", conflict=None) -> str:
+    fm = {}
+    if meta.get("iid") is not None:
+        fm["iid"] = meta["iid"]
+    fm["repo"] = repo.ref
+    fm["title"] = rec["title"]
+    fm["status"] = rec["status"]
+    fm["tags"] = rec["tags"]
+    fm["priority"] = rec["priority"]
+    fm["due"] = rec["due"]
+    fm["estimate"] = fmt_dur(rec["estimate"])
+    if conflict:
+        fm["conflict"] = conflict
+    for k in ("url", "author", "assignees", "milestone", "updated"):
+        if meta.get(k) not in (None, [], ""):
+            fm[k] = meta[k]
+    head = yaml.safe_dump(fm, sort_keys=False, allow_unicode=True, default_flow_style=None, width=1000)
+    out = f"---\n{head}---\n\n{rec['description']}\n\n{MARK_COMMENTS}\n## Comments\n"
+    for n in notes:
+        when = n["created"][:16].replace("T", " ")
+        out += f"\n### @{n['author']} · {when}\n\n{n['body']}\n"
+    if not notes:
+        out += "\n_none_\n"
+    out += f"\n{MARK_NEW}\n## New comment\n\n"
+    if new_comment:
+        out += new_comment + "\n"
+    return out
+
+
+def load_base(root: Root, repo: Repo) -> dict[int, dict]:
+    d = root.base_dir(repo)
+    return {int(p.stem): json.loads(p.read_text()) for p in d.glob("*.json")} if d.exists() else {}
+
+
+def save_base(root: Root, repo: Repo, rec: dict, notes: list):
+    d = root.base_dir(repo)
+    d.mkdir(parents=True, exist_ok=True)
+    (d / f"{rec['meta']['iid']}.json").write_text(json.dumps(dict(rec, notes=notes), indent=1, sort_keys=True))
+
+
+def load_locals(repo: Repo):
+    by_iid: dict[int, Local] = {}
+    new: list[Local] = []
+    errors: list[str] = []
+    if not repo.dir.exists():
+        return by_iid, new, errors
+    for p in sorted(repo.dir.glob("*.md")):
+        L = read_local(p, repo.ws)
+        if L.error:
+            errors.append(L.error)
+            continue
+        iid = L.meta.get("iid")
+        if iid in (None, ""):
+            new.append(L)
+        elif int(iid) in by_iid:
+            errors.append(f"{p.name}: duplicate iid {iid} (also in {by_iid[int(iid)].path.name})")
+        else:
+            by_iid[int(iid)] = L
+    return by_iid, new, errors
+
+
+def changed_fields(a: dict, b: dict | None) -> list[str]:
+    b = b or {}
+    return [f for f in FIELDS if a.get(f) != b.get(f)]
+
+
+def has_markers(text: str) -> bool:
+    return bool(re.search(r"^(<{7}|>{7})( |$)", text, re.M))
+
+
+# --------------------------------------------------------------------------- merge
+
+def merge3(b, l, r):
+    if l == r or l == b:
+        return r, False
+    if r == b:
+        return l, False
+    return l, True
+
+
+def merge_text(b, l, r):
+    b, l, r = b or "", l or "", r or ""
+    if l == r or l == b:
+        return r, False
+    if r == b:
+        return l, False
+    if shutil.which("git"):
+        with tempfile.TemporaryDirectory() as td:
+            paths = []
+            for name, txt in (("local", l), ("base", b), ("remote", r)):
+                p = Path(td, name)
+                p.write_text(txt + "\n")
+                paths.append(str(p))
+            res = subprocess.run(["git", "merge-file", "-p", "-L", "local", "-L", "base", "-L", "remote", *paths],
+                                 capture_output=True, text=True)
+            if res.returncode >= 0:
+                return norm_text(res.stdout), res.returncode > 0
+    return f"<<<<<<< local\n{l}\n=======\n{r}\n>>>>>>> remote", True
+
+
+def merge(b: dict, l: dict, r: dict):
+    out, conflicts = {}, {}
+    for f in SCALARS:
+        v, c = merge3(b.get(f), l[f], r[f])
+        out[f] = v
+        if c:
+            conflicts[f] = f"GitLab has: {fmt_dur(r[f]) if f == 'estimate' else r[f]}"
+    bt, lt, rt = set(b.get("tags", [])), set(l["tags"]), set(r["tags"])
+    out["tags"] = sorted((rt - (bt - lt)) | (lt - bt))
+    out["description"], c = merge_text(b.get("description"), l["description"], r["description"])
+    if c:
+        conflicts["description"] = "resolve the <<<<<<< markers in the body"
+    return out, conflicts
+
+
+# --------------------------------------------------------------------------- push
+
+def push_payload(merged: dict, remote: dict, ws: Workspace):
+    data: dict = {}
+    add, remove = set(), set()
+    raw = set(remote["meta"].get("labels_raw") or [])
+    if merged["title"] != remote["title"]:
+        data["title"] = merged["title"]
+    if merged["description"] != remote["description"]:
+        data["description"] = merged["description"]
+    if merged["status"] != remote["status"]:
+        new, old = ws.flow.by_name[merged["status"]], ws.flow.by_name[remote["status"]]
+        if new.closed != old.closed:
+            data["state_event"] = "close" if new.closed else "reopen"
+        remove |= raw & ws.flow.labels
+        if new.label:
+            add.add(new.label)
+    add |= set(merged["tags"]) - set(remote["tags"])
+    remove |= set(remote["tags"]) - set(merged["tags"])
+    if merged["priority"] != remote["priority"]:
+        remove |= raw & set(ws.prio.rev)
+        if merged["priority"]:
+            add.add(ws.prio.label[merged["priority"]])
+    if merged["due"] != remote["due"]:
+        data["due_date"] = merged["due"] or ""
+    remove -= add
+    if add:
+        data["add_labels"] = ",".join(sorted(add))
+    if remove:
+        data["remove_labels"] = ",".join(sorted(remove))
+    return data, merged["estimate"] != remote["estimate"]
+
+
+def describe_payload(data: dict, est: bool, merged: dict) -> str:
+    parts = [f"{k}={'…' if k == 'description' else v}" for k, v in data.items()]
+    if est:
+        parts.append(f"estimate={fmt_dur(merged['estimate']) or 'none'}")
+    return ", ".join(parts)
+
+
+# --------------------------------------------------------------------------- sync
+
+class Report:
+    def __init__(self):
+        self.lines: list[tuple[str, str]] = []
+
+    def add(self, where, msg):
+        self.lines.append((where, msg))
+
+    def show(self):
+        if not self.lines:
+            print("nothing to do")
+        cur = None
+        for where, msg in self.lines:
+            if where != cur:
+                print(f"\n{where}")
+                cur = where
+            print(f"  {msg}")
+
+
+def sync_repo(root: Root, gl: GitLab, repo: Repo, push: bool, dry: bool, rep: Report, renames: dict):
+    ws = repo.ws
+    st = root.state["repos"].setdefault(repo.key, {})
+    last = st.get("last_sync")
+    locals_, new_locals, errors = load_locals(repo)
+    for e in errors:
+        rep.add(repo.key, f"skipped (can't read) {e}")
+    bases = load_base(root, repo)
+
+    fetched: dict[int, dict] = {}
+    for js in gl.issues(repo.path, state="opened", **repo.query):
+        fetched[js["iid"]] = js
+    # Closed issues: the closed_days window, re-listed every time (a new comment doesn't change
+    # updated_at, only user_notes_count), widened to the last sync if that's older.
+    since = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=ws.closed_days)).isoformat()
+    if last and last < since:
+        since = last
+    extra = gl.issues(repo.path, state="closed", updated_after=since, **repo.query)
+    for js in extra:
+        fetched[js["iid"]] = js
+    max_upd = max([js["updated_at"] for js in fetched.values()] + ([last] if last else []), default=None)
+
+    for iid, L in locals_.items():
+        if iid not in fetched and (iid not in bases or changed_fields(L.rec, bases[iid]) or L.new_comment):
+            try:
+                fetched[iid] = gl.issue(repo.path, iid)
+            except ApiError as e:
+                rep.add(repo.key, f"#{iid}: can't fetch from GitLab ({e}); left alone")
+
+    for iid in sorted(fetched):
+        sync_issue(root, gl, repo, fetched[iid], locals_.get(iid), bases.get(iid), push, dry, rep)
+
+    for L in new_locals:
+        if not push:
+            rep.add(repo.key, f"{L.path.name}: new, will be created on `iss sync`")
+            continue
+        if dry:
+            rep.add(repo.key, f"{L.path.name}: would create “{L.rec['title']}”")
+            continue
+        create_issue(root, gl, repo, L, rep, renames)
+
+    if not dry and max_upd:
+        st["last_sync"] = max_upd
+
+
+def sync_issue(root, gl, repo, js, L: Local | None, B: dict | None, push, dry, rep):
+    ws = repo.ws
+    R = from_remote(js, ws)
+    iid = R["meta"]["iid"]
+    where = repo.key
+    # a new comment does not change updated_at on gitlab.com, so compare the count too
+    if (B and B["meta"].get("updated") == R["meta"]["updated"]
+            and B["meta"].get("notes_count") == R["meta"]["notes_count"]):
+        notes = B.get("notes", [])
+    else:
+        notes = gl.notes(repo.path, iid)
+    path = L.path if L else repo.dir / f"{iid}-{slug(R['title'])}.md"
+    n_new = len(notes) - len(B.get("notes", [])) if B else 0
+    new_notes = f"{n_new} new comment{'s' if n_new != 1 else ''}" if n_new > 0 else ""
+    several = [l for l in R["meta"]["labels_raw"] if l in ws.flow.labels]
+    if len(several) > 1:
+        rep.add(where, f"#{iid}: has {len(several)} board labels ({', '.join(several)}); treated as "
+                       f"“{R['status']}”, the others go when you next change its status")
+
+    if L is None:
+        if dry:
+            rep.add(where, f"#{iid}: would download “{R['title']}”")
+            return
+        write_if_changed(path, render_issue(R, R["meta"], repo, notes))
+        save_base(root, repo, R, notes)
+        if not B or changed_fields(R, B):
+            rep.add(where, f"#{iid}: ↓ {'new' if not B else 'restored'} “{R['title']}”")
+        elif new_notes:
+            rep.add(where, f"#{iid}: ↓ {new_notes}")
+        return
+
+    if L.conflict or has_markers(L.rec["description"]):
+        rep.add(where, f"#{iid}: ⚠ unresolved conflict in {path.name}; fix it and remove the `conflict:` key")
+        return
+
+    base = B or {}
+    merged, conflicts = merge(base, L.rec, R)
+    remote_changed = [f for f in changed_fields(R, base)] if B else []
+    local_changed = changed_fields(L.rec, B) if B else changed_fields(L.rec, R)
+
+    if conflicts:
+        rep.add(where, f"#{iid}: ⚠ conflict in {', '.join(conflicts)}, edited on both sides; see {path.name}")
+        if not dry:
+            write_if_changed(path, render_issue(merged, R["meta"], repo, notes, L.new_comment, conflicts))
+            save_base(root, repo, R, notes)
+        return
+
+    data, est = push_payload(merged, R, ws)
+    if push and (data or est or L.new_comment):
+        what = describe_payload(data, est, merged)
+        if L.new_comment:
+            what = (what + ", " if what else "") + "comment"
+        if dry:
+            rep.add(where, f"#{iid}: would push {what}")
+            return
+        if data:
+            gl.update(repo.path, iid, data)
+        if est:
+            gl.set_estimate(repo.path, iid, merged["estimate"])
+        if L.new_comment:
+            gl.add_note(repo.path, iid, L.new_comment)
+        R = from_remote(gl.issue(repo.path, iid), ws)
+        notes = gl.notes(repo.path, iid)
+        write_if_changed(path, render_issue(R, R["meta"], repo, notes))
+        save_base(root, repo, R, notes)
+        rep.add(where, f"#{iid}: ↑ {what}")
+        if remote_changed or new_notes:
+            rep.add(where, f"#{iid}: ↓ merged remote change in {', '.join(remote_changed + [new_notes] if new_notes else remote_changed)}")
+        return
+
+    down = remote_changed + ([new_notes] if new_notes else [])
+    if dry:
+        if down:
+            rep.add(where, f"#{iid}: would merge remote change in {', '.join(down)}")
+        return
+    meta = dict(R["meta"])
+    write_if_changed(path, render_issue(merged, meta, repo, notes, L.new_comment))
+    save_base(root, repo, R, notes)
+    if down:
+        rep.add(where, f"#{iid}: ↓ {', '.join(down)}")
+    if local_changed and not push:
+        rep.add(where, f"#{iid}: local change in {', '.join(local_changed)} (push with `iss sync`)")
+
+
+def create_issue(root, gl, repo, L: Local, rep, renames):
+    ws, rec = repo.ws, L.rec
+    labels = list(rec["tags"])
+    col = ws.flow.by_name[rec["status"]]
+    if col.label:
+        labels.append(col.label)
+    if rec["priority"]:
+        labels.append(ws.prio.label[rec["priority"]])
+    data = {"title": rec["title"], "description": rec["description"], "labels": ",".join(labels)}
+    if rec["due"]:
+        data["due_date"] = rec["due"]
+    js = gl.create(repo.path, data)
+    iid = js["iid"]
+    if col.closed:
+        gl.update(repo.path, iid, {"state_event": "close"})
+    if rec["estimate"]:
+        gl.set_estimate(repo.path, iid, rec["estimate"])
+    if L.new_comment:
+        gl.add_note(repo.path, iid, L.new_comment)
+    R = from_remote(gl.issue(repo.path, iid), ws)
+    notes = gl.notes(repo.path, iid)
+    new_path = repo.dir / f"{iid}-{slug(R['title'])}.md"
+    write_if_changed(new_path, render_issue(R, R["meta"], repo, notes))
+    save_base(root, repo, R, notes)
+    if new_path != L.path:
+        renames[root.key(L.path)] = root.key(new_path)
+        L.path.unlink()
+    rep.add(repo.key, f"#{iid}: ↑ created “{R['title']}” ({L.path.name} → {new_path.name})")
+
+
+# --------------------------------------------------------------------------- board / todo / index
+
+LINE_RE = re.compile(r"^(\s*)- \[(.)\] \[([^\]]*)\]\(([^)\s]+\.md)\)(.*)$")
+META_RE = re.compile(r"^(#[^\s#]+|!{1,3}|\[\d{4}-\d{2}-\d{2}\]|est:\S+)$")
+HEAD_RE = re.compile(r"^##\s+(\S+)\s*$")
+
+
+def parse_line(s: str):
+    m = LINE_RE.match(s)
+    if not m:
+        return None
+    words = m.group(5).split()
+    meta = []
+    while words and META_RE.match(words[-1]):
+        meta.insert(0, words.pop())
+    out = {"indent": m.group(1), "mark": m.group(2), "link": m.group(4), "title": " ".join(words),
+           "tags": [], "priority": 0, "due": None, "est": None}
+    for t in meta:
+        if t.startswith("#"):
+            out["tags"].append(t[1:])
+        elif t.startswith("!"):
+            out["priority"] = len(t)
+        elif t.startswith("["):
+            out["due"] = t[1:-1]
+        else:
+            out["est"] = t[4:]
+    return out
+
+
+@dataclass
+class Item:
+    key: str
+    path: Path
+    repo: Repo
+    rec: dict
+    meta: dict
+    conflict: bool
+
+
+def collect(root: Root, ws: Workspace) -> dict[str, Item]:
+    items = {}
+    for repo in ws.repos:
+        by_iid, new, _ = load_locals(repo)
+        for L in [*by_iid.values(), *new]:
+            k = root.key(L.path)
+            items[k] = Item(k, L.path, repo, L.rec, L.meta,
+                            bool(L.conflict) or has_markers(L.rec["description"]))
+    return items
+
+
+def line_attrs(it: Item) -> dict:
+    r = it.rec
+    return {"title": r["title"], "status": r["status"], "tags": r["tags"], "priority": r["priority"],
+            "due": r["due"], "est": fmt_dur(r["estimate"]), "mark": it.repo.ws.flow.mark(r["status"])}
+
+
+def render_line(it: Item, start: Path, indent="") -> str:
+    a = line_attrs(it)
+    ref = f"{it.repo.name}#{it.meta.get('iid') or 'new'}" + (" ⚠" if it.conflict else "")
+    parts = [f"{indent}- [{a['mark']}] [{ref}]({rel(it.path, start)})", a["title"], "#" + a["status"]]
+    parts += ["#" + tagify(t) for t in a["tags"]]
+    if a["priority"]:
+        parts.append("!" * a["priority"])
+    if a["due"]:
+        parts.append(f"[{a['due']}]")
+    if a["est"]:
+        parts.append(f"est:{a['est']}")
+    return " ".join(parts)
+
+
+def update_frontmatter(path: Path, updates: dict):
+    text = path.read_text(encoding="utf-8")
+    fm, body = split_file(text)
+    fm.update(updates)
+    head = yaml.safe_dump(fm, sort_keys=False, allow_unicode=True, default_flow_style=None, width=1000)
+    path.write_text(f"---\n{head}---\n{body}", encoding="utf-8")
+
+
+def ingest(root: Root, ws: Workspace, rep: Report, write=True):
+    """Apply edits made to issue lines in BOARD.md / TODO.md back to the issue files.
+    write=False (dry run): keep them in ws.pending, which read_local applies in memory."""
+    rendered = root.state["rendered"]
+    items = collect(root, ws)
+    known = {tagify(t): t for it in items.values() for t in it.rec["tags"]}
+    for doc in (ws.dir / "BOARD.md", ws.dir / "TODO.md"):
+        if not doc.exists():
+            continue
+        is_board = doc.name == "BOARD.md"
+        heading = None
+        for ln in doc.read_text(encoding="utf-8").splitlines():
+            h = HEAD_RE.match(ln)
+            if h:
+                heading = h.group(1) if h.group(1) in ws.flow.by_name else None
+                continue
+            p = parse_line(ln)
+            if not p:
+                continue
+            key = root.key(doc.parent / p["link"])
+            prev, it = rendered.get(key), items.get(key)
+            if not prev or not it:
+                continue
+            up = {}
+            if p["title"] and p["title"] != " ".join(prev["title"].split()):
+                up["title"] = p["title"]
+            st_tags = [t for t in p["tags"] if t in ws.flow.by_name]
+            moved = [t for t in st_tags if t != prev["status"]]
+            if moved:
+                up["status"] = moved[0]
+            elif is_board and heading and heading != prev["status"]:
+                up["status"] = heading
+            elif p["mark"] != prev["mark"]:
+                up["status"] = ws.flow.status_from_mark(p["mark"], prev["status"])
+            tags = sorted({known.get(t, t) for t in p["tags"] if t not in ws.flow.by_name})
+            if tags != sorted(prev["tags"]):
+                up["tags"] = tags
+            if p["priority"] != prev["priority"]:
+                up["priority"] = p["priority"]
+            if p["due"] != prev["due"]:
+                up["due"] = p["due"]
+            if p["est"] != prev["est"]:
+                up["estimate"] = p["est"]
+            if up:
+                if write:
+                    update_frontmatter(it.path, up)
+                else:
+                    ws.pending.setdefault(it.path.resolve(), {}).update(up)
+                rep.add(f"{ws.name}/{doc.name}", f"{rel(it.path, ws.dir)}: {', '.join(up)} edited on the list")
+
+
+def regen(root: Root, ws: Workspace, renames: dict | None = None):
+    renames = renames or {}
+    items = collect(root, ws)
+    cutoff = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=ws.closed_days)).isoformat()
+
+    def recent(it):
+        u = it.meta.get("updated")
+        return not u or str(u) >= cutoff
+
+    def sort_key(it):
+        return (-it.rec["priority"], it.rec["due"] or "9999", int(it.meta.get("iid") or 10**9), it.key)
+
+    # BOARD.md: keep your order inside each column, append newcomers
+    board = ws.dir / "BOARD.md"
+    order: dict[str, list[str]] = {}
+    if board.exists():
+        col = None
+        for ln in board.read_text(encoding="utf-8").splitlines():
+            h = HEAD_RE.match(ln)
+            if h:
+                col = h.group(1)
+                continue
+            p = parse_line(ln)
+            if p and col:
+                k = root.key(ws.dir / p["link"])
+                order.setdefault(col, []).append(renames.get(k, k))
+    out = [f"# {ws.name} board", "",
+           "<!-- Generated by iss. Edit lines in place: move a line under another heading to change status,",
+           "     edit #tags, !/!!/!!!, [YYYY-MM-DD], est:2h, or the title. Order inside a column is kept. -->", ""]
+    for c in ws.flow.cols:
+        members = {k: it for k, it in items.items() if it.rec["status"] == c.name and (not c.closed or recent(it))}
+        keys = [k for k in order.get(c.name, []) if k in members]
+        keys += [it.key for it in sorted((it for k, it in members.items() if k not in keys), key=sort_key)]
+        out.append(f"## {c.name}")
+        out.append("")
+        out += [render_line(items[k], ws.dir) for k in keys]
+        if keys:
+            out.append("")
+    write_if_changed(board, "\n".join(out).rstrip() + "\n")
+
+    # TODO.md: your file; only issue lines are refreshed
+    todo = ws.dir / "TODO.md"
+    if not todo.exists():
+        todo.write_text(f"# {ws.name} todo\n\n<!-- Your list: order and group it however you like. "
+                        "Copy issue lines here from BOARD.md; iss keeps them up to date and syncs edits. "
+                        "Other lines are yours and never touched. -->\n\n", encoding="utf-8")
+    else:
+        lines = []
+        for ln in todo.read_text(encoding="utf-8").splitlines():
+            p = parse_line(ln)
+            if p:
+                k = root.key(ws.dir / p["link"])
+                k = renames.get(k, k)
+                if k in items:
+                    ln = render_line(items[k], ws.dir, p["indent"])
+            lines.append(ln)
+        write_if_changed(todo, "\n".join(lines) + "\n")
+
+    # INDEX.md per project
+    for proj in ws.projects:
+        pdir = ws.dir / proj
+        pitems = [it for it in items.values() if it.repo.project == proj]
+        out = [f"# {proj}", "", "<!-- Generated by iss; edits here are overwritten. -->", ""]
+        for repo in [r for r in ws.repos if r.project == proj]:
+            ri = [it for it in pitems if it.repo is repo]
+            out += [f"## {repo.name} · `{repo.ref}`", ""]
+            pos = {c.name: i for i, c in enumerate(ws.flow.cols)}
+            open_ = sorted((it for it in ri if not ws.flow.by_name[it.rec["status"]].closed),
+                           key=lambda it: (pos[it.rec["status"]], *sort_key(it)))
+            out += [render_line(it, pdir) for it in open_] or ["_no open issues_"]
+            closed = [it for it in ri if ws.flow.by_name[it.rec["status"]].closed and recent(it)]
+            if closed:
+                out += ["", f"<details><summary>recently closed ({len(closed)})</summary>", ""]
+                out += [render_line(it, pdir) for it in sorted(closed, key=sort_key)]
+                out += ["", "</details>"]
+            out.append("")
+        tags: dict[str, list[Item]] = {}
+        for it in pitems:
+            if not ws.flow.by_name[it.rec["status"]].closed:
+                for t in it.rec["tags"]:
+                    tags.setdefault(t, []).append(it)
+        if tags:
+            out += ["## by tag", ""]
+            for t in sorted(tags):
+                refs = ", ".join(f"[{it.repo.name}#{it.meta.get('iid') or 'new'}]({rel(it.path, pdir)})"
+                                 for it in sorted(tags[t], key=sort_key))
+                out.append(f"- #{tagify(t)}: {refs}")
+            out.append("")
+        write_if_changed(pdir / "INDEX.md", "\n".join(out).rstrip() + "\n")
+
+    # remember what we rendered, so edits to lines can be detected next time
+    rendered = root.state["rendered"]
+    prefix = root.key(ws.dir) + "/"
+    for k in [k for k in rendered if k.startswith(prefix)]:
+        del rendered[k]
+    for k, it in items.items():
+        rendered[k] = line_attrs(it)
+
+
+# --------------------------------------------------------------------------- git
+
+def git(root: Root, *args, check=True):
+    return subprocess.run(["git", "-C", str(root.dir), *args], capture_output=True, text=True, check=check)
+
+
+def git_commit(root: Root, msg: str):
+    if not (root.dir / ".git").exists() or not shutil.which("git"):
+        return
+    git(root, "add", "-A")
+    if git(root, "diff", "--cached", "--quiet", check=False).returncode == 0:
+        return
+    ident = [] if git(root, "config", "user.name", check=False).stdout.strip() else \
+        ["-c", "user.name=iss", "-c", "user.email=iss@localhost"]
+    git(root, *ident, "commit", "-q", "-m", msg)
+
+
+# --------------------------------------------------------------------------- commands
+
+def cmd_sync(args, push: bool):
+    root = Root(find_root())
+    wss = root.select(args.workspace)
+    rep, renames = Report(), {}
+    if not args.dry_run:
+        git_commit(root, f"iss: snapshot before {'sync' if push else 'pull'}")
+    for ws in wss:
+        ingest(root, ws, rep, write=not args.dry_run)
+        if not args.dry_run:
+            regen(root, ws)
+    by_remote: dict[str, list[Repo]] = {}
+    for ws in wss:
+        for repo in ws.repos:
+            by_remote.setdefault(repo.remote, []).append(repo)
+    for rname, repos in by_remote.items():
+        if args.remote and rname not in args.remote:
+            continue
+        gl = GitLab(rname, root.remotes[rname])
+        try:
+            gl.check()
+        except Unreachable as e:
+            rep.add(f"remote {rname}", f"✗ skipped, not reachable: {e}")
+            continue
+        except ApiError as e:
+            rep.add(f"remote {rname}", f"✗ skipped, token or access problem: {e}")
+            continue
+        if push and gl.readonly:
+            rep.add(f"remote {rname}", "read-only: pulling only, local changes stay local")
+        for repo in repos:
+            try:
+                sync_repo(root, gl, repo, push and not gl.readonly, args.dry_run, rep, renames)
+            except Unreachable as e:
+                rep.add(f"remote {rname}", f"✗ connection lost, stopping this remote: {e}")
+                break
+            except ApiError as e:
+                rep.add(repo.key, f"✗ {e}")
+    if not args.dry_run:
+        for ws in wss:
+            regen(root, ws, renames)
+        root.save_state()
+        git_commit(root, f"iss: {'sync' if push else 'pull'}")
+    rep.show()
+
+
+def cmd_status(args):
+    root = Root(find_root())
+    rep = Report()
+    for ws in root.select(args.workspace):
+        ingest(root, ws, rep)
+        regen(root, ws)
+        for repo in ws.repos:
+            by_iid, new, errors = load_locals(repo)
+            bases = load_base(root, repo)
+            for e in errors:
+                rep.add(repo.key, f"✗ {e}")
+            for iid, L in sorted(by_iid.items()):
+                if L.conflict or has_markers(L.rec["description"]):
+                    rep.add(repo.key, f"#{iid}: ⚠ conflict to resolve ({L.path.name})")
+                    continue
+                ch = changed_fields(L.rec, bases.get(iid))
+                if ch:
+                    detail = ", ".join(f"{f}: {bases.get(iid, {}).get(f)!r} → {L.rec[f]!r}"
+                                       if f != "description" else "description" for f in ch)
+                    rep.add(repo.key, f"#{iid}: modified ({detail})")
+                if L.new_comment:
+                    rep.add(repo.key, f"#{iid}: comment waiting to be posted")
+            for L in new:
+                rep.add(repo.key, f"{L.path.name}: new issue “{L.rec['title']}”")
+            last = root.state["repos"].get(repo.key, {}).get("last_sync")
+            if not last:
+                rep.add(repo.key, "never synced")
+    root.save_state()
+    rep.show()
+
+
+def cmd_board(args):
+    root = Root(find_root())
+    rep = Report()
+    for ws in root.select(args.workspace):
+        ingest(root, ws, rep)
+        regen(root, ws)
+    root.save_state()
+    rep.show()
+
+
+def cmd_new(args):
+    root = Root(find_root())
+    try:
+        wsn, proj, rname = args.where.split("/")
+    except ValueError:
+        raise UserError("where must be workspace/project/repo") from None
+    ws = root.select([wsn])[0]
+    repo = next((r for r in ws.repos if r.project == proj and r.name == rname), None)
+    if not repo:
+        raise UserError(f"no repo {args.where}")
+    words, tags, pr, due, est, status = args.title.split() + (args.extra or []), [], 0, None, None, ws.flow.default
+    title = []
+    for w in words:
+        if w.startswith("#") and len(w) > 1:
+            if w[1:] in ws.flow.by_name:
+                status = w[1:]
+            else:
+                tags.append(w[1:])
+        elif re.fullmatch(r"!{1,3}", w):
+            pr = len(w)
+        elif re.fullmatch(r"\[\d{4}-\d{2}-\d{2}\]", w):
+            due = w[1:-1]
+        elif w.startswith("est:"):
+            est = parse_dur(w[4:])
+        else:
+            title.append(w)
+    rec = {"title": " ".join(title), "description": args.body or "", "status": status, "tags": sorted(tags),
+           "priority": pr, "due": due, "estimate": est or 0}
+    path = repo.dir / f"new-{slug(rec['title'])}.md"
+    n = 2
+    while path.exists():
+        path = repo.dir / f"new-{slug(rec['title'])}-{n}.md"
+        n += 1
+    path.parent.mkdir(parents=True, exist_ok=True)
+    rep = Report()
+    ingest(root, ws, rep)  # apply pending BOARD/TODO edits first, or regen would drop them
+    path.write_text(render_issue(rec, {}, repo, []), encoding="utf-8")
+    regen(root, ws)
+    root.save_state()
+    if rep.lines:
+        rep.show()
+    print(f"created {rel(path, Path.cwd())} (pushed to GitLab on next `iss sync`)")
+
+
+def flow_name(label: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "_", label.split("::")[-1].lower()).strip("_") or "col"
+
+
+def cmd_boards(args):
+    root = Root(find_root())
+    remote = args.remote or (next(iter(root.remotes)) if len(root.remotes) == 1 else None)
+    if remote not in root.remotes:
+        raise UserError(f"pick a remote with -r ({', '.join(map(str, root.remotes))})")
+    kind, boards = GitLab(remote, root.remotes[remote]).boards(args.path)
+    if not boards:
+        print(f"{kind} {args.path} has no boards")
+        return
+    for b in boards:
+        lists = sorted((l for l in b.get("lists") or [] if l.get("label")), key=lambda l: l.get("position", 0))
+        other = [l for l in b.get("lists") or [] if not l.get("label")]
+        print(f"\n# {kind} board “{b.get('name')}” (id {b.get('id')})")
+        scope = []
+        if b.get("labels"):
+            scope.append("labels: " + ", ".join(l["name"] for l in b["labels"]))
+        if b.get("milestone"):
+            scope.append(f"milestone: {b['milestone'].get('title')}")
+        if b.get("assignee"):
+            scope.append(f"assignee: {b['assignee'].get('username')}")
+        if scope:
+            print(f"# scope (premium): {'; '.join(scope)}  -> consider a repo `query:` filter")
+        if other:
+            print(f"# {len(other)} non-label list(s) (assignee/milestone/iteration) can't map to a flow; skipped")
+        print("flow:")
+        if not b.get("hide_backlog_list"):
+            print("  - {name: open, label: null}          # GitLab's Open list: no board label")
+        used = set()
+        for l in lists:
+            name = flow_name(l["label"]["name"])
+            while name in used or name in ("open", "closed"):
+                name += "_"
+            used.add(name)
+            print(f"  - {{name: {name}, label: {json.dumps(l['label']['name'])}}}")
+        print("  - {name: closed, closed: true}")
+        print(f"default_status: {'open' if not b.get('hide_backlog_list') else flow_name(lists[0]['label']['name']) if lists else 'closed'}")
+
+
+def cmd_check(args):
+    root = Root(find_root())
+    for name, cfg in root.remotes.items():
+        try:
+            v = GitLab(name, cfg).check()
+            print(f"✓ {name}  {cfg['url']}  GitLab {v.get('version', '?')}")
+        except (Unreachable, ApiError) as e:
+            print(f"✗ {name}  {cfg['url']}  {e}")
+
+
+INIT_CONFIG = """\
+# GitLab servers. Each workspace's projects point at repos as  <remote>:<group/path>.
+# Token: token_env (env var), or token_cmd (e.g. "pass show gitlab/work"). Needs `api` scope.
+remotes:
+  work:
+    url: https://gitlab.example.com
+    token_env: GITLAB_WORK_TOKEN
+    timeout: 8            # seconds; unreachable servers (VPN off) are skipped
+    # readonly: true      # never write to this server: `sync` only pulls (pair with a read_api token)
+defaults:
+  closed_days: 30         # closed issues: first pull fetches this far back; board shows this long
+"""
+
+INIT_WORKSPACE = """\
+# Kanban flow, in board order. Each column maps to a GitLab label (default status::<name>).
+# mark: "/" shows the item as [/] (in progress). closed: true closes the issue.
+# Use label: null for a column that means "no status label" (e.g. backlog).
+flow:
+  - {name: backlog}
+  - {name: todo}
+  - {name: doing, mark: "/"}
+  - {name: on_hold}
+  - {name: testing, mark: "/"}
+  - {name: tested}
+  - {name: done, closed: true}
+default_status: backlog   # open issues without a status label land here
+priority:                 # ! !! !!!  <->  these labels
+  1: "priority::low"
+  2: "priority::medium"
+  3: "priority::high"
+"""
+
+INIT_PROJECT = """\
+# Repos in this project:  <folder name>: <remote>:<group/path>
+# Long form allows a filter passed to the GitLab issues API, e.g. only yours:
+#   web: {remote: work, path: group/web, query: {scope: assigned_to_me}}
+repos:
+  api: work:group/api
+"""
+
+
+def cmd_init(args):
+    d = Path(args.dir).expanduser()
+    if (d / CONFIG).exists():
+        raise UserError(f"{d / CONFIG} already exists")
+    (d / "work" / "example").mkdir(parents=True, exist_ok=True)
+    (d / CONFIG).write_text(INIT_CONFIG)
+    (d / "work" / "workspace.yaml").write_text(INIT_WORKSPACE)
+    (d / "work" / "example" / "project.yaml").write_text(INIT_PROJECT)
+    if not (d / ".git").exists() and shutil.which("git"):
+        subprocess.run(["git", "init", "-q", str(d)], check=False)
+    print(f"initialised {d}\nedit {d / CONFIG} and work/example/project.yaml, then: iss check && iss pull")
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="iss", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("init", help="create a starter iss.yaml + example workspace")
+    p.add_argument("dir", nargs="?", default=".")
+    p.set_defaults(fn=cmd_init)
+    p = sub.add_parser("boards", help="show a group's/repo's GitLab boards as ready-to-paste flow config")
+    p.add_argument("path", help="group (e.g. mygroup) or repo path (group/repo)")
+    p.add_argument("-r", "--remote")
+    p.set_defaults(fn=cmd_boards)
+    p = sub.add_parser("check", help="which GitLab servers are reachable right now")
+    p.set_defaults(fn=cmd_check)
+    for name, fn, hlp in (("status", cmd_status, "offline: what changed locally, conflicts, pending comments"),
+                          ("board", cmd_board, "offline: apply list edits, regenerate BOARD/TODO/INDEX")):
+        p = sub.add_parser(name, help=hlp)
+        p.add_argument("workspace", nargs="*")
+        p.set_defaults(fn=fn)
+    for name, push, hlp in (("pull", False, "fetch and merge remote changes; never writes to GitLab"),
+                            ("sync", True, "pull, then push local changes, comments and new issues")):
+        p = sub.add_parser(name, help=hlp)
+        p.add_argument("workspace", nargs="*")
+        p.add_argument("-r", "--remote", action="append", help="only this remote (repeatable)")
+        p.add_argument("-n", "--dry-run", action="store_true", help="show what would happen, change nothing")
+        p.set_defaults(fn=lambda a, push=push: cmd_sync(a, push))
+    p = sub.add_parser("new", help='new local issue: iss new work/proj/repo "Title #tag !! [2026-12-20] est:2h"')
+    p.add_argument("where")
+    p.add_argument("title")
+    p.add_argument("extra", nargs="*")
+    p.add_argument("-b", "--body", help="description")
+    p.set_defaults(fn=cmd_new)
+    args = ap.parse_args(argv)
+    try:
+        args.fn(args)
+    except UserError as e:
+        print(f"iss: {e}", file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
