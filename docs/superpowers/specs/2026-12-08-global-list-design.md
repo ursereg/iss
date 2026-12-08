@@ -201,8 +201,15 @@ uses it; no automatic migration.)
 - Triggers, each evaluated as a change between the last-synced snapshot and GitLab, so a
   thing fires once:
   1. **Assigned to you:** your username newly in `assignees`.
-  2. **New issue in a watched repo:** repo has `watch: true` in `project.yaml`; issue not
-     seen before.
+  2. **New issue in a watched repo or group:** issue not seen before. Watching can be set at
+     three levels (user's request: "every open issue in watched repo or group of repos"):
+     - one repo: `watch: true` on the repo in `project.yaml` (long form);
+     - all repos of an iss project: `watch: true` at the top of `project.yaml`;
+     - a whole GitLab group, including repos that aren't mirrored: `watch_groups: [mygroup]`
+       on the remote in `iss.yaml`. One request per group per sync,
+       `GET /groups/:id/issues?state=opened&include_subgroups=true` (verified to work with a
+       Work Item read token on gitlab.com). Hits in repos that aren't mirrored go to the
+       catch-all folder, like `assigned: server` (so `inbox_workspace` is required here too).
   3. **New comment** on an issue that's in the list → `💬` on its line (no new line).
   4. **Mentioned:** `@username` in a new comment, or newly in the description.
      Issue not in the list → new inbox line; in the list → `💬`.
