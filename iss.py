@@ -182,6 +182,71 @@ class Flow:
         return current if cur.mark == " " else self.default
 
 
+DEFAULT_MARKS = {" ": ["backlog", "todo"], "/": ["doing"], "h": ["on_hold"], "x": ["done"]}
+DEFAULT_COLUMNS = {c: f"status::{c}" for c in ("backlog", "todo", "doing", "on_hold", "done")}
+
+
+class Marks:
+    """The user's checkbox marks (iss.yaml `marks:`): mark -> columns, first one is the default."""
+
+    def __init__(self, cfg: dict | None):
+        self.cols: dict[str, list[str]] = {}
+        self.by_column: dict[str, str] = {}
+        for mark, cols in (cfg or DEFAULT_MARKS).items():
+            mark = str(mark)
+            if len(mark) != 1:
+                raise UserError(f"marks: {mark!r} must be a single character")
+            cols = [str(c) for c in (cols if isinstance(cols, list) else [cols])]
+            for c in cols:
+                if c in self.by_column:
+                    raise UserError(f"marks: column {c!r} is in both [{self.by_column[c]}] and [{mark}]")
+                self.by_column[c] = mark
+            self.cols[mark] = cols
+
+    def mark_of(self, column: str) -> str:
+        return self.by_column.get(column, " ")
+
+    def columns_of(self, mark: str) -> list[str]:
+        if mark not in self.cols and mark == "X":
+            mark = "x"
+        return list(self.cols.get(mark, []))
+
+
+class Columns:
+    """A workspace's board columns (workspace.yaml `columns:`): name -> GitLab label or null."""
+
+    def __init__(self, cfg: dict, where: str):
+        if "flow" in cfg:
+            raise UserError(f"{where}: workspace.yaml uses the old `flow:` format; replace it with "
+                            "`columns:` (run `iss boards <group-or-repo>` to print it)")
+        cols = cfg.get("columns") or DEFAULT_COLUMNS
+        self.names = [str(n) for n in cols]
+        self.label: dict[str, str | None] = {str(n): (None if l is None else str(l)) for n, l in cols.items()}
+        nulls = [n for n, l in self.label.items() if l is None]
+        if len(nulls) > 1:
+            raise UserError(f"{where}: only one column may have no label (null); have {', '.join(nulls)}")
+        self.by_label = {l: n for n, l in self.label.items() if l is not None}
+        self.labels = set(self.by_label)
+        self.default = cfg.get("default_column") or (nulls[0] if nulls else self.names[0])
+        if self.default not in self.label:
+            raise UserError(f"{where}: default_column {self.default!r} is not one of the columns")
+
+    def column_of(self, labels) -> str:
+        # several board labels (free tier allows it): the one furthest along the board wins
+        present = [self.by_label[l] for l in labels if l in self.by_label]
+        return max(present, key=self.names.index) if present else self.default
+
+    def for_mark(self, mark: str, marks: Marks) -> str | None:
+        return next((c for c in marks.columns_of(mark) if c in self.label), None)
+
+
+def check_marks(columns: Columns, marks: Marks, where: str) -> None:
+    missing = [c for c in columns.names if c not in marks.by_column]
+    if missing:
+        raise UserError(f"{where}: column(s) {', '.join(missing)} have no mark; "
+                        "add them to `marks:` in iss.yaml")
+
+
 class Priority:
     def __init__(self, cfg):
         raw = cfg.get("priority") or DEFAULT_PRIORITY
