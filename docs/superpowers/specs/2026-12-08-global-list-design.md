@@ -178,17 +178,45 @@ uses it; no automatic migration.)
   them.
 - **An issue already anywhere in `TODO.md` never gets a second line.** Instead its existing
   line(s) get `💬`. The user clears `💬` by deleting it from the line; iss remembers.
+- **Scope (user's decision: both, configurable).** Triggers always cover mirrored repos.
+  Per remote, the user can widen them to the whole server:
+  ```yaml
+  remotes:
+    work:
+      username: jdoe
+      inbox: {assigned: server, mentions: mirrored}   # each: mirrored (default) | server
+      inbox_workspace: work                           # where server-wide finds are stored
+  ```
+  - `assigned: server`: one extra request per sync, `GET /issues?scope=assigned_to_me&state=opened`
+    (works with Work Item read). Hits in repos that aren't mirrored are downloaded into a
+    catch-all folder of `inbox_workspace`, e.g. `work/_assigned/<remote>/<group-path>/<iid>-slug.md`,
+    and from then on synced like any issue (using that workspace's columns). An issue
+    stays there while it's assigned to the user or has a line in `TODO.md`; after that its
+    file is no longer refreshed. *(Folder layout and the "stays while" rule: builder's
+    call made during review; adjust freely.)*
+  - `mentions: server`: uses GitLab's to-do list (`GET /todos?action=mentioned,directly_addressed`),
+    which may need a token permission beyond Work Item. If refused, iss reports it once per
+    sync and falls back to `mirrored`. The builder verifies the needed permission on gitlab.com.
+  - `inbox_workspace` is required when either is `server`; iss stops with a clear error otherwise.
 - Triggers, each evaluated as a change between the last-synced snapshot and GitLab, so a
   thing fires once:
   1. **Assigned to you:** your username newly in `assignees`.
   2. **New issue in a watched repo:** repo has `watch: true` in `project.yaml`; issue not
-     seen before. Not on a repo's first sync (would flood).
+     seen before.
   3. **New comment** on an issue that's in the list → `💬` on its line (no new line).
   4. **Mentioned:** `@username` in a new comment, or newly in the description.
      Issue not in the list → new inbox line; in the list → `💬`.
 - Username per server: `username:` on each remote in `iss.yaml` (tokens can't read
   `/user`). Without it, triggers 1 and 4 are off for that server and `iss check` says so.
 - Comments posted by you (your username) never trigger anything.
+- **First run (user's decision: flood, but separately).** When there is no snapshot to
+  compare against — a repo's first sync, the first sync after phase 3 ships, or the first
+  `server` query for a remote — every trigger fires on current state (open issues only:
+  assigned to you, mentioning you, every open issue of a watched repo). Those lines go
+  under `## New import` instead of `## inbox` (heading created at the top if missing;
+  later imports are appended to it), so the user can triage or delete them as a block.
+  iss records per repo/remote that the first run happened (`.sync/state.json`), so it
+  fires once.
 - The sync report lists what was added to the inbox.
 
 ### 5. Local tasks (plain: phase 2; with files: phase 4)
