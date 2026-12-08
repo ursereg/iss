@@ -191,7 +191,7 @@ uses it; no automatic migration.)
     (works with Work Item read). Hits in repos that aren't mirrored are downloaded into a
     catch-all folder of `inbox_workspace`, e.g. `work/_assigned/<remote>/<group-path>/<iid>-slug.md`,
     and from then on synced like any issue (using that workspace's columns). An issue
-    stays there while it's assigned to the user or has a line in `TODO.md`; after that its
+    stays there while it's assigned to the user, open in a watched group, or has a line in `TODO.md`; after that its
     file is no longer refreshed. *(Folder layout and the "stays while" rule: builder's
     call made during review; adjust freely.)*
   - `mentions: server`: uses GitLab's to-do list (`GET /todos?action=mentioned,directly_addressed`),
