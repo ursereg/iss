@@ -889,3 +889,63 @@ def test_label_cache_fresh_after_project_labels(env, capsys):
     capsys.readouterr()
     run("status")
     assert "isn't a label" not in capsys.readouterr().out
+
+
+def test_label_read_forbidden_reported_once_per_remote(env, capsys):
+    root, a, b = env
+    add_lab(root, repos="  cli: a:group/cli\n")
+    a.labels_forbidden = True
+    a.add_issue("group/api", "Thing")
+    a.add_issue("group/cli", "Other")
+    capsys.readouterr()
+    run("pull", "-r", "a")
+    out = capsys.readouterr().out
+    assert out.count("can't read labels") == 1 and "Label: Read" in out
+
+
+def test_label_read_404_names_the_real_cause(env, capsys):
+    root, a, b = env
+    a.labels_missing = True
+    a.add_issue("group/api", "Thing")
+    capsys.readouterr()
+    run("pull", "-r", "a")
+    out = capsys.readouterr().out
+    assert "can't see it" in out and "Label: Read" not in out
+
+
+def test_new_with_priority_label_tag_reports_it(env, capsys):
+    root, a, b = env
+    capsys.readouterr()
+    run("new", "work/example/api", "X #priority::high")
+    out = capsys.readouterr().out
+    assert "use !, !! or !!!" in out and "edited on the list" not in out
+    t = (root / "work" / "example" / "api" / "new-x.md").read_text()
+    assert "tags: []" in t and "priority: 0" in t
+
+
+def test_status_warns_only_for_selected_workspaces(env, capsys):
+    root, a, b = env
+    add_lab(root)
+    b.add_issue("ops/cli", "Lab thing")
+    run("pull", "-r", "b")
+    f = next((root / "lab" / "tools" / "cli").glob("1-*.md"))
+    fm_edit(f, tags=["typo"])
+    capsys.readouterr()
+    run("status", "work")
+    assert "#typo" not in capsys.readouterr().out
+    run("status", "lab")
+    assert "#typo isn't a label" in capsys.readouterr().out
+
+
+def test_refused_then_label_created_next_sync_pushes(env, capsys):
+    root, a, b = env
+    set_policy(root, "refuse")
+    a.add_issue("group/api", "Thing")
+    run("pull", "-r", "a")
+    fm_edit(issue_file(root, "api", 1), tags=["typo"], due="2026-12-31")
+    run("sync", "-r", "a")
+    assert a.issue("group/api", 1)["labels"] == []
+    a.add_label("groups", "group", "typo")
+    run("sync", "-r", "a")
+    i = a.issue("group/api", 1)
+    assert i["labels"] == ["typo"] and i["due_date"] == "2026-12-31"

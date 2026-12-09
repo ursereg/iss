@@ -326,6 +326,7 @@ class GitLab:
         self.timeout = cfg.get("timeout", 10)
         self.cfg = cfg
         self.readonly = bool(cfg.get("readonly"))
+        self.labels_unreadable = False  # set once the token turned out not to read labels
         self.s = requests.Session()
         self._token = None
 
@@ -705,14 +706,23 @@ class LabelGate:
 
     def __init__(self, gl: GitLab, repo: Repo, policy: str, rep: Report, dry: bool, push: bool = True):
         self.gl, self.repo, self.policy, self.rep, self.dry = gl, repo, policy, rep, dry
+        self.known: set[str] | None = None
+        if gl.labels_unreadable:  # already reported for this remote
+            return
         try:
-            self.known: set[str] | None = {l["name"] for l in gl.labels(repo.path)}
+            self.known = {l["name"] for l in gl.labels(repo.path)}
         except ApiError as e:
             if push and e.status not in (401, 403, 404):
                 raise
             # pull never needs labels: whatever went wrong, it goes on without them
-            self.known = None
-            rep.add(repo.key, "can't read labels (token needs Label: Read); new labels not checked")
+            if e.status in (401, 403):
+                gl.labels_unreadable = True
+                rep.add(f"remote {gl.name}", "can't read labels (token needs Label: Read); new labels not checked")
+            elif e.status == 404:
+                rep.add(repo.key, f"can't read labels: {repo.path} not found, or the token can't see it; "
+                                  "new labels not checked")
+            else:
+                rep.add(repo.key, f"can't read labels ({e}); new labels not checked")
 
     def admit(self, names: set[str], what: str) -> bool:
         if self.known is None:
@@ -1043,6 +1053,26 @@ def update_frontmatter(path: Path, updates: dict):
     path.write_text(f"---\n{head}---\n{body}", encoding="utf-8")
 
 
+def label_names(root: Root, items: dict | None = None) -> dict[str, str]:
+    """`#front_end` → `front end`: labels seen at the last sync, column and priority labels, then tags in use."""
+    known = {tagify(n): n for names in root.state["labels"].values() for n in names}
+    for w in root.workspaces.values():
+        known.update({tagify(n): n for n in [*w.columns.labels, *w.prio.rev]})
+    for it in (items if items is not None else all_items(root)).values():
+        known.update({tagify(t): t for t in it.rec["tags"]})
+    return known
+
+
+def tag_label(ws: Workspace, t: str, known: dict[str, str]) -> tuple[str, str | None]:
+    """The label a typed `#tag` stands for, or a problem if it's a priority or column label."""
+    lab = known.get(t, t)
+    if lab in ws.prio.rev:
+        return lab, f"#{t} is a priority label; use !, !! or !!! for priority"
+    if lab in ws.columns.labels:
+        return lab, f"#{t} is a column label; use the mark or #{ws.columns.by_label[lab]} for the column"
+    return lab, None
+
+
 def ingest(root: Root, rep: Report, write=True) -> set[str]:
     """Apply edits made to issue lines in every workspace's BOARD.md and the root TODO.md back
     to the issue files. Always covers all workspaces, whatever a command was asked to sync:
@@ -1051,11 +1081,7 @@ def ingest(root: Root, rep: Report, write=True) -> set[str]:
     Returns the keys of issues held back (copies edited differently); empty for now."""
     rendered = root.state["rendered"]
     items = all_items(root)
-    # `#front_end` → `front end`: labels seen at the last sync, column and priority labels, then tags in use
-    known = {tagify(n): n for names in root.state["labels"].values() for n in names}
-    for w in root.workspaces.values():
-        known.update({tagify(n): n for n in [*w.columns.labels, *w.prio.rev]})
-    known.update({tagify(t): t for it in items.values() for t in it.rec["tags"]})
+    known = label_names(root, items)
     for w in root.workspaces.values():
         if (w.dir / "TODO.md").exists():
             rep.add(f"{w.name}/TODO.md", f"{w.name}/TODO.md is no longer used; move its lines to TODO.md")
@@ -1107,14 +1133,11 @@ def ingest(root: Root, rep: Report, write=True) -> set[str]:
                 up["closed"] = p["struck"]
             tags = set()
             for t in p["tags"]:
-                lab = known.get(t, t)
                 if t in ws.columns.label:
                     continue
-                if lab in ws.prio.rev:
-                    rep.add(where, f"{name}: #{t} is a priority label; use !, !! or !!! for priority")
-                elif lab in ws.columns.labels:
-                    rep.add(where, f"{name}: #{t} is a column label; use the mark or "
-                                   f"#{ws.columns.by_label[lab]} for the column")
+                lab, problem = tag_label(ws, t, known)
+                if problem:
+                    rep.add(where, f"{name}: {problem}")
                 else:
                     tags.add(lab)
             tags = sorted(tags)
@@ -1276,9 +1299,9 @@ def regen_todo(root: Root, renames: dict | None = None, held: frozenset = frozen
     write_if_changed(todo, "\n".join(lines) + "\n")
 
 
-def warn_unknown_tags(root: Root, rep: Report):
+def warn_unknown_tags(root: Root, rep: Report, wss: list):
     """Offline: tags in issue files that weren't labels of their project at the last sync."""
-    for ws in root.workspaces.values():
+    for ws in wss:
         for repo in ws.repos:
             cached = root.state["labels"].get(repo.key)
             if cached is None:
@@ -1363,7 +1386,7 @@ def cmd_status(args):
     rep = Report()
     held = ingest(root, rep)
     refresh_lists(root, held=frozenset(held))
-    warn_unknown_tags(root, rep)
+    warn_unknown_tags(root, rep, root.select(args.workspace))
     for ws in root.select(args.workspace):
         for repo in ws.repos:
             by_iid, new, errors = load_locals(repo)
@@ -1396,7 +1419,7 @@ def cmd_board(args):
     root.select(args.workspace)  # still validates the names
     held = ingest(root, rep)
     refresh_lists(root, held=frozenset(held))
-    warn_unknown_tags(root, rep)
+    warn_unknown_tags(root, rep, root.select(args.workspace))
     root.save_state()
     rep.show()
 
@@ -1413,12 +1436,18 @@ def cmd_new(args):
         raise UserError(f"no repo {args.where}")
     words, tags, pr, due, est, column = args.title.split() + (args.extra or []), [], 0, None, None, ws.columns.default
     title = []
+    rep = Report()
+    known = label_names(root)
     for w in words:
         if w.startswith("#") and len(w) > 1:
             if w[1:] in ws.columns.label:
                 column = w[1:]
             else:
-                tags.append(w[1:])
+                lab, problem = tag_label(ws, w[1:], known)
+                if problem:
+                    rep.add(args.where, problem)
+                else:
+                    tags.append(lab)
         elif re.fullmatch(r"!{1,3}", w):
             pr = len(w)
         elif re.fullmatch(r"\[\d{4}-\d{2}-\d{2}\]", w):
@@ -1435,7 +1464,6 @@ def cmd_new(args):
         path = repo.dir / f"new-{slug(rec['title'])}-{n}.md"
         n += 1
     path.parent.mkdir(parents=True, exist_ok=True)
-    rep = Report()
     held = ingest(root, rep)  # apply pending list edits first, or the refresh would drop them
     path.write_text(render_issue(rec, {}, repo, []), encoding="utf-8")
     refresh_lists(root, held=frozenset(held))
