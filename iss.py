@@ -813,11 +813,54 @@ def new_issue_labels(ws: Workspace, rec: dict) -> list[str]:
     return labels
 
 
+class Triggers:
+    """Inbox triggers for one repo: compares GitLab with the last-synced snapshot, so each fires once.
+    A first run (repo never checked, or username/watch changed) fires on current state instead."""
+
+    def __init__(self, repo: Repo, me: str | None, first: bool, events: list):
+        self.repo, self.me, self.first, self.events = repo, me, first, events
+
+    def mentions(self, text) -> bool:
+        return bool(self.me) and re.search(rf"(?<![\w@])@{re.escape(self.me)}(?![\w-])", text or "") is not None
+
+    def check(self, R: dict, B: dict | None, L, notes: list):
+        me, why = self.me, []
+        is_open = not R["closed"]
+        others = [n for n in notes if n.get("author") != me]
+        assigned = me in (R["meta"].get("assignees") or []) if me else False
+        if self.first:
+            if is_open:
+                if self.repo.watch:
+                    why.append("new issue")
+                if assigned:
+                    why.append("assigned to you")
+                if self.mentions(R["description"]) or any(self.mentions(n["body"]) for n in others):
+                    why.append("mentioned you")
+        else:
+            seen = {n.get("id") for n in (B or {}).get("notes", [])}
+            new = [n for n in others if B and n.get("id") not in seen]
+            if is_open:
+                if B is None and L is None and self.repo.watch and R["meta"].get("author") != me:
+                    why.append("new issue")
+                if assigned and (B is None or me not in (B["meta"].get("assignees") or [])):
+                    why.append("assigned to you")
+                if ((self.mentions(R["description"]) and not (B and self.mentions(B["description"])))
+                        or any(self.mentions(n["body"]) for n in new)):
+                    why.append("mentioned you")
+            if new:
+                why.append("new comment")
+        for w in why:
+            self.events.append(InboxEvent(self.repo.remote, self.repo.path, R["meta"]["iid"], w, self.first))
+
+
 def sync_repo(root: Root, gl: GitLab, repo: Repo, push: bool, dry: bool, rep: Report, renames: dict,
-              held: frozenset = frozenset(), policy: str = "refuse"):
+              held: frozenset = frozenset(), policy: str = "refuse", events: list | None = None):
     ws = repo.ws
     gate = LabelGate(gl, repo, policy, rep, dry, push)
     st = root.state["repos"].setdefault(repo.key, {})
+    me = (root.remotes[repo.remote] or {}).get("username")
+    marker = [me, repo.watch]  # a change of either is a fresh start for the inbox
+    trig = Triggers(repo, me, st.get("inbox") != marker, events if events is not None else [])
     last = st.get("last_sync")
     locals_, new_locals, errors = load_locals(repo)
     for e in errors:
@@ -848,7 +891,7 @@ def sync_repo(root: Root, gl: GitLab, repo: Repo, push: bool, dry: bool, rep: Re
                 rep.add(repo.key, f"#{iid}: can't fetch from GitLab ({e}); left alone")
 
     for iid in sorted(set(fetched) - unreadable):
-        sync_issue(root, gl, repo, fetched[iid], locals_.get(iid), bases.get(iid), push, dry, rep, gate)
+        sync_issue(root, gl, repo, fetched[iid], locals_.get(iid), bases.get(iid), push, dry, rep, gate, trig)
 
     for L in new_locals:
         if root.key(L.path) in held:
@@ -868,9 +911,12 @@ def sync_repo(root: Root, gl: GitLab, repo: Repo, push: bool, dry: bool, rep: Re
         root.state["labels"][repo.key] = sorted(gate.known)  # after the loop: includes labels created here
     if not dry and max_upd:
         st["last_sync"] = max_upd
+    if not dry:
+        st["inbox"] = marker
 
 
-def sync_issue(root, gl, repo, js, L: Local | None, B: dict | None, push, dry, rep, gate: LabelGate):
+def sync_issue(root, gl, repo, js, L: Local | None, B: dict | None, push, dry, rep, gate: LabelGate,
+               trig: Triggers | None = None):
     ws = repo.ws
     R = from_remote(js, ws)
     iid = R["meta"]["iid"]
@@ -881,6 +927,8 @@ def sync_issue(root, gl, repo, js, L: Local | None, B: dict | None, push, dry, r
         notes = B.get("notes", [])
     else:
         notes = gl.notes(repo.path, iid)
+    if trig:
+        trig.check(R, B, L, notes)
     path = L.path if L else repo.dir / f"{iid}-{slug(R['title'])}.md"
     n_new = len(notes) - len(B.get("notes", [])) if B else 0
     new_notes = f"{n_new} new comment{'s' if n_new != 1 else ''}" if n_new > 0 else ""
@@ -1207,6 +1255,7 @@ def apply_inbox(root: Root, events: list[InboxEvent], rep: Report, dry: bool):
             continue
         if all(e.reason in BUBBLE_ONLY for e in evs):
             continue
+        reasons = ", ".join(dict.fromkeys(e.reason for e in evs if e.reason not in BUBBLE_ONLY))
         heading = IMPORT_HEADING if all(e.first for e in evs) else INBOX_HEADING
         rep.add("TODO.md", f"{'would add' if dry else '+'} {ref} ({reasons})")
         add[heading].append(line)
@@ -1495,6 +1544,7 @@ def cmd_sync(args, push: bool):
     held = ingest(root, rep, write=not args.dry_run)
     if not args.dry_run:
         refresh_lists(root, held=frozenset(held))
+    events: list[InboxEvent] = []
     by_remote: dict[str, list[Repo]] = {}
     for ws in wss:
         for repo in ws.repos:
@@ -1517,12 +1567,13 @@ def cmd_sync(args, push: bool):
             try:
                 policy = getattr(args, "new_labels", None) or root.remotes[rname].get("new_labels", "refuse")
                 sync_repo(root, gl, repo, push and not gl.readonly, args.dry_run, rep, renames, frozenset(held),
-                          policy)
+                          policy, events)
             except Unreachable as e:
                 rep.add(f"remote {rname}", f"✗ connection lost, stopping this remote: {e}")
                 break
             except ApiError as e:
                 rep.add(repo.key, f"✗ {e}")
+    apply_inbox(root, events, rep, args.dry_run)
     if not args.dry_run:
         refresh_lists(root, renames, frozenset(held))
         root.save_state()

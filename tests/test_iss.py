@@ -1110,3 +1110,138 @@ def test_first_run_goes_to_new_import(env, capsys):
     t = todo_lines(root)
     assert t.index("## New import") < t.index("## inbox")
     assert "One" in t[t.index("## New import") + 1] and "Two" in t[t.index("## inbox") + 1]
+
+
+def watch_api(root):
+    (root / "work" / "example" / "project.yaml").write_text(
+        "repos:\n  api: {remote: a, path: group/api, watch: true}\n  infra: b:ops/infra\n")
+
+
+def section(root, heading):
+    t = todo_lines(root)
+    if heading not in t:
+        return []
+    out = []
+    for l in t[t.index(heading) + 1:]:
+        if l.startswith("## "):
+            break
+        if l.strip():
+            out.append(l)
+    return out
+
+
+def test_watched_repo_first_run_floods_then_new_issue_to_inbox(env, capsys):
+    root, a, b = env
+    watch_api(root)
+    a.add_issue("group/api", "Old one")
+    a.add_issue("group/api", "Old closed", state="closed")
+    capsys.readouterr()
+    run("sync", "-r", "a")
+    assert "+ api#1 (new issue)" in capsys.readouterr().out
+    assert [l.split(")")[0] for l in section(root, "## New import")] == ["- [ ] [api#1](work/example/api/1-old-one.md"]
+    a.add_issue("group/api", "Fresh")
+    run("sync", "-r", "a")
+    assert "Fresh" in " ".join(section(root, "## inbox")) and len(section(root, "## New import")) == 1
+    before = (root / "TODO.md").read_text()
+    run("sync", "-r", "a")
+    assert (root / "TODO.md").read_text() == before
+
+
+def test_assigned_to_me_goes_to_inbox_once(env, capsys):
+    root, a, b = env
+    set_remote(root, "a", "username: me")
+    a.add_issue("group/api", "Thing")
+    run("sync", "-r", "a")
+    assert "## inbox" not in todo_lines(root) and "## New import" not in todo_lines(root)
+    a.assign("group/api", 1, "me")
+    run("sync", "-r", "a")
+    assert len(section(root, "## inbox")) == 1
+    todo = root / "TODO.md"
+    todo.write_text(todo.read_text().replace(section(root, "## inbox")[0] + "\n", ""))  # user deletes it
+    run("sync", "-r", "a")
+    run("sync", "-r", "a")
+    assert section(root, "## inbox") == []
+
+
+def test_comment_on_listed_issue_flags_bubble_once(env, capsys):
+    root, a, b = env
+    set_remote(root, "a", "username: me")
+    a.add_issue("group/api", "Thing")
+    run("sync", "-r", "a")
+    (root / "TODO.md").write_text("- [ ] [api#1](work/example/api/1-thing.md) Thing #backlog\n")
+    a.comment("group/api", 1, "looks fine")
+    capsys.readouterr()
+    run("sync", "-r", "a")
+    assert "💬 api#1 (new comment)" in capsys.readouterr().out
+    todo = root / "TODO.md"
+    assert todo.read_text().rstrip().endswith("💬")
+    todo.write_text(todo.read_text().replace(" 💬", ""))
+    run("sync", "-r", "a")
+    assert "💬" not in todo.read_text()
+
+
+def test_own_comment_never_flags(env, capsys):
+    root, a, b = env
+    set_remote(root, "a", "username: me")
+    a.add_issue("group/api", "Thing")
+    run("sync", "-r", "a")
+    (root / "TODO.md").write_text("- [ ] [api#1](work/example/api/1-thing.md) Thing #backlog\n")
+    a.comment("group/api", 1, "note to self", author="me")  # in the web UI
+    f = issue_file(root, "api", 1)
+    run("sync", "-r", "a")
+    f.write_text(f.read_text() + "via iss\n")  # through iss
+    run("sync", "-r", "a")
+    run("sync", "-r", "a")
+    assert "💬" not in (root / "TODO.md").read_text()
+
+
+def test_mention_in_comment_adds_unlisted_issue(env, capsys):
+    root, a, b = env
+    set_remote(root, "a", "username: me")
+    a.add_issue("group/api", "Thing")
+    a.add_issue("group/api", "Other")
+    run("sync", "-r", "a")
+    a.comment("group/api", 1, "@me can you look?")
+    a.comment("group/api", 2, "cc @meow")  # someone else
+    a.edit("group/api", 2, description="ping @me.")
+    capsys.readouterr()
+    run("sync", "-r", "a")
+    out = capsys.readouterr().out
+    assert "+ api#1 (mentioned you)" in out and "+ api#2 (mentioned you)" in out
+    assert len(section(root, "## inbox")) == 2
+
+
+def test_no_username_no_assigned_trigger(env, capsys):
+    root, a, b = env
+    a.add_issue("group/api", "Thing")
+    run("sync", "-r", "a")
+    a.assign("group/api", 1, "me")
+    a.comment("group/api", 1, "@me hi")
+    run("sync", "-r", "a")
+    assert "## inbox" not in todo_lines(root)
+
+
+def test_dry_run_writes_no_inbox_and_keeps_first_run(env, capsys):
+    root, a, b = env
+    watch_api(root)
+    a.add_issue("group/api", "Thing")
+    run("pull", "-r", "a")  # downloads; first run happens here
+    assert len(section(root, "## New import")) == 1
+    a.add_issue("group/api", "Second")
+    before = (root / "TODO.md").read_text()
+    capsys.readouterr()
+    run("sync", "-r", "a", "-n")
+    assert (root / "TODO.md").read_text() == before
+    run("sync", "-r", "a")
+    assert "Second" in " ".join(section(root, "## inbox"))
+
+
+def test_dry_run_first_run_not_marked(env, capsys):
+    root, a, b = env
+    a.add_issue("group/api", "Thing")
+    run("pull", "-r", "a")
+    watch_api(root)  # watching switched on later: first run for this repo
+    run("sync", "-r", "a", "-n")
+    assert "## New import" not in todo_lines(root)
+    run("sync", "-r", "a")
+    assert len(section(root, "## New import")) == 1
