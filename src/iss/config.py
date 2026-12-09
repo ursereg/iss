@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import os
 import re
 from dataclasses import dataclass, field
@@ -10,6 +9,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from iss.errors import UserError
+from iss.state import SyncState
 from iss.util import load_yaml, rel
 
 CONFIG = "iss.yaml"
@@ -382,11 +382,7 @@ class Root:
         self.remotes = self.cfg.remotes
         self.sync = path / SYNC_DIR
         self.state_file = self.sync / "state.json"
-        self.state = json.loads(self.state_file.read_text()) if self.state_file.exists() else {}
-        self.state.setdefault("repos", {})
-        self.state.setdefault("rendered", {})
-        self.state.setdefault("labels", {})  # repo key -> label names the project can use (last sync)
-        self.state.setdefault("bubbles", [])  # issue keys whose TODO.md lines show 💬
+        self.state = SyncState.load(self.state_file)
         self.workspaces: dict[str, Workspace] = {}
         self.marks = Marks(self.cfg.marks)
         for wsfile in sorted(path.glob("*/workspace.yaml")):
@@ -418,7 +414,6 @@ class Root:
                         )
                     )
             self.workspaces[ws.name] = ws
-        self.state.setdefault("catchall", {})  # remote -> project paths with inbox finds stored locally
         self.retired: list[tuple[Workspace, str, str]] = []  # catch-all paths that are mirrored now
         for k, rc in self.remotes.items():
             iw = rc.inbox_workspace
@@ -429,11 +424,11 @@ class Root:
                 )
             if iw is not None:
                 mirrored = {r.path for w in self.workspaces.values() for r in w.repos if r.remote == k}
-                for path in self.state["catchall"].get(k, []):
-                    if path in mirrored:  # mirrored now: its inbox copies are moved over by the next sync
-                        self.retired.append((self.workspaces[iw], k, path))
+                for ppath in self.state.catchall.get(k, []):
+                    if ppath in mirrored:  # mirrored now: its inbox copies are moved over by the next sync
+                        self.retired.append((self.workspaces[iw], k, ppath))
                     else:
-                        add_catchall(self.workspaces[iw], k, path)
+                        add_catchall(self.workspaces[iw], k, ppath)
 
     def select(self, names) -> list[Workspace]:
         if not names:
@@ -450,8 +445,7 @@ class Root:
         return self.sync / "base" / repo.key
 
     def save_state(self):
-        self.sync.mkdir(parents=True, exist_ok=True)
-        self.state_file.write_text(json.dumps(self.state, indent=1, sort_keys=True))
+        self.state.save(self.state_file)
 
 
 def find_root() -> Path:

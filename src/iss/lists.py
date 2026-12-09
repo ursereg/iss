@@ -10,6 +10,7 @@ from iss.config import Repo, Root, Workspace
 from iss.issuefile import load_locals, update_frontmatter
 from iss.merge import has_markers
 from iss.report import Report
+from iss.state import LineAttrs
 from iss.util import fmt_dur, rel, tagify, write_if_changed
 
 LINE_RE = re.compile(r"^(\s*)- \[(.)\] (~~)?\[([^\]]*)\]\(([^)\s]+\.md)\)(.*)$")
@@ -116,7 +117,7 @@ def resolve_link(root: Root, base: Path, link: str, items: dict[str, Item]) -> t
     return None, "can't find an issue file for this link"
 
 
-def line_attrs(it: Item) -> dict:
+def line_attrs(it: Item) -> LineAttrs:
     r = it.rec
     return {
         "title": r["title"],
@@ -147,7 +148,7 @@ def render_line(it: Item, start: Path, indent="") -> str:
 
 def label_names(root: Root, items: dict | None = None) -> dict[str, str]:
     """`#front_end` → `front end`: labels seen at the last sync, column and priority labels, then tags in use."""
-    known = {tagify(n): n for names in root.state["labels"].values() for n in names}
+    known = {tagify(n): n for names in root.state.labels.values() for n in names}
     for w in root.workspaces.values():
         known.update({tagify(n): n for n in [*w.columns.labels, *w.prio.rev]})
     for it in (items if items is not None else all_items(root)).values():
@@ -183,7 +184,7 @@ def todo_keys(root: Root, items: dict) -> list[tuple[str, dict]]:
 def clear_bubbles(root: Root, items: dict):
     """A 💬 the user deleted from a TODO.md line stays deleted."""
     gone = {k for k, p in todo_keys(root, items) if not p["bubble"]}
-    root.state["bubbles"] = [k for k in root.state["bubbles"] if k not in gone]
+    root.state.bubbles = [k for k in root.state.bubbles if k not in gone]
 
 
 def ingest(root: Root, rep: Report, write=True) -> set[str]:
@@ -192,7 +193,7 @@ def ingest(root: Root, rep: Report, write=True) -> set[str]:
     a list line that isn't read here would be overwritten by the next refresh.
     write=False (dry run): keep them in ws.pending, which read_local applies in memory.
     Returns the keys of issues held back (copies edited differently); empty for now."""
-    rendered = root.state["rendered"]
+    rendered = root.state.rendered
     items = all_items(root)
     clear_bubbles(root, items)
     known = label_names(root, items)
@@ -314,7 +315,7 @@ def regen(root: Root, ws: Workspace, renames: dict | None = None, held: frozense
     # held (copies edited differently): each copy stays exactly as typed, in its place; one under a
     # heading that isn't a column goes to the end of the column it was last shown in
     held_here = {k for es in entries.values() for k, _ in es if k in held and k in items}
-    rendered = root.state["rendered"]
+    rendered = root.state.rendered
     for hd, es in list(entries.items()):
         if hd not in ws.columns.label:
             for k, ln in es:
@@ -391,7 +392,7 @@ def regen(root: Root, ws: Workspace, renames: dict | None = None, held: frozense
         write_if_changed(pdir / "INDEX.md", "\n".join(out).rstrip() + "\n")
 
     # remember what we rendered, so edits to lines can be detected next time
-    rendered = root.state["rendered"]
+    rendered = root.state.rendered
     prefix = root.key(ws.dir) + "/"
     for k in [k for k in rendered if k.startswith(prefix) and k not in held]:
         del rendered[k]
@@ -426,7 +427,7 @@ def regen_todo(root: Root, renames: dict | None = None, held: frozenset = frozen
                 k = renames.get(k0)
             if k in items and k not in held:
                 ln = render_line(items[k], root.dir, p["indent"])
-                if k in root.state["bubbles"]:
+                if k in root.state.bubbles:
                     ln += " " + BUBBLE
         lines.append(ln)
     write_if_changed(todo, "\n".join(lines) + "\n")
@@ -436,7 +437,7 @@ def warn_unknown_tags(root: Root, rep: Report, wss: list):
     """Offline: tags in issue files that weren't labels of their project at the last sync."""
     for ws in wss:
         for repo in ws.repos:
-            cached = root.state["labels"].get(repo.key)
+            cached = root.state.labels.get(repo.key)
             if cached is None:
                 continue
             by_iid, new, _ = load_locals(repo)

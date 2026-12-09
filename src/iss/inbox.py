@@ -7,17 +7,20 @@ from iss.config import Repo, Root
 from iss.issuefile import Local, Note, RemoteRecord
 from iss.lists import BUBBLE, LINE_RE, TODO_HEADER, all_items, render_line, todo_keys
 from iss.report import Report
+from iss.state import SeenIssue
 from iss.util import write_if_changed
 
 
 class Triggers:
     """Inbox triggers for one repo. What the inbox has seen of each issue (newest comment id,
-    assignees, mention in the description) is kept in state["inbox_seen"][repo key][iid] and
+    assignees, mention in the description) is kept in state.inbox_seen[repo key][iid] and
     recorded as soon as the issue is checked, so each trigger fires once, even if the issue's
     sync then fails. While a repo floods (first run: never checked, or username/watch changed),
     issues not seen yet fire on their current state; a flood that breaks off resumes next time."""
 
-    def __init__(self, repo: Repo, me: str | None, flooding: bool, seen: dict, events: list):
+    def __init__(
+        self, repo: Repo, me: str | None, flooding: bool, seen: dict[str, SeenIssue], events: list[InboxEvent]
+    ):
         self.repo, self.me, self.flooding, self.seen, self.events = repo, me, flooding, seen, events
 
     def mentions(self, text) -> bool:
@@ -43,22 +46,20 @@ class Triggers:
                 if desc_mention or any(self.mentions(n["body"]) for n in others):
                     why.append("mentioned you")
         else:
-            last = S["note"] if S else -1
+            last = S.note if S else -1
             new = [n for n in others if S is not None and (n.get("id") or 0) > last]
             if is_open:
                 if S is None and L is None and self.repo.watch and R["meta"].get("author") != me:
                     why.append("new issue")
-                if assigned and (S is None or me not in S["assignees"]):
+                if assigned and (S is None or me not in S.assignees):
                     why.append("assigned to you")
-                if (desc_mention and not (S and S["mention"])) or any(self.mentions(n["body"]) for n in new):
+                if (desc_mention and not (S and S.mention)) or any(self.mentions(n["body"]) for n in new):
                     why.append("mentioned you")
             if new:
                 why.append("new comment")
-        self.seen[str(iid)] = {
-            "note": max([n.get("id") or 0 for n in notes], default=0),
-            "assignees": assignees,
-            "mention": desc_mention,
-        }
+        self.seen[str(iid)] = SeenIssue(
+            note=max([n.get("id") or 0 for n in notes], default=0), assignees=assignees, mention=desc_mention
+        )
         for w in why:
             self.events.append(InboxEvent(self.repo.remote, self.repo.path, iid, w, first))
 
@@ -125,10 +126,10 @@ def apply_inbox(root: Root, events: list[InboxEvent], rep: Report, dry: bool):
         if k in listed:
             if all(e.first for e in evs):
                 continue  # a first run reports what matches now; you already have these listed
-            if k not in root.state["bubbles"]:
+            if k not in root.state.bubbles:
                 rep.add("TODO.md", f"{'would flag' if dry else BUBBLE} {ref} ({reasons})")
                 if not dry:
-                    root.state["bubbles"].append(k)
+                    root.state.bubbles.append(k)
             continue
         if all(e.reason in BUBBLE_ONLY for e in evs):
             continue

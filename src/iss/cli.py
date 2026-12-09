@@ -33,6 +33,7 @@ from iss.issuefile import IssueRecord, load_base, load_locals, render_issue
 from iss.lists import ingest, label_names, refresh_lists, regen_todo, tag_label, warn_unknown_tags
 from iss.merge import changed_fields, has_markers
 from iss.report import Report
+from iss.state import RepoState
 from iss.sync import inbox_server, retire_catchall, sync_repo
 from iss.util import parse_dur, rel, slug
 from iss.vcs import git_commit
@@ -149,7 +150,7 @@ def cmd_status(args):
                     rep.add(repo.key, f"#{iid}: comment waiting to be posted")
             for L in new:
                 rep.add(repo.key, f"{L.path.name}: new issue “{L.rec['title']}”")
-            last = root.state["repos"].get(repo.key, {}).get("last_sync")
+            last = (root.state.repos.get(repo.key) or RepoState()).last_sync
             if not last:
                 rep.add(repo.key, "never synced")
     root.save_state()

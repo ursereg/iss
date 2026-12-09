@@ -14,6 +14,7 @@ from iss.labels import LabelGate, new_issue_labels
 from iss.lists import all_items, todo_keys
 from iss.merge import changed_fields, describe_payload, has_markers, merge, push_payload
 from iss.report import Report
+from iss.state import InboxRemoteState, RepoState, SeenIssue
 from iss.util import slug, write_if_changed
 
 
@@ -32,22 +33,23 @@ def sync_repo(
 ):
     ws = repo.ws
     gate = LabelGate(gl, repo, policy, rep, dry, push)
-    st = root.state["repos"].setdefault(repo.key, {})
+    st = root.state.repos.setdefault(repo.key, RepoState())
     me = root.remotes[repo.remote].username
     marker = [me, repo.watch]  # a change of either is a fresh start for the inbox
-    all_seen = root.state.setdefault("inbox_seen", {})
-    if st.get("inbox") != marker:  # fresh start: forget what was seen, flood until a full pass
-        seen: dict = {}
+    all_seen = root.state.inbox_seen
+    seen: dict[str, SeenIssue]
+    if st.inbox != marker:  # fresh start: forget what was seen, flood until a full pass
+        seen = {}
         flooding = True
         if not dry:
-            st["inbox"], st["inbox_flood"], all_seen[repo.key] = marker, True, seen
+            st.inbox, st.inbox_flood, all_seen[repo.key] = marker, True, seen
     else:
-        flooding = bool(st.get("inbox_flood"))
+        flooding = st.inbox_flood
         seen = all_seen.setdefault(repo.key, {}) if not dry else dict(all_seen.get(repo.key, {}))
     if dry:
-        seen = {k: dict(v) for k, v in seen.items()}  # a dry run records nothing
+        seen = {k: v.model_copy(deep=True) for k, v in seen.items()}  # a dry run records nothing
     trig = Triggers(repo, me, flooding, seen, events if events is not None else [])
-    last = st.get("last_sync")
+    last = st.last_sync
     locals_, new_locals, errors = load_locals(repo)
     for e in errors:
         rep.add(repo.key, f"skipped (can't read) {e}")
@@ -96,11 +98,11 @@ def sync_repo(
         create_issue(root, gl, repo, L, rep, renames)
 
     if gate.known is not None and not dry:
-        root.state["labels"][repo.key] = sorted(gate.known)  # after the loop: includes labels created here
+        root.state.labels[repo.key] = sorted(gate.known)  # after the loop: includes labels created here
     if not dry and max_upd:
-        st["last_sync"] = max_upd
+        st.last_sync = max_upd
     if not dry:
-        st["inbox_flood"] = False  # a full pass: the flood is over
+        st.inbox_flood = False  # a full pass: the flood is over
 
 
 def inbox_server(
@@ -123,8 +125,8 @@ def inbox_server(
     if not (ib.assigned == "server" or ib.mentions == "server" or groups) or rc.inbox_workspace is None:
         return
     ws = root.workspaces[rc.inbox_workspace]
-    rs = root.state.setdefault("inbox_remote", {}).setdefault(rname, {})
-    new_rs: dict = {"groups": {}}
+    rs = root.state.inbox_remote.setdefault(rname, InboxRemoteState())
+    new_rs = InboxRemoteState()
     hits: dict[tuple[str, int], dict] = {}
     where = f"remote {rname}"
     mirrored = {r.path for w in root.workspaces.values() for r in w.repos if r.remote == rname and not r.catchall}
@@ -157,27 +159,27 @@ def inbox_server(
                 refused(e, "issues assigned to you server-wide", "user-level Work Item: Read", "assigned")
                 lst = None
             if lst is not None:
-                prev = rs.get("assigned")
+                prev = rs.assigned
                 for js in lst:
                     ref = js["references"]["full"]
                     hits[issue_ref(js)] = js
                     if prev is None or ref not in prev:
                         found(js, "assigned to you", prev is None)
-                new_rs["assigned"] = [js["references"]["full"] for js in lst if delivered(js)]
+                new_rs.assigned = [js["references"]["full"] for js in lst if delivered(js)]
     for g in groups:
         try:
             lst = gl.group_issues(g)
         except ApiError as e:
             refused(e, f"issues of group {g}", "Work Item: Read on the group", "watch_groups")
             continue
-        prev = (rs.get("groups") or {}).get(g)
+        prev = rs.groups.get(g)
         for js in lst:
             hits[issue_ref(js)] = js
             if prev is None or (
                 js["references"]["full"] not in prev and (js.get("author") or {}).get("username") != me
             ):
                 found(js, "new issue", prev is None)
-        new_rs["groups"][g] = [js["references"]["full"] for js in lst if delivered(js)]
+        new_rs.groups[g] = [js["references"]["full"] for js in lst if delivered(js)]
     if ib.mentions == "server":
         try:
             todos = gl.todos()
@@ -185,11 +187,11 @@ def inbox_server(
             refused(e, "your GitLab to-dos", "Todo: Read", "mentions")
             todos = None
         if todos is not None:
-            prev = rs.get("todos")
+            prev = rs.todos
             for t in todos:
                 if prev is None or t["id"] not in prev:
                     found(t["target"], "mentioned you", prev is None)
-            new_rs["todos"] = sorted({t["id"] for t in todos if delivered(t["target"])} | set(prev or []))
+            new_rs.todos = sorted({t["id"] for t in todos if delivered(t["target"])} | set(prev or []))
 
     # catch-all: this sync's finds, plus issues already stored there that TODO.md links to
     by_path: dict[str, dict[int, dict]] = {}
@@ -210,15 +212,17 @@ def inbox_server(
         repo = add_catchall(ws, rname, path)
         sync_repo(root, gl, repo, push, dry, rep, renames, held, policy, events, listing=listing)
         if not dry:
-            paths = root.state["catchall"].setdefault(rname, [])
+            paths = root.state.catchall.setdefault(rname, [])
             if path not in paths:
                 paths.append(path)
     if not dry:
-        for k in ("assigned", "todos"):
-            if k not in new_rs and k in rs:
-                new_rs[k] = rs[k]  # refused this time: keep what we knew
-        new_rs["groups"] = {**{g: v for g, v in (rs.get("groups") or {}).items() if g in groups}, **new_rs["groups"]}
-        root.state["inbox_remote"][rname] = new_rs
+        # refused this time: keep what we knew
+        if new_rs.assigned is None:
+            new_rs.assigned = rs.assigned
+        if new_rs.todos is None:
+            new_rs.todos = rs.todos
+        new_rs.groups = {**{g: v for g, v in rs.groups.items() if g in groups}, **new_rs.groups}
+        root.state.inbox_remote[rname] = new_rs
 
 
 def retire_catchall(root: Root, rep: Report, renames: dict, dry: bool, remotes: set):
@@ -257,8 +261,8 @@ def retire_catchall(root: Root, rep: Report, renames: dict, dry: bool, remotes: 
         if not dry:
             shutil.rmtree(old.dir, ignore_errors=True)
             shutil.rmtree(root.base_dir(old), ignore_errors=True)
-            root.state["catchall"][rname].remove(path)
-            root.state["bubbles"] = [renames.get(k, k) for k in root.state["bubbles"]]
+            root.state.catchall[rname].remove(path)
+            root.state.bubbles = [renames.get(k, k) for k in root.state.bubbles]
 
 
 def sync_issue(

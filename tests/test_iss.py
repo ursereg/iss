@@ -1306,6 +1306,19 @@ def test_dry_run_writes_no_inbox_and_keeps_first_run(env, capsys):
     assert "Second" in " ".join(section(root, "## inbox"))
 
 
+def test_dry_run_leaves_state_file_unchanged(env, capsys):
+    root, a, b = env
+    a.add_issue("group/api", "Thing")
+    run("pull", "-r", "a")
+    state = root / ".sync" / "state.json"
+    before = state.read_bytes()
+    watch_api(root)
+    set_remote(root, "a", "username: me")
+    a.add_issue("group/api", "Second")
+    run("sync", "-r", "a", "-n")
+    assert state.read_bytes() == before
+
+
 def test_dry_run_first_run_not_marked(env, capsys):
     root, a, b = env
     a.add_issue("group/api", "Thing")
