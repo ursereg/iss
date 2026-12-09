@@ -6,7 +6,7 @@ Layout (the root is the folder that holds iss.yaml):
     iss.yaml                       GitLab servers ("remotes")
     <workspace>/workspace.yaml     board columns and priority labels
     <workspace>/BOARD.md           generated board, editable (move lines, edit tags)
-    <workspace>/TODO.md            your own ordered list; issue lines get refreshed
+    TODO.md                        your own list across all workspaces; issue lines get refreshed
     <workspace>/<project>/project.yaml   repos: name -> remote:group/path
     <workspace>/<project>/INDEX.md       generated index
     <workspace>/<project>/<repo>/<iid>-slug.md   one file per issue
@@ -905,6 +905,13 @@ def collect(root: Root, ws: Workspace) -> dict[str, Item]:
     return items
 
 
+def all_items(root: Root) -> dict[str, Item]:
+    items: dict[str, Item] = {}
+    for ws in root.workspaces.values():
+        items.update(collect(root, ws))
+    return items
+
+
 def line_attrs(it: Item) -> dict:
     r = it.rec
     return {"title": r["title"], "column": r["column"], "closed": r["closed"], "tags": r["tags"],
@@ -935,21 +942,29 @@ def update_frontmatter(path: Path, updates: dict):
     path.write_text(f"---\n{head}---\n{body}", encoding="utf-8")
 
 
-def ingest(root: Root, ws: Workspace, rep: Report, write=True):
-    """Apply edits made to issue lines in BOARD.md / TODO.md back to the issue files.
-    write=False (dry run): keep them in ws.pending, which read_local applies in memory."""
+def ingest(root: Root, rep: Report, write=True) -> set[str]:
+    """Apply edits made to issue lines in every workspace's BOARD.md and the root TODO.md back
+    to the issue files. Always covers all workspaces, whatever a command was asked to sync:
+    a list line that isn't read here would be overwritten by the next refresh.
+    write=False (dry run): keep them in ws.pending, which read_local applies in memory.
+    Returns the keys of issues held back (copies edited differently); empty for now."""
     rendered = root.state["rendered"]
-    items = collect(root, ws)
+    items = all_items(root)
     known = {tagify(t): t for it in items.values() for t in it.rec["tags"]}
-    for doc in (ws.dir / "BOARD.md", ws.dir / "TODO.md"):
+    for w in root.workspaces.values():
+        if (w.dir / "TODO.md").exists():
+            rep.add(f"{w.name}/TODO.md", f"{w.name}/TODO.md is no longer used; move its lines to TODO.md")
+    docs = [(w.dir / "BOARD.md", w) for w in root.workspaces.values()] + [(root.dir / "TODO.md", None)]
+    for doc, board_ws in docs:
         if not doc.exists():
             continue
-        is_board = doc.name == "BOARD.md"
+        is_board = board_ws is not None
+        where = root.key(doc)
         heading = None
         for ln in doc.read_text(encoding="utf-8").splitlines():
             h = HEAD_RE.match(ln)
             if h:
-                heading = h.group(1) if h.group(1) in ws.columns.label else None
+                heading = h.group(1) if is_board and h.group(1) in board_ws.columns.label else None
                 continue
             p = parse_line(ln)
             if not p:
@@ -958,6 +973,7 @@ def ingest(root: Root, ws: Workspace, rep: Report, write=True):
             prev, it = rendered.get(key), items.get(key)
             if not prev or not it or "column" not in prev:  # "column": skip state from before phase 1
                 continue
+            ws, name = it.repo.ws, root.key(it.path)
             up = {}
             if p["title"] and p["title"] != " ".join(prev["title"].split()):
                 up["title"] = p["title"]
@@ -970,13 +986,11 @@ def ingest(root: Root, ws: Workspace, rep: Report, write=True):
             elif p["mark"] != prev["mark"]:
                 col = ws.columns.for_mark(p["mark"], ws.marks)
                 if col is None:
-                    rep.add(f"{ws.name}/{doc.name}",
-                            f"{rel(it.path, ws.dir)}: this workspace has no column for [{p['mark']}]; left as is")
+                    rep.add(where, f"{name}: this workspace has no column for [{p['mark']}]; left as is")
                 elif col != prev["column"]:
                     up["column"] = col
             if p["struck"] is None:
-                rep.add(f"{ws.name}/{doc.name}",
-                        f"{rel(it.path, ws.dir)}: ~~ doesn't wrap the whole line; open/closed left as is")
+                rep.add(where, f"{name}: ~~ doesn't wrap the whole line; open/closed left as is")
             elif p["struck"] != prev["closed"]:
                 up["closed"] = p["struck"]
             tags = sorted({known.get(t, t) for t in p["tags"] if t not in ws.columns.label})
@@ -993,10 +1007,11 @@ def ingest(root: Root, ws: Workspace, rep: Report, write=True):
                     update_frontmatter(it.path, up)
                 else:
                     ws.pending.setdefault(it.path.resolve(), {}).update(up)
-                rep.add(f"{ws.name}/{doc.name}", f"{rel(it.path, ws.dir)}: {', '.join(up)} edited on the list")
+                rep.add(where, f"{name}: {', '.join(up)} edited on the list")
+    return set()
 
 
-def regen(root: Root, ws: Workspace, renames: dict | None = None):
+def regen(root: Root, ws: Workspace, renames: dict | None = None, held: frozenset = frozenset()):
     renames = renames or {}
     items = collect(root, ws)
     cutoff = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=ws.closed_days)).isoformat()
@@ -1038,24 +1053,6 @@ def regen(root: Root, ws: Workspace, renames: dict | None = None):
         if keys:
             out.append("")
     write_if_changed(board, "\n".join(out).rstrip() + "\n")
-
-    # TODO.md: your file; only issue lines are refreshed
-    todo = ws.dir / "TODO.md"
-    if not todo.exists():
-        todo.write_text(f"# {ws.name} todo\n\n<!-- Your list: order and group it however you like. "
-                        "Copy issue lines here from BOARD.md; iss keeps them up to date and syncs edits. "
-                        "Other lines are yours and never touched. -->\n\n", encoding="utf-8")
-    else:
-        lines = []
-        for ln in todo.read_text(encoding="utf-8").splitlines():
-            p = parse_line(ln)
-            if p:
-                k = root.key(ws.dir / p["link"])
-                k = renames.get(k, k)
-                if k in items:
-                    ln = render_line(items[k], ws.dir, p["indent"])
-            lines.append(ln)
-        write_if_changed(todo, "\n".join(lines) + "\n")
 
     # INDEX.md per project
     for proj in ws.projects:
@@ -1100,6 +1097,37 @@ def regen(root: Root, ws: Workspace, renames: dict | None = None):
 
 # --------------------------------------------------------------------------- git
 
+TODO_HEADER = ("# TODO\n\n<!-- Your list across all workspaces: headings, order and your own lines are yours. "
+               "Copy issue lines here from any BOARD.md or INDEX.md; iss keeps them up to date and syncs "
+               "edits to them. -->\n\n")
+
+
+def regen_todo(root: Root, renames: dict | None = None, held: frozenset = frozenset()):
+    """Refresh issue lines of the root TODO.md in place; every other line stays as it is."""
+    renames = renames or {}
+    todo = root.dir / "TODO.md"
+    if not todo.exists():
+        todo.write_text(TODO_HEADER, encoding="utf-8")
+        return
+    items = all_items(root)
+    lines = []
+    for ln in todo.read_text(encoding="utf-8").splitlines():
+        p = parse_line(ln)
+        if p:
+            k = root.key(root.dir / p["link"])
+            k = renames.get(k, k)
+            if k in items and k not in held:
+                ln = render_line(items[k], root.dir, p["indent"])
+        lines.append(ln)
+    write_if_changed(todo, "\n".join(lines) + "\n")
+
+
+def refresh_lists(root: Root, renames: dict | None = None, held: frozenset = frozenset()):
+    for ws in root.workspaces.values():
+        regen(root, ws, renames, held)
+    regen_todo(root, renames, held)
+
+
 def git(root: Root, *args, check=True):
     return subprocess.run(["git", "-C", str(root.dir), *args], capture_output=True, text=True, check=check)
 
@@ -1123,10 +1151,9 @@ def cmd_sync(args, push: bool):
     rep, renames = Report(), {}
     if not args.dry_run:
         git_commit(root, f"iss: snapshot before {'sync' if push else 'pull'}")
-    for ws in wss:
-        ingest(root, ws, rep, write=not args.dry_run)
-        if not args.dry_run:
-            regen(root, ws)
+    held = ingest(root, rep, write=not args.dry_run)
+    if not args.dry_run:
+        refresh_lists(root, held=frozenset(held))
     by_remote: dict[str, list[Repo]] = {}
     for ws in wss:
         for repo in ws.repos:
@@ -1154,8 +1181,7 @@ def cmd_sync(args, push: bool):
             except ApiError as e:
                 rep.add(repo.key, f"✗ {e}")
     if not args.dry_run:
-        for ws in wss:
-            regen(root, ws, renames)
+        refresh_lists(root, renames, frozenset(held))
         root.save_state()
         git_commit(root, f"iss: {'sync' if push else 'pull'}")
     rep.show()
@@ -1164,9 +1190,9 @@ def cmd_sync(args, push: bool):
 def cmd_status(args):
     root = Root(find_root())
     rep = Report()
+    held = ingest(root, rep)
+    refresh_lists(root, held=frozenset(held))
     for ws in root.select(args.workspace):
-        ingest(root, ws, rep)
-        regen(root, ws)
         for repo in ws.repos:
             by_iid, new, errors = load_locals(repo)
             bases = load_base(root, repo)
@@ -1195,9 +1221,9 @@ def cmd_status(args):
 def cmd_board(args):
     root = Root(find_root())
     rep = Report()
-    for ws in root.select(args.workspace):
-        ingest(root, ws, rep)
-        regen(root, ws)
+    root.select(args.workspace)  # still validates the names
+    held = ingest(root, rep)
+    refresh_lists(root, held=frozenset(held))
     root.save_state()
     rep.show()
 
@@ -1237,9 +1263,9 @@ def cmd_new(args):
         n += 1
     path.parent.mkdir(parents=True, exist_ok=True)
     rep = Report()
-    ingest(root, ws, rep)  # apply pending BOARD/TODO edits first, or regen would drop them
+    held = ingest(root, rep)  # apply pending list edits first, or the refresh would drop them
     path.write_text(render_issue(rec, {}, repo, []), encoding="utf-8")
-    regen(root, ws)
+    refresh_lists(root, held=frozenset(held))
     root.save_state()
     if rep.lines:
         rep.show()

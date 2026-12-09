@@ -142,8 +142,9 @@ def test_board_and_todo_edits(env, capsys):
 
     # TODO: tick off Three, rename it, keep it in my own section
     three = next(l for l in board.splitlines() if "Three" in l)
-    (root / "work" / "TODO.md").write_text(
-        "# my list\n\n## this week\n" + three.replace("] [api#3]", "] ~~[api#3]").replace("Three", "Three renamed") + "~~" +
+    (root / "TODO.md").write_text(
+        "# my list\n\n## this week\n" + three.replace("] [api#3]", "] ~~[api#3]").replace("Three", "Three renamed")
+        .replace("](example/", "](work/example/") + "~~" +
         "\n- [ ] personal note, untouched\n")
     run("sync", "-r", "a")
     i1, i2, i3 = (a.issue("group/api", n) for n in (1, 2, 3))
@@ -154,16 +155,16 @@ def test_board_and_todo_edits(env, capsys):
     assert "front end" in i3["labels"]  # label with a space survives #front_end round trip
     assert "status::todo" in i3["labels"]  # closing keeps the board label
 
-    todo = (root / "work" / "TODO.md").read_text()
+    todo = (root / "TODO.md").read_text()
     assert "## this week" in todo and "personal note, untouched" in todo
-    assert "- [ ] ~~[api#3](example/api/3-three.md) Three renamed #todo #front_end~~" in todo
+    assert "- [ ] ~~[api#3](work/example/api/3-three.md) Three renamed #todo #front_end~~" in todo
     board = board_p.read_text()
     assert board.index("One") > board.index("## doing")
 
     # remote change flows back into the TODO line
     a.edit("group/api", 3, title="Three, by someone else")
     run("pull", "-r", "a")
-    assert "Three, by someone else" in (root / "work" / "TODO.md").read_text()
+    assert "Three, by someone else" in (root / "TODO.md").read_text()
 
 
 def test_new_issue_and_link_rename(env, capsys):
@@ -173,14 +174,14 @@ def test_new_issue_and_link_rename(env, capsys):
     board = (root / "work" / "BOARD.md").read_text()
     line = next(l for l in board.splitlines() if "Write docs" in l)
     assert "[api#new]" in line
-    (root / "work" / "TODO.md").write_text("# todo\n\n" + line + "\n")
+    (root / "TODO.md").write_text("# todo\n\n" + line.replace("](example/", "](work/example/") + "\n")
     run("sync", "-r", "a")
     i = a.issue("group/api", 1)
     assert i["title"] == "Write docs"
     assert set(i["labels"]) == {"docs", "status::doing", "priority::low"}
     assert i["time_stats"]["time_estimate"] == 3 * 3600 and i["due_date"] == "2026-12-31"
     assert not newf.exists()
-    assert "[api#1](example/api/1-write-docs.md)" in (root / "work" / "TODO.md").read_text()
+    assert "[api#1](work/example/api/1-write-docs.md)" in (root / "TODO.md").read_text()
 
 
 def test_remote_comment_and_incremental(env, capsys):
@@ -327,18 +328,21 @@ def test_comment_on_older_closed_issue_arrives_and_is_reported(env, capsys):
 def test_dry_run_leaves_files_untouched_but_shows_list_edits(env, capsys):
     root, a, b = env
     a.add_issue("group/api", "Thing")
+    a.add_issue("group/api", "Other")
     run("pull", "-r", "a")
     board = root / "work" / "BOARD.md"
     board.write_text(board.read_text().replace("Thing #backlog", "Thing #backlog !!"))
+    (root / "TODO.md").write_text("# mine\n- [ ] [api#2](work/example/api/2-other.md) Other #backlog !\n")
     snap = {p: p.read_bytes() for p in root.rglob("*") if p.is_file() and ".git" not in p.parts}
     capsys.readouterr()
     run("sync", "-r", "a", "-n")
     out = capsys.readouterr().out
-    assert "add_labels=priority::medium" in out
+    assert "add_labels=priority::medium" in out and "add_labels=priority::low" in out
     assert {p: p.read_bytes() for p in snap} == snap
     run("sync", "-r", "a")
     out = capsys.readouterr().out
-    assert out.count("edited on the list") == 1 and a.issue("group/api", 1)["labels"] == ["priority::medium"]
+    assert out.count("edited on the list") == 2 and a.issue("group/api", 1)["labels"] == ["priority::medium"]
+    assert a.issue("group/api", 2)["labels"] == ["priority::low"]
 
 
 def test_bad_token_is_not_called_unreachable(env, capsys):
@@ -471,3 +475,65 @@ def test_closed_must_be_true_or_false(env, capsys):
     run("sync", "-r", "a")
     assert "closed must be true or false" in capsys.readouterr().out
     assert a.issue("group/api", 1)["state"] == "closed"
+
+
+def add_lab(root, projects="tools", repos="  cli: b:ops/cli\n"):
+    (root / "lab" / projects).mkdir(parents=True)
+    (root / "lab" / "workspace.yaml").write_text(iss.INIT_WORKSPACE)
+    (root / "lab" / projects / "project.yaml").write_text("repos:\n" + repos)
+
+
+def test_global_todo_spans_workspaces(env, capsys):
+    root, a, b = env
+    add_lab(root)
+    a.add_issue("group/api", "Api thing", labels=["status::todo"])
+    b.add_issue("ops/cli", "Cli thing", labels=["status::todo"])
+    run("pull")
+    (root / "TODO.md").write_text(
+        "# mine\n\n## today\n- [ ] send minutes ! [2026-12-09] #meeting\n"
+        "- [x] [api#1](work/example/api/1-api-thing.md) Api thing #todo\n"
+        "  - [ ] ~~[cli#1](lab/tools/cli/1-cli-thing.md) Cli thing #todo~~\n")
+    run("sync")
+    assert a.issue("group/api", 1)["labels"] == ["status::done"]
+    assert b.issue("ops/cli", 1)["state"] == "closed"
+    t = (root / "TODO.md").read_text()
+    assert t.startswith("# mine\n\n## today\n- [ ] send minutes ! [2026-12-09] #meeting\n")
+    assert "- [x] [api#1](work/example/api/1-api-thing.md) Api thing #done\n" in t
+    assert "  - [ ] ~~[cli#1](lab/tools/cli/1-cli-thing.md) Cli thing #todo~~\n" in t
+
+
+def test_workspace_todo_is_ignored_and_reported(env, capsys):
+    root, a, b = env
+    a.add_issue("group/api", "Thing")
+    run("pull", "-r", "a")
+    old = root / "work" / "TODO.md"
+    text = "- [ ] [api#1](example/api/1-thing.md) Thing #backlog !!!\n"
+    old.write_text(text)
+    run("sync", "-r", "a")
+    assert "work/TODO.md is no longer used" in capsys.readouterr().out
+    assert old.read_text() == text and a.issue("group/api", 1)["labels"] == []
+
+
+def test_plain_local_tasks_untouched(env, capsys):
+    root, a, b = env
+    a.add_issue("group/api", "Thing")
+    run("pull", "-r", "a")
+    text = ("# mine\n\n## today\n- [ ] send minutes ! [2026-12-09] #meeting\n- [x] ~~dropped idea~~\n"
+            "  - [/] nested thing\n\nfree text with a [link](https://example.com)\n")
+    (root / "TODO.md").write_text(text)
+    run("board")
+    run("sync", "-r", "a")
+    assert (root / "TODO.md").read_text() == text
+
+
+def test_list_edit_in_unselected_workspace_is_kept(env, capsys):
+    root, a, b = env
+    add_lab(root)
+    b.add_issue("ops/cli", "Cli thing")
+    run("pull")
+    (root / "TODO.md").write_text("- [ ] [cli#1](lab/tools/cli/1-cli-thing.md) Cli thing #backlog !!\n")
+    run("sync", "work")
+    f = next((root / "lab" / "tools" / "cli").glob("1-*.md"))
+    assert "priority: 2" in f.read_text() and "!!" in (root / "TODO.md").read_text()
+    run("sync", "lab")
+    assert b.issue("ops/cli", 1)["labels"] == ["priority::medium"]
