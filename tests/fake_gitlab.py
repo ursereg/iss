@@ -20,6 +20,7 @@ class FakeGitLab:
         self.labels: dict[tuple[str, str], set[str]] = {}  # ("groups"|"projects", path) -> names
         self.labels_forbidden = False        # 403 on listing labels (token without Label: Read)
         self.group_labels_forbidden = False  # 403 on creating group labels
+        self.labels_broken = False           # 500 on listing labels
         self.lock = threading.Lock()
         handler = type("H", (Handler,), {"gl": self})
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
@@ -132,6 +133,8 @@ class Handler(BaseHTTPRequestHandler):
                 if method == "GET":
                     if gl.labels_forbidden:
                         return self.send(403, {"message": "403 Forbidden"})
+                    if gl.labels_broken:
+                        return self.send(500, {"message": "500 Internal Server Error"})
                     if kind == "projects":
                         found = gl.known(path)
                     else:

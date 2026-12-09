@@ -844,3 +844,48 @@ def test_labels_command_lists_and_creates(env, capsys):
     assert "project-level only: priority::high" in out
     run("labels", "-r", "a", "--create-group")
     assert {"status::todo", "priority::low"} <= a.labels[("groups", "group")]
+
+
+def test_pull_survives_label_list_error(env, capsys):
+    root, a, b = env
+    a.add_issue("group/api", "Thing")
+    a.labels_broken = True
+    run("pull", "-r", "a")
+    assert issue_file(root, "api", 1).exists()
+
+
+def test_underscore_tag_matches_existing_spaced_label(env, capsys):
+    root, a, b = env
+    set_policy(root, "refuse")
+    a.add_label("groups", "group", "front end")
+    a.add_issue("group/api", "Thing")
+    run("pull", "-r", "a")
+    board = root / "work" / "BOARD.md"
+    board.write_text(board.read_text().replace("Thing #backlog", "Thing #backlog #front_end"))
+    run("sync", "-r", "a")
+    assert a.issue("group/api", 1)["labels"] == ["front end"]
+
+
+def test_spaced_priority_label_typed_as_tag_is_not_applied(env, capsys):
+    root, a, b = env
+    cfg = root / "work" / "workspace.yaml"
+    cfg.write_text(cfg.read_text() + 'priority: {1: "prio low", 2: "prio mid", 3: "prio high"}\n')
+    a.add_issue("group/api", "Thing")
+    run("pull", "-r", "a")
+    board = root / "work" / "BOARD.md"
+    board.write_text(board.read_text().replace("Thing #backlog", "Thing #backlog #prio_high"))
+    capsys.readouterr()
+    run("board")
+    assert "use !, !! or !!!" in capsys.readouterr().out
+
+
+def test_label_cache_fresh_after_project_labels(env, capsys):
+    root, a, b = env
+    set_policy(root, "refuse")
+    a.add_issue("group/api", "Thing")
+    run("pull", "-r", "a")
+    fm_edit(issue_file(root, "api", 1), tags=["brandnew"])
+    run("sync", "-r", "a", "--project-labels")
+    capsys.readouterr()
+    run("status")
+    assert "isn't a label" not in capsys.readouterr().out

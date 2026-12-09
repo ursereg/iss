@@ -703,13 +703,14 @@ class LabelGate:
     """Decides whether a push may add labels that don't exist yet (GitLab would silently
     create them at project level). Policy: refuse (default), project, group."""
 
-    def __init__(self, gl: GitLab, repo: Repo, policy: str, rep: Report, dry: bool):
+    def __init__(self, gl: GitLab, repo: Repo, policy: str, rep: Report, dry: bool, push: bool = True):
         self.gl, self.repo, self.policy, self.rep, self.dry = gl, repo, policy, rep, dry
         try:
             self.known: set[str] | None = {l["name"] for l in gl.labels(repo.path)}
         except ApiError as e:
-            if e.status not in (401, 403, 404):
+            if push and e.status not in (401, 403, 404):
                 raise
+            # pull never needs labels: whatever went wrong, it goes on without them
             self.known = None
             rep.add(repo.key, "can't read labels (token needs Label: Read); new labels not checked")
 
@@ -758,9 +759,7 @@ def new_issue_labels(ws: Workspace, rec: dict) -> list[str]:
 def sync_repo(root: Root, gl: GitLab, repo: Repo, push: bool, dry: bool, rep: Report, renames: dict,
               held: frozenset = frozenset(), policy: str = "refuse"):
     ws = repo.ws
-    gate = LabelGate(gl, repo, policy, rep, dry)
-    if gate.known is not None:
-        root.state["labels"][repo.key] = sorted(gate.known)
+    gate = LabelGate(gl, repo, policy, rep, dry, push)
     st = root.state["repos"].setdefault(repo.key, {})
     last = st.get("last_sync")
     locals_, new_locals, errors = load_locals(repo)
@@ -808,6 +807,8 @@ def sync_repo(root: Root, gl: GitLab, repo: Repo, push: bool, dry: bool, rep: Re
             continue
         create_issue(root, gl, repo, L, rep, renames)
 
+    if gate.known is not None and not dry:
+        root.state["labels"][repo.key] = sorted(gate.known)  # after the loop: includes labels created here
     if not dry and max_upd:
         st["last_sync"] = max_upd
 
@@ -1050,7 +1051,11 @@ def ingest(root: Root, rep: Report, write=True) -> set[str]:
     Returns the keys of issues held back (copies edited differently); empty for now."""
     rendered = root.state["rendered"]
     items = all_items(root)
-    known = {tagify(t): t for it in items.values() for t in it.rec["tags"]}
+    # `#front_end` → `front end`: labels seen at the last sync, column and priority labels, then tags in use
+    known = {tagify(n): n for names in root.state["labels"].values() for n in names}
+    for w in root.workspaces.values():
+        known.update({tagify(n): n for n in [*w.columns.labels, *w.prio.rev]})
+    known.update({tagify(t): t for it in items.values() for t in it.rec["tags"]})
     for w in root.workspaces.values():
         if (w.dir / "TODO.md").exists():
             rep.add(f"{w.name}/TODO.md", f"{w.name}/TODO.md is no longer used; move its lines to TODO.md")
