@@ -21,8 +21,8 @@ def env(tmp_path, monkeypatch):
     iss.main(["init", str(root)])
     (root / "iss.yaml").write_text(f"""
 remotes:
-  a: {{url: "{a.url}", token_env: TOK, timeout: 3}}
-  b: {{url: "{b.url}", token_env: TOK, timeout: 3}}
+  a: {{url: "{a.url}", new_labels: project, token_env: TOK, timeout: 3}}
+  b: {{url: "{b.url}", new_labels: project, token_env: TOK, timeout: 3}}
   hidden: {{url: "http://127.0.0.1:1", token_env: TOK, timeout: 1}}
 """)
     proj = root / "work" / "example"
@@ -679,3 +679,17 @@ def test_held_board_line_under_other_heading_is_kept(env, capsys):
     assert f"{line} !!\n" in board.read_text()
     run("board")
     assert "priority: 0" in issue_file(root, "api", 1).read_text()
+
+
+def test_fake_and_client_labels(env, capsys):
+    root, a, b = env
+    a.add_label("groups", "group", "status::doing")
+    a.add_issue("group/api", "Thing", labels=["mine"])
+    gl = iss.GitLab("a", {"url": a.url, "token": "secret"})
+    got = {l["name"]: l["is_project_label"] for l in gl.labels("group/api")}
+    assert got == {"status::doing": False, "mine": True}
+    gl.create_group_label("group", "new")
+    assert "new" in {l["name"] for l in gl.labels("group/api")}
+    a.group_labels_forbidden = True
+    with pytest.raises(iss.ApiError):
+        gl.create_group_label("group", "other")

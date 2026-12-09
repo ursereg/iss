@@ -406,6 +406,13 @@ class GitLab:
     def add_note(self, proj, iid, body):
         self.req("POST", f"/projects/{self.pid(proj)}/issues/{iid}/notes", json={"body": body})
 
+    def labels(self, proj):
+        """Labels the project can use: its own and its ancestor groups' (is_project_label tells)."""
+        return list(self.pages(f"/projects/{self.pid(proj)}/labels", {"include_ancestor_groups": "true"}))
+
+    def create_group_label(self, group, name):
+        return self.req("POST", f"/groups/{self.pid(group)}/labels", json={"name": name, "color": "#6699cc"}).json()
+
     def boards(self, path):
         """Boards of a group, or of a project if `path` is not a group."""
         try:

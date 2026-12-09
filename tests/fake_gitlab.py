@@ -17,6 +17,9 @@ class FakeGitLab:
         self.calls = []
         self.version_forbidden = False  # like a fine-grained token without Metadata
         self.boards = {}  # ("groups"|"projects", path) -> [board]
+        self.labels: dict[tuple[str, str], set[str]] = {}  # ("groups"|"projects", path) -> names
+        self.labels_forbidden = False        # 403 on listing labels (token without Label: Read)
+        self.group_labels_forbidden = False  # 403 on creating group labels
         self.lock = threading.Lock()
         handler = type("H", (Handler,), {"gl": self})
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
@@ -33,6 +36,26 @@ class FakeGitLab:
     def project(self, path):
         return self.projects.setdefault(path, {"issues": {}, "notes": {}, "next": 1})
 
+    def add_label(self, kind, path, name):
+        self.labels.setdefault((kind, path), set()).add(name)
+
+    def known(self, path):
+        """Labels a project can use: its own (True) and its ancestor groups' (False)."""
+        out = {}
+        parts = path.split("/")
+        for n in range(1, len(parts)):
+            for name in self.labels.get(("groups", "/".join(parts[:n])), ()):
+                out[name] = False
+        for name in self.labels.get(("projects", path), ()):
+            out[name] = True
+        return out
+
+    def autocreate(self, path, labels):
+        # like gitlab.com: a label put on an issue that doesn't exist becomes a project label
+        for name in labels:
+            if name not in self.known(path):
+                self.add_label("projects", path, name)
+
     # helpers for tests (simulate someone else working in GitLab)
     def add_issue(self, path, title, description="", labels=(), state="opened", due=None, estimate=0):
         p = self.project(path)
@@ -46,6 +69,7 @@ class FakeGitLab:
             "user_notes_count": 0,
         }
         p["notes"][iid] = []
+        self.autocreate(path, labels)
         return p["issues"][iid]
 
     def edit(self, path, iid, **kw):
@@ -103,6 +127,26 @@ class Handler(BaseHTTPRequestHandler):
                 if key not in gl.boards:
                     return self.send(404, {"message": "404 Group Not Found"})
                 return self.send(200, gl.boards[key])
+            if len(parts) == 3 and parts[2] == "labels":
+                kind, path = parts[0], unquote(parts[1])
+                if method == "GET":
+                    if gl.labels_forbidden:
+                        return self.send(403, {"message": "403 Forbidden"})
+                    if kind == "projects":
+                        found = gl.known(path)
+                    else:
+                        found = {n: False for n in gl.labels.get(("groups", path), ())}
+                    return self.send(200, [{"name": n, "is_project_label": v} for n, v in sorted(found.items())],
+                                     {"X-Next-Page": ""})
+                if method == "POST" and kind == "groups":
+                    if gl.group_labels_forbidden:
+                        return self.send(403, {"message": "403 Forbidden"})
+                    name = self.body()["name"]
+                    if name in gl.labels.get(("groups", path), ()):
+                        return self.send(409, {"message": "Label already exists"})
+                    gl.add_label("groups", path, name)
+                    return self.send(201, {"name": name, "is_project_label": False})
+                return self.send(404, {"message": "404"})
             if len(parts) < 3 or parts[0] != "projects" or parts[2] != "issues":
                 return self.send(404, {"message": "404"})
             proj = gl.project(unquote(parts[1]))
@@ -154,6 +198,7 @@ class Handler(BaseHTTPRequestHandler):
                 labels |= {l for l in b.get("add_labels", "").split(",") if l}
                 labels -= {l for l in b.get("remove_labels", "").split(",") if l}
                 i["labels"] = sorted(labels)
+                gl.autocreate(unquote(parts[1]), labels)
                 i["updated_at"] = gl.tick()
                 return self.send(200, i)
             if rest[1:] == ["time_estimate"] and method == "POST":
