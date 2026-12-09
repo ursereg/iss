@@ -501,6 +501,20 @@ def test_column_label_cannot_be_a_priority_label(env, capsys):
     assert "priority" in capsys.readouterr().err
 
 
+def test_unknown_key_file_skipped_rest_syncs(env, capsys):
+    root, a, b = env
+    a.add_issue("group/api", "One")
+    a.add_issue("group/api", "Two")
+    run("pull", "-r", "a")
+    fm_edit(issue_file(root, "api", 1), owner="me", title="One changed")
+    fm_edit(issue_file(root, "api", 2), title="Two changed")
+    run("sync", "-r", "a")
+    out = capsys.readouterr().out
+    assert issue_file(root, "api", 1).name in out and "owner" in out
+    assert a.issue("group/api", 1)["title"] == "One"
+    assert a.issue("group/api", 2)["title"] == "Two changed"
+
+
 def test_closed_must_be_true_or_false(env, capsys):
     root, a, b = env
     a.add_issue("group/api", "Thing", state="closed")

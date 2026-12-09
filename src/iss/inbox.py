@@ -4,6 +4,7 @@ import re
 from dataclasses import dataclass
 
 from iss.config import Repo, Root
+from iss.issuefile import Local, Note, RemoteRecord
 from iss.lists import BUBBLE, LINE_RE, TODO_HEADER, all_items, render_line, todo_keys
 from iss.report import Report
 from iss.util import write_if_changed
@@ -22,9 +23,10 @@ class Triggers:
     def mentions(self, text) -> bool:
         return bool(self.me) and re.search(rf"(?<![\w@])@{re.escape(self.me)}(?![\w-])", text or "") is not None
 
-    def check(self, R: dict, L, notes: list):
+    def check(self, R: RemoteRecord, L: Local | None, notes: list[Note]):
         me, why = self.me, []
         iid = R["meta"]["iid"]
+        assert iid is not None  # always set on records from GitLab
         S = self.seen.get(str(iid))
         first = self.flooding and S is None
         is_open = not R["closed"]

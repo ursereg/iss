@@ -29,7 +29,7 @@ from iss.config import CONFIG, Marks, Repo, Root, RootConfig, find_root, load_mo
 from iss.errors import ApiError, Unreachable, UserError
 from iss.gitlab import GitLab
 from iss.inbox import InboxEvent, apply_inbox
-from iss.issuefile import load_base, load_locals, render_issue
+from iss.issuefile import IssueRecord, load_base, load_locals, render_issue
 from iss.lists import ingest, label_names, refresh_lists, regen_todo, tag_label, warn_unknown_tags
 from iss.merge import changed_fields, has_markers
 from iss.report import Report
@@ -199,16 +199,16 @@ def cmd_new(args):
             est = parse_dur(w[4:])
         else:
             title.append(w)
-    rec = {
-        "title": " ".join(title),
-        "description": args.body or "",
-        "column": column,
-        "closed": False,
-        "tags": sorted(tags),
-        "priority": pr,
-        "due": due,
-        "estimate": est or 0,
-    }
+    rec = IssueRecord(
+        title=" ".join(title),
+        description=args.body or "",
+        column=column,
+        closed=False,
+        tags=sorted(tags),
+        priority=pr,
+        due=due,
+        estimate=est or 0,
+    )
     path = repo.dir / f"new-{slug(rec['title'])}.md"
     n = 2
     while path.exists():

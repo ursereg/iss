@@ -3,6 +3,7 @@ from __future__ import annotations
 from iss.config import LabelPolicy, Repo, Workspace
 from iss.errors import ApiError
 from iss.gitlab import GitLab
+from iss.issuefile import IssueRecord
 from iss.report import Report
 
 
@@ -68,10 +69,10 @@ class LabelGate:
         return False
 
 
-def new_issue_labels(ws: Workspace, rec: dict) -> list[str]:
+def new_issue_labels(ws: Workspace, rec: IssueRecord) -> list[str]:
     labels = list(rec["tags"])
-    if ws.columns.label[rec["column"]]:
-        labels.append(ws.columns.label[rec["column"]])
+    if col := ws.columns.label[rec["column"]]:
+        labels.append(col)
     if rec["priority"]:
         labels.append(ws.prio.label[rec["priority"]])
     return labels

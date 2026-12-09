@@ -353,7 +353,7 @@ def sync_issue(
         if down:
             rep.add(where, f"#{iid}: would merge remote change in {', '.join(down)}")
         return
-    meta = dict(R["meta"])
+    meta = R["meta"].copy()
     write_if_changed(path, render_issue(merged, meta, repo, notes, L.new_comment))
     save_base(root, repo, R, notes)
     if down:

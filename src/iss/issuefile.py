@@ -4,10 +4,12 @@ import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any, TypedDict
 
 import yaml
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
-from iss.config import Repo, Root, Workspace
+from iss.config import Repo, Root, Workspace, format_errors
 from iss.util import fmt_dur, norm_due, norm_tags, norm_text, parse_dur
 
 MARK_COMMENTS = "<!-- iss:comments (read-only, refreshed on sync) -->"
@@ -16,13 +18,124 @@ MARK_COMMENTS = "<!-- iss:comments (read-only, refreshed on sync) -->"
 MARK_NEW = "<!-- iss:new-comment (write below this heading; posted on next sync) -->"
 
 
+class IssueRecord(TypedDict):
+    """The fields iss syncs, normalised: the same shape for the file, GitLab and the base snapshot."""
+
+    title: str
+    description: str
+    column: str
+    closed: bool
+    tags: list[str]
+    priority: int  # 0-3
+    due: str | None  # YYYY-MM-DD
+    estimate: int  # seconds
+
+
+class IssueMeta(TypedDict, total=False):
+    """Read-only facts about an issue, refreshed from GitLab."""
+
+    iid: int | None  # None in a local file until the issue is created
+    url: str | None
+    author: str | None
+    assignees: list[str]
+    milestone: str | None
+    updated: str | None
+    notes_count: int | None
+    labels_raw: list[str]
+
+
+class RemoteRecord(IssueRecord):
+    meta: IssueMeta
+
+
+class Note(TypedDict):
+    id: int
+    author: str
+    created: str
+    body: str
+
+
+def _str_or_none(v: Any) -> Any:
+    return None if v is None else str(v)
+
+
+class FrontMatter(BaseModel):
+    """The YAML front matter of an issue file."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    iid: int | None = Field(None, description="Issue number in its repo (read-only; none until created).")
+    repo: str | None = Field(None, description="remote:group/path (read-only).")
+    title: str = Field("", description="Issue title.")
+    column: str | None = Field(None, description="Board column; empty means the workspace's default_column.")
+    closed: bool = Field(False, description="GitLab's closed state.")
+    tags: list[str] = Field(default_factory=list, description="Labels other than column and priority labels.")
+    priority: int = Field(0, description="0-3, or ! !! !!!.")
+    due: str | None = Field(None, description="Due date, YYYY-MM-DD.")
+    estimate: int = Field(0, description="Time estimate, e.g. 3h, 1h30m, 2d; a bare number is hours. Seconds here.")
+    conflict: dict[str, Any] | None = Field(None, description="What GitLab has where both sides changed a field.")
+    url: str | None = Field(None, description="Read-only.")
+    author: str | None = Field(None, description="Read-only.")
+    assignees: list[str] = Field(default_factory=list, description="Read-only.")
+    milestone: str | None = Field(None, description="Read-only.")
+    updated: str | None = Field(None, description="Read-only.")
+
+    @field_validator("title", mode="before")
+    @classmethod
+    def _title(cls, v: Any) -> str:
+        t = "" if v is None else str(v).strip()
+        if not t:
+            raise ValueError("title is empty")
+        return t
+
+    _column = field_validator("column", "url", "author", "milestone", "updated", mode="before")(_str_or_none)
+
+    @field_validator("closed", mode="before")
+    @classmethod
+    def _closed(cls, v: Any) -> Any:
+        if v is None:
+            return False
+        if not isinstance(v, bool):
+            raise ValueError(f"closed must be true or false, not {v!r}")
+        return v
+
+    @field_validator("tags", mode="before")
+    @classmethod
+    def _tags(cls, v: Any) -> list[str]:
+        return norm_tags(v)
+
+    @field_validator("priority", mode="before")
+    @classmethod
+    def _priority(cls, v: Any) -> int:
+        if not v:
+            return 0
+        if isinstance(v, str):
+            v = len(v) if set(v) == {"!"} else int(v)
+        return max(0, min(3, int(v)))
+
+    @field_validator("due", mode="before")
+    @classmethod
+    def _due(cls, v: Any) -> str | None:
+        return norm_due(v)
+
+    @field_validator("estimate", mode="before")
+    @classmethod
+    def _estimate(cls, v: Any) -> int:
+        return parse_dur(v)
+
+    @field_validator("conflict", mode="before")
+    @classmethod
+    def _conflict(cls, v: Any) -> Any:
+        return v or None
+
+
 FIELDS = ["title", "description", "column", "closed", "tags", "priority", "due", "estimate"]
 
 
 SCALARS = ["title", "column", "closed", "priority", "due", "estimate"]
 
 
-def from_remote(js: dict, ws: Workspace) -> dict:
+def from_remote(js: dict, ws: Workspace) -> RemoteRecord:
     labels = js.get("labels") or []
     return {
         "title": js.get("title") or "",
@@ -49,8 +162,8 @@ def from_remote(js: dict, ws: Workspace) -> dict:
 @dataclass
 class Local:
     path: Path
-    rec: dict | None
-    meta: dict
+    rec: IssueRecord | None
+    meta: IssueMeta
     new_comment: str
     conflict: dict | None
     error: str | None = None
@@ -82,37 +195,46 @@ def parse_body(body: str):
 
 def read_local(path: Path, ws: Workspace) -> Local:
     try:
-        fm, body = split_file(path.read_text(encoding="utf-8"))
-        fm.update(ws.pending.get(path.resolve(), {}))
+        raw, body = split_file(path.read_text(encoding="utf-8"))
+        raw.update(ws.pending.get(path.resolve(), {}))
+        fm = FrontMatter.model_validate(raw)
         desc, new = parse_body(body)
-        closed = fm.get("closed", False)
-        if not isinstance(closed, bool):
-            raise ValueError(f"closed must be true or false, not {closed!r}")
-        column = str(fm.get("column") or ws.columns.default)
+        column = fm.column or ws.columns.default
         if column not in ws.columns.label:
             raise ValueError(f"column {column!r} is not a column of this workspace ({', '.join(ws.columns.names)})")
-        pr = fm.get("priority") or 0
-        if isinstance(pr, str):
-            pr = len(pr) if set(pr) == {"!"} else int(pr)
-        rec = {
-            "title": str(fm.get("title") or "").strip(),
-            "description": desc,
-            "column": column,
-            "closed": closed,
-            "tags": norm_tags(fm.get("tags")),
-            "priority": max(0, min(3, int(pr))),
-            "due": norm_due(fm.get("due")),
-            "estimate": parse_dur(fm.get("estimate")),
-        }
-        if not rec["title"]:
-            raise ValueError("title is empty")
-        meta = {k: fm.get(k) for k in ("iid", "url", "author", "assignees", "milestone", "updated")}
-        return Local(path, rec, meta, new, fm.get("conflict") or None)
+        rec = IssueRecord(
+            title=fm.title,
+            description=desc,
+            column=column,
+            closed=fm.closed,
+            tags=fm.tags,
+            priority=fm.priority,
+            due=fm.due,
+            estimate=fm.estimate,
+        )
+        meta = IssueMeta(
+            iid=fm.iid,
+            url=fm.url,
+            author=fm.author,
+            assignees=fm.assignees,
+            milestone=fm.milestone,
+            updated=fm.updated,
+        )
+        return Local(path, rec, meta, new, fm.conflict)
+    except ValidationError as e:
+        return Local(path, None, {}, "", None, f"{path.name}: {format_errors(e)}")
     except Exception as e:
         return Local(path, None, {}, "", None, f"{path.name}: {e}")
 
 
-def render_issue(rec: dict, meta: dict, repo: Repo, notes: list, new_comment="", conflict=None) -> str:
+def render_issue(
+    rec: IssueRecord,
+    meta: IssueMeta,
+    repo: Repo,
+    notes: list[Note],
+    new_comment: str = "",
+    conflict: dict[str, Any] | None = None,
+) -> str:
     fm = {}
     if meta.get("iid") is not None:
         fm["iid"] = meta["iid"]
@@ -142,12 +264,13 @@ def render_issue(rec: dict, meta: dict, repo: Repo, notes: list, new_comment="",
     return out
 
 
-def load_base(root: Root, repo: Repo) -> dict[int, dict]:
+def load_base(root: Root, repo: Repo) -> dict[int, dict[str, Any]]:
+    """Last-synced snapshots by iid: a RemoteRecord plus its notes."""
     d = root.base_dir(repo)
     return {int(p.stem): json.loads(p.read_text()) for p in d.glob("*.json")} if d.exists() else {}
 
 
-def save_base(root: Root, repo: Repo, rec: dict, notes: list):
+def save_base(root: Root, repo: Repo, rec: RemoteRecord, notes: list[Note]):
     d = root.base_dir(repo)
     d.mkdir(parents=True, exist_ok=True)
     (d / f"{rec['meta']['iid']}.json").write_text(json.dumps(dict(rec, notes=notes), indent=1, sort_keys=True))

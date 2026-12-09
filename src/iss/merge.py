@@ -4,14 +4,16 @@ import re
 import shutil
 import subprocess
 import tempfile
+from collections.abc import Mapping
 from pathlib import Path
+from typing import Any, cast
 
 from iss.config import Workspace
-from iss.issuefile import FIELDS, SCALARS
+from iss.issuefile import FIELDS, SCALARS, IssueRecord, RemoteRecord
 from iss.util import fmt_dur, norm_text
 
 
-def changed_fields(a: dict, b: dict | None) -> list[str]:
+def changed_fields(a: Mapping[str, Any], b: Mapping[str, Any] | None) -> list[str]:
     b = b or {}
     return [f for f in FIELDS if a.get(f) != b.get(f)]
 
@@ -51,8 +53,10 @@ def merge_text(b, l, r):
     return f"<<<<<<< local\n{l}\n=======\n{r}\n>>>>>>> remote", True
 
 
-def merge(b: dict, l: dict, r: dict):
-    out, conflicts = {}, {}
+def merge(b: Mapping[str, Any], l: Mapping[str, Any], r: Mapping[str, Any]) -> tuple[IssueRecord, dict[str, str]]:
+    """Three-way merge of base, local and remote records -> (merged, {field: conflict note})."""
+    out: dict[str, Any] = {}
+    conflicts: dict[str, str] = {}
     for f in SCALARS:
         v, c = merge3(b.get(f), l[f], r[f])
         out[f] = v
@@ -64,11 +68,12 @@ def merge(b: dict, l: dict, r: dict):
     out["description"], c = merge_text(b.get("description"), l["description"], r["description"])
     if c:
         conflicts["description"] = "resolve the <<<<<<< markers in the body"
-    return out, conflicts
+    return cast(IssueRecord, out), conflicts
 
 
-def push_payload(merged: dict, remote: dict, ws: Workspace):
-    data: dict = {}
+def push_payload(merged: IssueRecord, remote: RemoteRecord, ws: Workspace) -> tuple[dict[str, str], bool]:
+    """GitLab update payload that turns `remote` into `merged`, and whether the estimate changed."""
+    data: dict[str, str] = {}
     add, remove = set(), set()
     raw = set(remote["meta"].get("labels_raw") or [])
     if merged["title"] != remote["title"]:
@@ -97,7 +102,7 @@ def push_payload(merged: dict, remote: dict, ws: Workspace):
     return data, merged["estimate"] != remote["estimate"]
 
 
-def describe_payload(data: dict, est: bool, merged: dict) -> str:
+def describe_payload(data: dict[str, str], est: bool, merged: IssueRecord) -> str:
     parts = [f"{k}={'…' if k == 'description' else v}" for k, v in data.items()]
     if est:
         parts.append(f"estimate={fmt_dur(merged['estimate']) or 'none'}")
