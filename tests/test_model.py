@@ -3,9 +3,7 @@ from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
-import iss  # noqa: E402
+from iss import core as iss
 
 
 def test_marks_defaults_and_lookup():

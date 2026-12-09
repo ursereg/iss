@@ -11,8 +11,7 @@ when the VPN is up.
 ## Install
 
 ```sh
-pip install requests pyyaml          # Python 3.9+; git is used if present
-cp iss.py ~/.local/bin/iss && chmod +x ~/.local/bin/iss
+uv tool install .                    # or: pip install .   (Python 3.12+; git is used if present)
 iss init ~/issues                    # starter config + example workspace, git init
 ```
 
@@ -258,5 +257,5 @@ Your files are never overwritten with remote changes that clash with yours.
 ## Tests
 
 ```sh
-pip install pytest && python -m pytest -q    # runs against a fake in-memory GitLab
+uv run pytest -q    # runs against a fake in-memory GitLab
 ```

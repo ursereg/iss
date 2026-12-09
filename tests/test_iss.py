@@ -6,13 +6,9 @@ from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-os.environ["NO_PROXY"] = "127.0.0.1,localhost"
-os.environ["no_proxy"] = "127.0.0.1,localhost"
+from fake_gitlab import FakeGitLab
 
-import iss  # noqa: E402
-from fake_gitlab import FakeGitLab  # noqa: E402
+from iss import core as iss
 
 
 @pytest.fixture

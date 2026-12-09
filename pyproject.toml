@@ -1,0 +1,32 @@
+[project]
+name = "iss"
+version = "0.1.0"
+description = "GitLab issues as markdown files, synced when you ask"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "pydantic>=2",
+    "pyyaml",
+    "requests",
+]
+
+[project.scripts]
+iss = "iss.core:main"
+
+[dependency-groups]
+dev = [
+    "pre-commit",
+    "pytest",
+    "ruff",
+    "ty",
+    "types-pyyaml",
+    "types-requests",
+]
+
+[build-system]
+requires = ["uv_build>=0.13.10,<0.14"]
+build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["tests"]

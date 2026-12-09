@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """iss: keep GitLab issues as plain markdown files and sync them when you ask.
 
 Layout (the root is the folder that holds iss.yaml):
@@ -30,6 +29,8 @@ from pathlib import Path
 
 import requests
 import yaml
+
+from iss import __version__
 
 CONFIG = "iss.yaml"
 SYNC_DIR = ".sync"
@@ -2051,6 +2052,7 @@ def cmd_init(args):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="iss", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--version", action="version", version=f"iss {__version__}")
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("init", help="create a starter iss.yaml + example workspace")
     p.add_argument("dir", nargs="?", default=".")
