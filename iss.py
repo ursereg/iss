@@ -254,11 +254,16 @@ class Root:
             if not isinstance(k, str):
                 raise UserError(f"{CONFIG}: remote name {k!r} is read by YAML as a non-string "
                                 "(on/off/yes/no/numbers); quote it or pick another name")
+            pol = (self.remotes[k] or {}).get("new_labels", "refuse")
+            if pol not in LABEL_POLICIES:
+                raise UserError(f"{CONFIG}: remote {k}: new_labels must be one of {', '.join(LABEL_POLICIES)}, "
+                                f"not {pol!r}")
         self.sync = path / SYNC_DIR
         self.state_file = self.sync / "state.json"
         self.state = json.loads(self.state_file.read_text()) if self.state_file.exists() else {}
         self.state.setdefault("repos", {})
         self.state.setdefault("rendered", {})
+        self.state.setdefault("labels", {})  # repo key -> label names the project can use (last sync)
         self.workspaces: dict[str, Workspace] = {}
         default_days = (self.cfg.get("defaults") or {}).get("closed_days", 30)
         self.marks = Marks(self.cfg.get("marks"))
@@ -691,9 +696,71 @@ class Report:
             print(f"  {msg}")
 
 
+LABEL_POLICIES = ("refuse", "project", "group")
+
+
+class LabelGate:
+    """Decides whether a push may add labels that don't exist yet (GitLab would silently
+    create them at project level). Policy: refuse (default), project, group."""
+
+    def __init__(self, gl: GitLab, repo: Repo, policy: str, rep: Report, dry: bool):
+        self.gl, self.repo, self.policy, self.rep, self.dry = gl, repo, policy, rep, dry
+        try:
+            self.known: set[str] | None = {l["name"] for l in gl.labels(repo.path)}
+        except ApiError as e:
+            if e.status not in (401, 403, 404):
+                raise
+            self.known = None
+            rep.add(repo.key, "can't read labels (token needs Label: Read); new labels not checked")
+
+    def admit(self, names: set[str], what: str) -> bool:
+        if self.known is None:
+            return True
+        unknown = sorted(set(names) - self.known)
+        if not unknown:
+            return True
+        lst, key, path = ", ".join(unknown), self.repo.key, self.repo.path
+        if self.policy == "project":
+            if not self.dry:
+                self.known |= set(unknown)
+            return True
+        if self.policy == "group":
+            group = path.rpartition("/")[0]
+            if not group:
+                self.rep.add(key, f"{what}: ✗ can't create group label {lst}: {path} isn't in a group; nothing pushed")
+                return False
+            if self.dry:
+                self.rep.add(key, f"{what}: would create group label {lst} in {group}")
+                return True
+            for n in unknown:
+                try:
+                    self.gl.create_group_label(group, n)
+                except ApiError as e:
+                    self.rep.add(key, f"{what}: ✗ couldn't create group label {n} in {group} ({e}); nothing pushed")
+                    return False
+                self.known.add(n)
+                self.rep.add(key, f"created group label {n} in {group}")
+            return True
+        self.rep.add(key, f"{what}: ✗ label {lst} doesn't exist in {path} or its groups; nothing pushed. "
+                          "Create it in GitLab, fix the tag, or sync with --project-labels / --group-labels")
+        return False
+
+
+def new_issue_labels(ws: Workspace, rec: dict) -> list[str]:
+    labels = list(rec["tags"])
+    if ws.columns.label[rec["column"]]:
+        labels.append(ws.columns.label[rec["column"]])
+    if rec["priority"]:
+        labels.append(ws.prio.label[rec["priority"]])
+    return labels
+
+
 def sync_repo(root: Root, gl: GitLab, repo: Repo, push: bool, dry: bool, rep: Report, renames: dict,
-              held: frozenset = frozenset()):
+              held: frozenset = frozenset(), policy: str = "refuse"):
     ws = repo.ws
+    gate = LabelGate(gl, repo, policy, rep, dry)
+    if gate.known is not None:
+        root.state["labels"][repo.key] = sorted(gate.known)
     st = root.state["repos"].setdefault(repo.key, {})
     last = st.get("last_sync")
     locals_, new_locals, errors = load_locals(repo)
@@ -725,7 +792,7 @@ def sync_repo(root: Root, gl: GitLab, repo: Repo, push: bool, dry: bool, rep: Re
                 rep.add(repo.key, f"#{iid}: can't fetch from GitLab ({e}); left alone")
 
     for iid in sorted(set(fetched) - unreadable):
-        sync_issue(root, gl, repo, fetched[iid], locals_.get(iid), bases.get(iid), push, dry, rep)
+        sync_issue(root, gl, repo, fetched[iid], locals_.get(iid), bases.get(iid), push, dry, rep, gate)
 
     for L in new_locals:
         if root.key(L.path) in held:
@@ -733,6 +800,8 @@ def sync_repo(root: Root, gl: GitLab, repo: Repo, push: bool, dry: bool, rep: Re
             continue
         if not push:
             rep.add(repo.key, f"{L.path.name}: new, will be created on `iss sync`")
+            continue
+        if not gate.admit(set(new_issue_labels(ws, L.rec)), L.path.name):
             continue
         if dry:
             rep.add(repo.key, f"{L.path.name}: would create “{L.rec['title']}”")
@@ -743,7 +812,7 @@ def sync_repo(root: Root, gl: GitLab, repo: Repo, push: bool, dry: bool, rep: Re
         st["last_sync"] = max_upd
 
 
-def sync_issue(root, gl, repo, js, L: Local | None, B: dict | None, push, dry, rep):
+def sync_issue(root, gl, repo, js, L: Local | None, B: dict | None, push, dry, rep, gate: LabelGate):
     ws = repo.ws
     R = from_remote(js, ws)
     iid = R["meta"]["iid"]
@@ -791,7 +860,11 @@ def sync_issue(root, gl, repo, js, L: Local | None, B: dict | None, push, dry, r
         return
 
     data, est = push_payload(merged, R, ws)
+    refused = False
     if push and (data or est or L.new_comment):
+        adding = {l for l in data.get("add_labels", "").split(",") if l}
+        refused = bool(adding) and not gate.admit(adding, f"#{iid}")
+    if push and not refused and (data or est or L.new_comment):
         what = describe_payload(data, est, merged)
         if L.new_comment:
             what = (what + ", " if what else "") + "comment"
@@ -823,17 +896,13 @@ def sync_issue(root, gl, repo, js, L: Local | None, B: dict | None, push, dry, r
     save_base(root, repo, R, notes)
     if down:
         rep.add(where, f"#{iid}: ↓ {', '.join(down)}")
-    if local_changed and not push:
+    if local_changed and not push and not refused:
         rep.add(where, f"#{iid}: local change in {', '.join(local_changed)} (push with `iss sync`)")
 
 
 def create_issue(root, gl, repo, L: Local, rep, renames):
     ws, rec = repo.ws, L.rec
-    labels = list(rec["tags"])
-    if ws.columns.label[rec["column"]]:
-        labels.append(ws.columns.label[rec["column"]])
-    if rec["priority"]:
-        labels.append(ws.prio.label[rec["priority"]])
+    labels = new_issue_labels(ws, rec)
     data = {"title": rec["title"], "description": rec["description"], "labels": ",".join(labels)}
     if rec["due"]:
         data["due_date"] = rec["due"]
@@ -1242,7 +1311,9 @@ def cmd_sync(args, push: bool):
             rep.add(f"remote {rname}", "read-only: pulling only, local changes stay local")
         for repo in repos:
             try:
-                sync_repo(root, gl, repo, push and not gl.readonly, args.dry_run, rep, renames, frozenset(held))
+                policy = getattr(args, "new_labels", None) or root.remotes[rname].get("new_labels", "refuse")
+                sync_repo(root, gl, repo, push and not gl.readonly, args.dry_run, rep, renames, frozenset(held),
+                          policy)
             except Unreachable as e:
                 rep.add(f"remote {rname}", f"✗ connection lost, stopping this remote: {e}")
                 break
@@ -1478,7 +1549,13 @@ def main(argv=None):
         p.add_argument("workspace", nargs="*")
         p.add_argument("-r", "--remote", action="append", help="only this remote (repeatable)")
         p.add_argument("-n", "--dry-run", action="store_true", help="show what would happen, change nothing")
-        p.set_defaults(fn=lambda a, push=push: cmd_sync(a, push))
+        if push:
+            g = p.add_mutually_exclusive_group()
+            g.add_argument("--project-labels", dest="new_labels", action="store_const", const="project",
+                           help="let GitLab create unknown labels in the project")
+            g.add_argument("--group-labels", dest="new_labels", action="store_const", const="group",
+                           help="create unknown labels in the repo's group first")
+        p.set_defaults(fn=lambda a, push=push: cmd_sync(a, push), new_labels=None)
     p = sub.add_parser("new", help='new local issue: iss new work/proj/repo "Title #tag !! [2026-12-20] est:2h"')
     p.add_argument("where")
     p.add_argument("title")

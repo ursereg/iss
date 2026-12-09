@@ -693,3 +693,103 @@ def test_fake_and_client_labels(env, capsys):
     a.group_labels_forbidden = True
     with pytest.raises(iss.ApiError):
         gl.create_group_label("group", "other")
+
+
+def set_policy(root, value):
+    cfg = root / "iss.yaml"
+    cfg.write_text(cfg.read_text().replace("new_labels: project", f"new_labels: {value}", 1))
+
+
+def test_unknown_label_refused_issue_kept_comment_kept(env, capsys):
+    root, a, b = env
+    set_policy(root, "refuse")
+    a.add_issue("group/api", "Thing")
+    a.add_issue("group/api", "Other")
+    run("pull", "-r", "a")
+    f = issue_file(root, "api", 1)
+    fm_edit(f, tags=["typo"])
+    f.write_text(f.read_text() + "Please look.\n")
+    fm_edit(issue_file(root, "api", 2), title="Other edited")
+    capsys.readouterr()
+    run("sync", "-r", "a")
+    out = capsys.readouterr().out
+    assert "typo" in out and "doesn't exist" in out and "group/api" in out
+    assert "--project-labels / --group-labels" in out
+    assert a.issue("group/api", 1)["labels"] == [] and a.project("group/api")["notes"][1] == []
+    t = f.read_text()
+    assert "tags: [typo]" in t and t.rstrip().endswith("Please look.")
+    assert a.issue("group/api", 2)["title"] == "Other edited"
+
+
+def test_refused_new_issue_not_created(env, capsys):
+    root, a, b = env
+    set_policy(root, "refuse")
+    run("new", "work/example/api", "X #typo")
+    run("sync", "-r", "a")
+    assert a.project("group/api")["issues"] == {}
+    assert (root / "work" / "example" / "api" / "new-x.md").exists()
+
+
+def test_existing_and_removed_labels_never_refused(env, capsys):
+    root, a, b = env
+    a.add_issue("group/api", "Thing", labels=["old", "keep"])
+    set_policy(root, "refuse")
+    run("pull", "-r", "a")
+    f = issue_file(root, "api", 1)
+    fm_edit(f, tags=["keep"], title="Thing 2")
+    run("sync", "-r", "a")
+    i = a.issue("group/api", 1)
+    assert i["labels"] == ["keep"] and i["title"] == "Thing 2"
+
+
+def test_project_labels_flag_lets_gitlab_create(env, capsys):
+    root, a, b = env
+    set_policy(root, "refuse")
+    a.add_issue("group/api", "Thing")
+    run("pull", "-r", "a")
+    fm_edit(issue_file(root, "api", 1), tags=["typo"])
+    run("sync", "-r", "a", "--project-labels")
+    assert a.issue("group/api", 1)["labels"] == ["typo"] and a.known("group/api")["typo"] is True
+
+
+def test_group_labels_creates_in_parent_group_and_dry_run_creates_nothing(env, capsys):
+    root, a, b = env
+    a.add_issue("group/api", "Thing")
+    run("pull", "-r", "a")
+    fm_edit(issue_file(root, "api", 1), tags=["typo"])
+    run("sync", "-r", "a", "--group-labels", "-n")
+    assert ("groups", "group") not in a.labels
+    run("sync", "-r", "a", "--group-labels")
+    assert "typo" in a.labels[("groups", "group")] and a.known("group/api")["typo"] is False
+    assert a.issue("group/api", 1)["labels"] == ["typo"]
+
+
+def test_group_label_forbidden_holds_issue(env, capsys):
+    root, a, b = env
+    a.group_labels_forbidden = True
+    a.add_issue("group/api", "Thing")
+    run("pull", "-r", "a")
+    fm_edit(issue_file(root, "api", 1), tags=["typo"])
+    capsys.readouterr()
+    run("sync", "-r", "a", "--group-labels")
+    assert "couldn't create group label" in capsys.readouterr().out
+    assert a.issue("group/api", 1)["labels"] == []
+
+
+def test_unreadable_labels_reported_and_not_checked(env, capsys):
+    root, a, b = env
+    set_policy(root, "refuse")
+    a.labels_forbidden = True
+    a.add_issue("group/api", "Thing")
+    run("pull", "-r", "a")
+    fm_edit(issue_file(root, "api", 1), tags=["typo"])
+    capsys.readouterr()
+    run("sync", "-r", "a")
+    assert "can't read labels" in capsys.readouterr().out
+    assert a.issue("group/api", 1)["labels"] == ["typo"]
+
+
+def test_bad_new_labels_value_is_an_error(env, capsys):
+    root, a, b = env
+    set_policy(root, "sometimes")
+    assert iss.main(["sync"]) == 2
