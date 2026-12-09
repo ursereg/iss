@@ -25,7 +25,7 @@ import sys
 from pathlib import Path
 
 from iss import __version__
-from iss.config import CONFIG, Marks, Repo, Root, find_root
+from iss.config import CONFIG, Marks, Repo, Root, RootConfig, find_root, load_model
 from iss.errors import ApiError, Unreachable, UserError
 from iss.gitlab import GitLab
 from iss.inbox import InboxEvent, apply_inbox
@@ -34,7 +34,7 @@ from iss.lists import ingest, label_names, refresh_lists, regen_todo, tag_label,
 from iss.merge import changed_fields, has_markers
 from iss.report import Report
 from iss.sync import inbox_server, retire_catchall, sync_repo
-from iss.util import load_yaml, parse_dur, rel, slug
+from iss.util import parse_dur, rel, slug
 from iss.vcs import git_commit
 
 
@@ -54,7 +54,7 @@ def cmd_sync(args, push: bool):
         for repo in ws.repos:
             if not repo.catchall:  # synced by inbox_server, finds only
                 by_remote.setdefault(repo.remote, []).append(repo)
-    server_inbox = {k for k, rc in root.remotes.items() if (rc or {}).get("inbox_workspace") in {w.name for w in wss}}
+    server_inbox = {k for k, rc in root.remotes.items() if rc.inbox_workspace in {w.name for w in wss}}
     for k in sorted(server_inbox):
         by_remote.setdefault(k, [])
     for rname, repos in by_remote.items():
@@ -73,7 +73,7 @@ def cmd_sync(args, push: bool):
             rep.add(f"remote {rname}", "read-only: pulling only, local changes stay local")
         for repo in repos:
             try:
-                policy = getattr(args, "new_labels", None) or root.remotes[rname].get("new_labels", "refuse")
+                policy = getattr(args, "new_labels", None) or root.remotes[rname].new_labels
                 sync_repo(
                     root,
                     gl,
@@ -94,7 +94,7 @@ def cmd_sync(args, push: bool):
                 rep.add(repo.key, f"✗ {e}")
         else:
             if rname in server_inbox:
-                policy = getattr(args, "new_labels", None) or root.remotes[rname].get("new_labels", "refuse")
+                policy = getattr(args, "new_labels", None) or root.remotes[rname].new_labels
                 try:
                     inbox_server(
                         root,
@@ -230,8 +230,8 @@ def column_name(label: str) -> str:
 
 def cmd_boards(args):
     # reads only iss.yaml: this is the command that helps fix a broken workspace.yaml
-    cfg = load_yaml(find_root() / CONFIG)
-    remotes, marks = cfg.get("remotes") or {}, Marks(cfg.get("marks"))
+    cfg = load_model(RootConfig, find_root() / CONFIG, CONFIG)
+    remotes, marks = cfg.remotes, Marks(cfg.marks)
     remote = args.remote or (next(iter(remotes)) if len(remotes) == 1 else None)
     if remote is None or remote not in remotes:
         raise UserError(f"pick a remote with -r ({', '.join(map(str, remotes))})")
@@ -323,10 +323,10 @@ def cmd_check(args):
     for name, cfg in root.remotes.items():
         try:
             v = GitLab(name, cfg).check()
-            print(f"✓ {name}  {cfg['url']}  GitLab {v.get('version', '?')}")
+            print(f"✓ {name}  {cfg.url}  GitLab {v.get('version', '?')}")
         except (Unreachable, ApiError) as e:
-            print(f"✗ {name}  {cfg['url']}  {e}")
-        if not cfg.get("username"):
+            print(f"✗ {name}  {cfg.url}  {e}")
+        if not cfg.username:
             print(f"  {name}: no username: set, so assigned/mention triggers are off")
 
 

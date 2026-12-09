@@ -5,7 +5,7 @@ import re
 import shutil
 from pathlib import Path
 
-from iss.config import CATCHALL, Repo, Root, add_catchall
+from iss.config import CATCHALL, LabelPolicy, Repo, Root, add_catchall
 from iss.errors import ApiError
 from iss.gitlab import GitLab, issue_ref
 from iss.inbox import InboxEvent, Triggers
@@ -26,14 +26,14 @@ def sync_repo(
     rep: Report,
     renames: dict,
     held: frozenset = frozenset(),
-    policy: str = "refuse",
+    policy: LabelPolicy = "refuse",
     events: list | None = None,
     listing: dict | None = None,
 ):
     ws = repo.ws
     gate = LabelGate(gl, repo, policy, rep, dry, push)
     st = root.state["repos"].setdefault(repo.key, {})
-    me = (root.remotes[repo.remote] or {}).get("username")
+    me = root.remotes[repo.remote].username
     marker = [me, repo.watch]  # a change of either is a fresh start for the inbox
     all_seen = root.state.setdefault("inbox_seen", {})
     if st.get("inbox") != marker:  # fresh start: forget what was seen, flood until a full pass
@@ -112,17 +112,17 @@ def inbox_server(
     rep: Report,
     renames: dict,
     held: frozenset,
-    policy: str,
+    policy: LabelPolicy,
     events: list,
     synced: frozenset = frozenset(),
 ):
     """Server-wide inbox queries of one remote (assigned: server, watch_groups, mentions: server).
     Finds in repos that aren't mirrored are synced into catch-all repos of inbox_workspace."""
-    rc = root.remotes[rname] or {}
-    ib, groups, me = rc.get("inbox") or {}, rc.get("watch_groups") or [], rc.get("username")
-    if not (ib.get("assigned") == "server" or ib.get("mentions") == "server" or groups):
+    rc = root.remotes[rname]
+    ib, groups, me = rc.inbox, rc.watch_groups, rc.username
+    if not (ib.assigned == "server" or ib.mentions == "server" or groups) or rc.inbox_workspace is None:
         return
-    ws = root.workspaces[rc["inbox_workspace"]]
+    ws = root.workspaces[rc.inbox_workspace]
     rs = root.state.setdefault("inbox_remote", {}).setdefault(rname, {})
     new_rs: dict = {"groups": {}}
     hits: dict[tuple[str, int], dict] = {}
@@ -147,7 +147,7 @@ def inbox_server(
         rep.add(where, f"✗ listing {what}: {e}")
         return True
 
-    if ib.get("assigned") == "server":
+    if ib.assigned == "server":
         if not me:
             rep.add(where, "inbox assigned: server needs username:; using mirrored repos only")
         else:
@@ -178,7 +178,7 @@ def inbox_server(
             ):
                 found(js, "new issue", prev is None)
         new_rs["groups"][g] = [js["references"]["full"] for js in lst if delivered(js)]
-    if ib.get("mentions") == "server":
+    if ib.mentions == "server":
         try:
             todos = gl.todos()
         except ApiError as e:

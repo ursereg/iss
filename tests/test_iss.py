@@ -5,7 +5,7 @@ import pytest
 from fake_gitlab import FakeGitLab
 
 from iss.cli import INIT_WORKSPACE, main
-from iss.config import Root
+from iss.config import Remote, Root
 from iss.errors import ApiError
 from iss.gitlab import GitLab, issue_ref
 from iss.inbox import InboxEvent, apply_inbox
@@ -309,7 +309,7 @@ def test_readonly_remote_never_writes(env, capsys):
     assert len(a.project("group/api")["issues"]) == 1
     assert "Changed" in f.read_text()  # local edit kept, not lost
     with pytest.raises(ApiError, match="read-only"):
-        GitLab("a", {"url": a.url, "token": "x", "readonly": True}).req("PUT", "/x")
+        GitLab("a", Remote(url=a.url, token="x", readonly=True)).req("PUT", "/x")
 
 
 def test_token_without_version_access_still_syncs(env, capsys):
@@ -721,7 +721,7 @@ def test_fake_and_client_labels(env, capsys):
     root, a, b = env
     a.add_label("groups", "group", "status::doing")
     a.add_issue("group/api", "Thing", labels=["mine"])
-    gl = GitLab("a", {"url": a.url, "token": "secret"})
+    gl = GitLab("a", Remote(url=a.url, token="secret"))
     got = {l["name"]: l["is_project_label"] for l in gl.labels("group/api")}
     assert got == {"status::doing": False, "mine": True}
     gl.create_group_label("group", "new")
@@ -1041,7 +1041,7 @@ def test_client_inbox_queries(env, capsys):
     a.assign("group/api", 1, "me")
     a.add_todo("other/x", 1, "mentioned")
     a.add_todo("other/x", 1, "assigned")
-    gl = GitLab("a", {"url": a.url, "token": "secret"})
+    gl = GitLab("a", Remote(url=a.url, token="secret"))
     assert [issue_ref(i) for i in gl.assigned_issues()] == [("group/api", 1)]
     assert sorted(issue_ref(i) for i in gl.group_issues("group")) == [("group/api", 1), ("group/sub/deep", 1)]
     assert [(t["target"]["references"]["full"], t["action_name"]) for t in gl.todos()] == [("other/x#1", "mentioned")]

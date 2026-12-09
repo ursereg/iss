@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from iss.config import Repo, Workspace
+from iss.config import LabelPolicy, Repo, Workspace
 from iss.errors import ApiError
 from iss.gitlab import GitLab
 from iss.report import Report
@@ -10,7 +10,7 @@ class LabelGate:
     """Decides whether a push may add labels that don't exist yet (GitLab would silently
     create them at project level). Policy: refuse (default), project, group."""
 
-    def __init__(self, gl: GitLab, repo: Repo, policy: str, rep: Report, dry: bool, push: bool = True):
+    def __init__(self, gl: GitLab, repo: Repo, policy: LabelPolicy, rep: Report, dry: bool, push: bool = True):
         self.gl, self.repo, self.policy, self.rep, self.dry = gl, repo, policy, rep, dry
         self.known: set[str] | None = None
         if gl.labels_unreadable:  # already reported for this remote

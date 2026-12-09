@@ -6,35 +6,36 @@ from urllib.parse import quote
 
 import requests
 
+from iss.config import Remote
 from iss.errors import ApiError, Unreachable
 from iss.util import fmt_dur, norm_text
 
 
 class GitLab:
-    def __init__(self, name: str, cfg: dict):
+    def __init__(self, name: str, cfg: Remote):
         self.name = name
-        self.url = cfg["url"].rstrip("/")
-        self.timeout = cfg.get("timeout", 10)
+        self.url = cfg.url.rstrip("/")
+        self.timeout = cfg.timeout
         self.cfg = cfg
-        self.readonly = bool(cfg.get("readonly"))
+        self.readonly = cfg.readonly
         self.labels_unreadable = False  # set once the token turned out not to read labels
         self.s = requests.Session()
-        self._token = None
+        self._token: str | None = None
 
     def token(self) -> str:
         if self._token is None:
             c = self.cfg
-            if c.get("token_env"):
-                self._token = os.environ.get(c["token_env"]) or ""
+            if c.token_env:
+                self._token = os.environ.get(c.token_env) or ""
                 if not self._token:
-                    raise ApiError(f"environment variable {c['token_env']} is not set")
-            elif c.get("token_cmd"):
-                r = subprocess.run(c["token_cmd"], shell=True, capture_output=True, text=True)
+                    raise ApiError(f"environment variable {c.token_env} is not set")
+            elif c.token_cmd:
+                r = subprocess.run(c.token_cmd, shell=True, capture_output=True, text=True)
                 if r.returncode:
                     raise ApiError(f"token_cmd failed: {r.stderr.strip()}")
                 self._token = r.stdout.strip().splitlines()[0] if r.stdout.strip() else ""
             else:
-                self._token = c.get("token", "")
+                self._token = c.token or ""
         return self._token
 
     def req(self, method, path, **kw):
