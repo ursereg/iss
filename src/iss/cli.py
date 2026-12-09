@@ -30,6 +30,7 @@ from iss.errors import ApiError, Unreachable, UserError
 from iss.gitlab import GitLab
 from iss.inbox import InboxEvent, apply_inbox
 from iss.issuefile import IssueRecord, load_base, load_locals, render_issue
+from iss.layout import report_unmapped
 from iss.lists import ingest, label_names, refresh_lists, regen_todo, tag_label, warn_unknown_tags
 from iss.merge import changed_fields, has_markers
 from iss.report import Report
@@ -127,6 +128,7 @@ def cmd_sync(args, push: bool):
     if renames and not args.dry_run:
         regen_todo(root, renames, frozenset(held))  # so the inbox sees moved issues as listed
     apply_inbox(root, events, rep, args.dry_run)
+    report_unmapped(root, wss, rep)
     if not args.dry_run:
         refresh_lists(root, renames, frozenset(held))
         root.save_state()
@@ -144,6 +146,8 @@ def cmd_status(args):
         for g in ws.groups:
             if g.ref not in root.state.groups:
                 rep.add(f"{ws.name}/{g.project}", f"group {g.ref} not listed yet; run iss pull")
+    report_unmapped(root, root.select(args.workspace), rep)
+    for ws in root.select(args.workspace):
         for repo in ws.repos:
             by_iid, new, errors = load_locals(repo)
             bases = load_base(root, repo)

@@ -1622,3 +1622,30 @@ def test_group_not_listed_yet_and_dry_run_stores_nothing(env, capsys):
     assert "would download “Top”" in capsys.readouterr().out
     state = root / ".sync" / "state.json"
     assert not state.exists() or not json.loads(state.read_text()).get("groups")
+
+
+def test_folder_dropped_from_config_is_reported_not_deleted(env, capsys):
+    root, a, b = env
+    a.add_issue("group/api", "Keep me")
+    run("pull")
+    (root / "work" / "example" / "project.yaml").write_text("repos:\n  infra: b:ops/infra\n")
+    capsys.readouterr()
+    run("status")
+    assert "example/api/: not mapped to any repo; not synced (move or delete it)" in capsys.readouterr().out
+    assert issue_file(root, "api", 1).exists()
+    run("pull")
+    assert "example/api/: not mapped to any repo" in capsys.readouterr().out
+
+
+def test_project_archived_after_mirroring_left_group_and_unmapped(env, capsys):
+    root, a, b = env
+    use_groups(root, "groups:\n  - a:grp\n")
+    a.add_issue("grp/sub/web", "Nested")
+    run("pull")
+    a.archive("grp/sub/web")
+    capsys.readouterr()
+    run("pull")
+    out = capsys.readouterr().out
+    assert "- sub/web left group a:grp (archived or moved); folder kept" in out
+    assert "example/sub/web/: not mapped to any repo" in out
+    assert list((root / "work" / "example" / "sub" / "web").glob("1-*.md"))
