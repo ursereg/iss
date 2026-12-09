@@ -1245,3 +1245,111 @@ def test_dry_run_first_run_not_marked(env, capsys):
     assert "## New import" not in todo_lines(root)
     run("sync", "-r", "a")
     assert len(section(root, "## New import")) == 1
+
+
+def catchall(root, path):
+    return root / "work" / "_assigned" / "a" / path
+
+
+def test_assigned_server_downloads_unmirrored_to_catchall(env, capsys):
+    root, a, b = env
+    set_remote(root, "a", "username: me, inbox: {assigned: server}, inbox_workspace: work")
+    a.add_issue("other/x", "Elsewhere", labels=["bug"])
+    a.assign("other/x", 1, "me")
+    capsys.readouterr()
+    run("sync", "-r", "a")
+    out = capsys.readouterr().out
+    f = next(catchall(root, "other/x").glob("1-*.md"))
+    assert "Elsewhere" in f.read_text() and "+ x#1 (assigned to you)" in out
+    assert section(root, "## New import") == ["- [ ] [x#1](work/_assigned/a/other/x/1-elsewhere.md) Elsewhere #backlog #bug"]
+    assert "Elsewhere" in (root / "work" / "BOARD.md").read_text()
+    a.add_issue("other/x", "Second")
+    a.assign("other/x", 2, "me")
+    run("sync", "-r", "a")
+    assert "Second" in " ".join(section(root, "## inbox"))
+    before = (root / "TODO.md").read_text()
+    run("sync", "-r", "a")
+    assert (root / "TODO.md").read_text() == before
+
+
+def test_catchall_only_hits_synced_not_whole_project(env, capsys):
+    root, a, b = env
+    set_remote(root, "a", "username: me, inbox: {assigned: server}, inbox_workspace: work")
+    a.add_issue("other/x", "Not mine")
+    a.add_issue("other/x", "Mine")
+    a.assign("other/x", 2, "me")
+    run("sync", "-r", "a")
+    assert [p.name for p in catchall(root, "other/x").glob("*.md")] == ["2-mine.md"]
+
+
+def test_catchall_kept_while_in_todo_then_dropped(env, capsys):
+    root, a, b = env
+    set_remote(root, "a", "username: me, inbox: {assigned: server}, inbox_workspace: work")
+    a.add_issue("other/x", "Mine")
+    a.assign("other/x", 1, "me")
+    run("sync", "-r", "a")
+    a.assign("other/x", 1)  # unassigned, but still in TODO.md
+    a.edit("other/x", 1, title="Renamed while listed")
+    run("sync", "-r", "a")
+    f = next(catchall(root, "other/x").glob("1-*.md"))
+    assert "Renamed while listed" in f.read_text()
+    todo = root / "TODO.md"
+    todo.write_text("\n".join(l for l in todo.read_text().splitlines() if "x#1" not in l) + "\n")
+    a.edit("other/x", 1, title="Nobody looks")
+    run("sync", "-r", "a")
+    assert "Nobody looks" not in f.read_text()
+
+
+def test_watch_group_new_issue_to_inbox(env, capsys):
+    root, a, b = env
+    set_remote(root, "a", "username: me, watch_groups: [team], inbox_workspace: work")
+    a.add_issue("team/one", "Existing")
+    run("sync", "-r", "a")
+    assert len(section(root, "## New import")) == 1
+    a.add_issue("team/sub/two", "Brand new")
+    capsys.readouterr()
+    run("sync", "-r", "a")
+    assert "+ two#1 (new issue)" in capsys.readouterr().out
+    assert next(catchall(root, "team/sub/two").glob("1-*.md"))
+
+
+def test_todos_mention_and_forbidden_fallback(env, capsys):
+    root, a, b = env
+    set_remote(root, "a", "username: me, inbox: {mentions: server}, inbox_workspace: work")
+    a.add_issue("other/x", "Talks about me")
+    run("sync", "-r", "a")  # first run, nothing pending
+    a.add_todo("other/x", 1, "mentioned")
+    capsys.readouterr()
+    run("sync", "-r", "a")
+    assert "+ x#1 (mentioned you)" in capsys.readouterr().out
+    run("sync", "-r", "a")
+    assert len(section(root, "## inbox")) == 1
+    a.todos_forbidden = True
+    capsys.readouterr()
+    run("sync", "-r", "a")
+    out = capsys.readouterr().out
+    assert out.count("Todo: Read") == 1 and "mirrored" in out
+
+
+def test_assigned_server_forbidden_reported_once_falls_back(env, capsys):
+    root, a, b = env
+    set_remote(root, "a", "username: me, inbox: {assigned: server}, inbox_workspace: work")
+    a.assigned_forbidden = True
+    a.add_issue("group/api", "Mirrored and mine")
+    a.assign("group/api", 1, "me")
+    capsys.readouterr()
+    run("sync", "-r", "a")
+    out = capsys.readouterr().out
+    assert out.count("Work Item: Read") == 1
+    assert "+ api#1 (assigned to you)" in out
+
+
+def test_labels_command_skips_catchall(env, capsys):
+    root, a, b = env
+    set_remote(root, "a", "username: me, inbox: {assigned: server}, inbox_workspace: work")
+    a.add_issue("other/x", "Mine")
+    a.assign("other/x", 1, "me")
+    run("sync", "-r", "a")
+    capsys.readouterr()
+    run("labels", "-r", "a")
+    assert "_assigned" not in capsys.readouterr().out

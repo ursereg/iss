@@ -222,10 +222,14 @@ class Repo:
 
     @property
     def dir(self) -> Path:
+        if self.catchall:
+            return self.ws.dir / CATCHALL / self.remote / self.path
         return self.ws.dir / self.project / self.name
 
     @property
     def key(self) -> str:
+        if self.catchall:
+            return f"{self.ws.name}/{CATCHALL}/{self.remote}/{self.path}"
         return f"{self.ws.name}/{self.project}/{self.name}"
 
     @property
@@ -248,6 +252,18 @@ class Workspace:
 
 
 INBOX_SCOPES = ("mirrored", "server")
+CATCHALL = "_assigned"  # <inbox_workspace>/_assigned/<remote>/<path>/: inbox finds from repos that aren't mirrored
+
+
+def add_catchall(ws: "Workspace", remote: str, path: str) -> "Repo":
+    for r in ws.repos:
+        if r.catchall and r.remote == remote and r.path == path:
+            return r
+    r = Repo(ws, CATCHALL, path.rpartition("/")[2], remote, path, {}, catchall=True)
+    ws.repos.append(r)
+    if CATCHALL not in ws.projects:
+        ws.projects.append(CATCHALL)
+    return r
 
 
 def check_inbox_cfg(name: str, rc: dict):
@@ -312,11 +328,15 @@ class Root:
                                          spec.get("query") or {},
                                          watch=bool(spec.get("watch") or pcfg.get("watch"))))
             self.workspaces[ws.name] = ws
+        self.state.setdefault("catchall", {})  # remote -> project paths with inbox finds stored locally
         for k, rc in self.remotes.items():
             iw = (rc or {}).get("inbox_workspace")
             if iw is not None and iw not in self.workspaces:
                 raise UserError(f"{CONFIG}: remote {k}: inbox_workspace {iw!r} is not a workspace "
                                 f"(have: {', '.join(self.workspaces)})")
+            if iw is not None:
+                for path in self.state["catchall"].get(k, []):
+                    add_catchall(self.workspaces[iw], k, path)
 
     def select(self, names) -> list[Workspace]:
         if not names:
@@ -854,7 +874,8 @@ class Triggers:
 
 
 def sync_repo(root: Root, gl: GitLab, repo: Repo, push: bool, dry: bool, rep: Report, renames: dict,
-              held: frozenset = frozenset(), policy: str = "refuse", events: list | None = None):
+              held: frozenset = frozenset(), policy: str = "refuse", events: list | None = None,
+              listing: dict | None = None):
     ws = repo.ws
     gate = LabelGate(gl, repo, policy, rep, dry, push)
     st = root.state["repos"].setdefault(repo.key, {})
@@ -871,16 +892,18 @@ def sync_repo(root: Root, gl: GitLab, repo: Repo, push: bool, dry: bool, rep: Re
     bases = load_base(root, repo)
 
     fetched: dict[int, dict] = {}
-    for js in gl.issues(repo.path, state="opened", **repo.query):
-        fetched[js["iid"]] = js
-    # Closed issues: the closed_days window, re-listed every time (a new comment doesn't change
-    # updated_at, only user_notes_count), widened to the last sync if that's older.
-    since = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=ws.closed_days)).isoformat()
-    if last and last < since:
-        since = last
-    extra = gl.issues(repo.path, state="closed", updated_after=since, **repo.query)
-    for js in extra:
-        fetched[js["iid"]] = js
+    if listing is not None:  # catch-all repo: only the inbox finds, never the whole project
+        fetched.update(listing)
+    else:
+        for js in gl.issues(repo.path, state="opened", **repo.query):
+            fetched[js["iid"]] = js
+        # Closed issues: the closed_days window, re-listed every time (a new comment doesn't change
+        # updated_at, only user_notes_count), widened to the last sync if that's older.
+        since = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=ws.closed_days)).isoformat()
+        if last and last < since:
+            since = last
+        for js in gl.issues(repo.path, state="closed", updated_after=since, **repo.query):
+            fetched[js["iid"]] = js
     max_upd = max([js["updated_at"] for js in fetched.values()] + ([last] if last else []), default=None)
 
     for iid, L in locals_.items():
@@ -913,6 +936,106 @@ def sync_repo(root: Root, gl: GitLab, repo: Repo, push: bool, dry: bool, rep: Re
         st["last_sync"] = max_upd
     if not dry:
         st["inbox"] = marker
+
+
+def inbox_server(root: Root, gl: GitLab, rname: str, push: bool, dry: bool, rep: Report, renames: dict,
+                 held: frozenset, policy: str, events: list):
+    """Server-wide inbox queries of one remote (assigned: server, watch_groups, mentions: server).
+    Finds in repos that aren't mirrored are synced into catch-all repos of inbox_workspace."""
+    rc = root.remotes[rname] or {}
+    ib, groups, me = rc.get("inbox") or {}, rc.get("watch_groups") or [], rc.get("username")
+    if not (ib.get("assigned") == "server" or ib.get("mentions") == "server" or groups):
+        return
+    ws = root.workspaces[rc["inbox_workspace"]]
+    rs = root.state.setdefault("inbox_remote", {}).setdefault(rname, {})
+    new_rs: dict = {"groups": {}}
+    hits: dict[tuple[str, int], dict] = {}
+    where = f"remote {rname}"
+
+    def found(js, reason, first):
+        path, iid = issue_ref(js)
+        hits[(path, iid)] = js
+        events.append(InboxEvent(rname, path, iid, reason, first))
+
+    def refused(e: ApiError, what: str, perm: str, trigger: str) -> bool:
+        if e.status in (401, 403):
+            rep.add(where, f"can't list {what} (token needs {perm}); {trigger}: using mirrored repos only")
+            return True
+        rep.add(where, f"✗ listing {what}: {e}")
+        return True
+
+    if ib.get("assigned") == "server":
+        if not me:
+            rep.add(where, "inbox assigned: server needs username:; using mirrored repos only")
+        else:
+            try:
+                lst = gl.assigned_issues()
+            except ApiError as e:
+                refused(e, "issues assigned to you server-wide", "user-level Work Item: Read", "assigned")
+                lst = None
+            if lst is not None:
+                prev = rs.get("assigned")
+                for js in lst:
+                    ref = js["references"]["full"]
+                    hits[issue_ref(js)] = js
+                    if prev is None or ref not in prev:
+                        found(js, "assigned to you", prev is None)
+                new_rs["assigned"] = [js["references"]["full"] for js in lst]
+    for g in groups:
+        try:
+            lst = gl.group_issues(g)
+        except ApiError as e:
+            refused(e, f"issues of group {g}", "Work Item: Read on the group", "watch_groups")
+            continue
+        prev = (rs.get("groups") or {}).get(g)
+        for js in lst:
+            hits[issue_ref(js)] = js
+            if prev is None or (js["references"]["full"] not in prev
+                                and (js.get("author") or {}).get("username") != me):
+                found(js, "new issue", prev is None)
+        new_rs["groups"][g] = [js["references"]["full"] for js in lst]
+    if ib.get("mentions") == "server":
+        try:
+            todos = gl.todos()
+        except ApiError as e:
+            refused(e, "your GitLab to-dos", "Todo: Read", "mentions")
+            todos = None
+        if todos is not None:
+            prev = rs.get("todos")
+            for t in todos:
+                if prev is None or t["id"] not in prev:
+                    found(t["target"], "mentioned you", prev is None)
+            new_rs["todos"] = sorted({t["id"] for t in todos} | set(prev or []))
+
+    # catch-all: this sync's finds, plus issues already stored there that TODO.md links to
+    mirrored = {r.path for w in root.workspaces.values() for r in w.repos if r.remote == rname and not r.catchall}
+    by_path: dict[str, dict[int, dict]] = {}
+    for (path, iid), js in hits.items():
+        if path not in mirrored:
+            by_path.setdefault(path, {})[iid] = js
+    items = all_items(root)
+    for k, _ in todo_keys(root, items):
+        it = items[k]
+        if it.repo.catchall and it.repo.remote == rname and it.meta.get("iid"):
+            by_path.setdefault(it.repo.path, {})
+            if it.meta["iid"] not in by_path[it.repo.path]:
+                try:
+                    by_path[it.repo.path][it.meta["iid"]] = gl.issue(it.repo.path, it.meta["iid"])
+                except ApiError as e:
+                    rep.add(it.repo.key, f"#{it.meta['iid']}: can't fetch from GitLab ({e}); left alone")
+    for path, listing in sorted(by_path.items()):
+        repo = add_catchall(ws, rname, path)
+        sync_repo(root, gl, repo, push, dry, rep, renames, held, policy, events, listing=listing)
+        if not dry:
+            paths = root.state["catchall"].setdefault(rname, [])
+            if path not in paths:
+                paths.append(path)
+    if not dry:
+        for k in ("assigned", "todos"):
+            if k not in new_rs and k in rs:
+                new_rs[k] = rs[k]  # refused this time: keep what we knew
+        new_rs["groups"] = {**{g: v for g, v in (rs.get("groups") or {}).items() if g in groups}, **new_rs["groups"]}
+        root.state["inbox_remote"][rname] = new_rs
 
 
 def sync_issue(root, gl, repo, js, L: Local | None, B: dict | None, push, dry, rep, gate: LabelGate,
@@ -1548,7 +1671,12 @@ def cmd_sync(args, push: bool):
     by_remote: dict[str, list[Repo]] = {}
     for ws in wss:
         for repo in ws.repos:
-            by_remote.setdefault(repo.remote, []).append(repo)
+            if not repo.catchall:  # synced by inbox_server, finds only
+                by_remote.setdefault(repo.remote, []).append(repo)
+    server_inbox = {k for k, rc in root.remotes.items()
+                    if (rc or {}).get("inbox_workspace") in {w.name for w in wss}}
+    for k in sorted(server_inbox):
+        by_remote.setdefault(k, [])
     for rname, repos in by_remote.items():
         if args.remote and rname not in args.remote:
             continue
@@ -1573,6 +1701,14 @@ def cmd_sync(args, push: bool):
                 break
             except ApiError as e:
                 rep.add(repo.key, f"✗ {e}")
+        else:
+            if rname in server_inbox:
+                policy = getattr(args, "new_labels", None) or root.remotes[rname].get("new_labels", "refuse")
+                try:
+                    inbox_server(root, gl, rname, push and not gl.readonly, args.dry_run, rep, renames,
+                                 frozenset(held), policy, events)
+                except Unreachable as e:
+                    rep.add(f"remote {rname}", f"✗ connection lost during inbox queries: {e}")
     apply_inbox(root, events, rep, args.dry_run)
     if not args.dry_run:
         refresh_lists(root, renames, frozenset(held))
@@ -1727,7 +1863,7 @@ def cmd_labels(args):
     by_remote: dict[str, list[Repo]] = {}
     for ws in root.select(args.workspace):
         for repo in ws.repos:
-            if not args.remote or repo.remote in args.remote:
+            if not repo.catchall and (not args.remote or repo.remote in args.remote):
                 by_remote.setdefault(repo.remote, []).append(repo)
     for rname, repos in by_remote.items():
         gl = GitLab(rname, root.remotes[rname])
