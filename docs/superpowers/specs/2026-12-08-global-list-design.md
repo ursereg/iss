@@ -171,6 +171,36 @@ uses it; no automatic migration.)
 - When GitLab closes an issue, its line gets crossed out and stays where it is until the
   user deletes it.
 
+### 3b. Labels must exist (phase 2b, agreed 2026-12-09)
+
+iss never creates labels itself, but GitLab silently creates a **project-level** label
+whenever an issue gets a name that doesn't exist (verified on gitlab.com). That spreads
+duplicate priority/column labels over projects (group boards can only use group labels)
+and turns typos (`#bakend`) into labels. So:
+
+- **Known labels:** each sync fetches, per repo, the labels the project can use (its own +
+  ancestor groups': `GET /projects/:id/labels`), and caches them in `.sync/state.json`.
+  If the token can't read labels, iss reports it once per remote and behaves as today
+  (no check).
+- **Policy per remote** in `iss.yaml`: `new_labels: refuse | project | group`, default
+  `refuse`. One-run override: `iss sync --project-labels` / `--group-labels`.
+  - `refuse`: an issue whose push (or creation) would add an unknown label is not pushed;
+    the report names the label, the repo, and the three ways out. Other issues sync.
+    Local edits stay local and are tried again next sync.
+  - `project`: today's behaviour (GitLab creates it at project level).
+  - `group`: iss first creates the label in the repo's parent group
+    (`POST /groups/:id/labels`; needs Maintainer + token *Label: Create*). If that is
+    refused, the issue isn't pushed and the report says why.
+  - Dry run reports what each policy would do.
+- **Offline warning:** `iss status` / `iss board` warn about tags not in the cached list.
+- **Priority and column labels are not tags.** A line tag that equals one of the
+  workspace's priority or column labels (`#priority::high`, `#status::doing`) is not
+  applied; the report says to use `!`s or the mark/`#column` instead. *(Builder's call,
+  proposed in conversation, not explicitly confirmed.)*
+- **`iss labels [workspace…] [-r remote] [--create-group]`:** for each mirrored repo, lists
+  column and priority labels that are missing, and those that exist only at project level;
+  `--create-group` creates the missing ones in the repo's parent group.
+
 ### 4. Inbox (phase 3)
 
 - iss adds lines under a `## inbox` heading in `TODO.md` (appended to the end of that
@@ -251,6 +281,7 @@ skipping, conflict handling for issue files.
 
 1. Status model (column + closed, marks, columns, `iss boards` output). Tests + run on `try/`.
 2. Line format with strike-through, global `TODO.md`, plain local tasks, missing-link report.
+2b. Labels must exist (section 3b).
 3. Inbox and `💬`.
 4. Source layer split + local tasks with files.
 
