@@ -217,6 +217,8 @@ class Repo:
     remote: str
     path: str
     query: dict
+    watch: bool = False     # new issues here go to the inbox
+    catchall: bool = False  # holds only inbox finds from a repo that isn't mirrored
 
     @property
     def dir(self) -> Path:
@@ -245,6 +247,25 @@ class Workspace:
     pending: dict[Path, dict] = field(default_factory=dict)
 
 
+INBOX_SCOPES = ("mirrored", "server")
+
+
+def check_inbox_cfg(name: str, rc: dict):
+    """Validate a remote's inbox settings (inbox_workspace existence is checked once workspaces are known)."""
+    inbox = rc.get("inbox") or {}
+    if not isinstance(inbox, dict) or set(inbox) - {"assigned", "mentions"}:
+        raise UserError(f"{CONFIG}: remote {name}: inbox takes assigned: and mentions:")
+    for k, v in inbox.items():
+        if v not in INBOX_SCOPES:
+            raise UserError(f"{CONFIG}: remote {name}: inbox {k} must be mirrored or server, not {v!r}")
+    groups = rc.get("watch_groups") or []
+    if not isinstance(groups, list):
+        raise UserError(f"{CONFIG}: remote {name}: watch_groups must be a list of group paths")
+    if ("server" in inbox.values() or groups) and not rc.get("inbox_workspace"):
+        raise UserError(f"{CONFIG}: remote {name}: inbox_workspace is needed for server-wide inbox or "
+                        "watch_groups (finds from repos that aren't mirrored are stored there)")
+
+
 class Root:
     def __init__(self, path: Path):
         self.dir = path
@@ -254,6 +275,7 @@ class Root:
             if not isinstance(k, str):
                 raise UserError(f"{CONFIG}: remote name {k!r} is read by YAML as a non-string "
                                 "(on/off/yes/no/numbers); quote it or pick another name")
+            check_inbox_cfg(k, self.remotes[k] or {})
             pol = (self.remotes[k] or {}).get("new_labels", "refuse")
             if pol not in LABEL_POLICIES:
                 raise UserError(f"{CONFIG}: remote {k}: new_labels must be one of {', '.join(LABEL_POLICIES)}, "
@@ -278,15 +300,22 @@ class Root:
                                 "as a column and as a priority")
             for pfile in sorted(ws.dir.glob("*/project.yaml")):
                 ws.projects.append(pfile.parent.name)
-                for rname, spec in (load_yaml(pfile).get("repos") or {}).items():
+                pcfg = load_yaml(pfile)
+                for rname, spec in (pcfg.get("repos") or {}).items():
                     if isinstance(spec, str):
                         remote, _, rpath = spec.partition(":")
                         spec = {"remote": remote, "path": rpath}
                     if spec.get("remote") not in self.remotes:
                         raise UserError(f"{pfile}: repo {rname}: unknown remote {spec.get('remote')!r}")
                     ws.repos.append(Repo(ws, pfile.parent.name, rname, spec["remote"], spec["path"],
-                                         spec.get("query") or {}))
+                                         spec.get("query") or {},
+                                         watch=bool(spec.get("watch") or pcfg.get("watch"))))
             self.workspaces[ws.name] = ws
+        for k, rc in self.remotes.items():
+            iw = (rc or {}).get("inbox_workspace")
+            if iw is not None and iw not in self.workspaces:
+                raise UserError(f"{CONFIG}: remote {k}: inbox_workspace {iw!r} is not a workspace "
+                                f"(have: {', '.join(self.workspaces)})")
 
     def select(self, names) -> list[Workspace]:
         if not names:
@@ -419,6 +448,17 @@ class GitLab:
     def create_group_label(self, group, name):
         return self.req("POST", f"/groups/{self.pid(group)}/labels", json={"name": name, "color": "#6699cc"}).json()
 
+    def assigned_issues(self):
+        return list(self.pages("/issues", {"scope": "assigned_to_me", "state": "opened"}))
+
+    def group_issues(self, group):
+        return list(self.pages(f"/groups/{self.pid(group)}/issues", {"state": "opened", "include_subgroups": "true"}))
+
+    def todos(self):
+        """Pending to-dos that mention the user on an issue."""
+        return [t for t in self.pages("/todos", {"state": "pending"})
+                if t.get("target_type") == "Issue" and t.get("action_name") in ("mentioned", "directly_addressed")]
+
     def boards(self, path):
         """Boards of a group, or of a project if `path` is not a group."""
         try:
@@ -430,6 +470,12 @@ class GitLab:
 
 
 # --------------------------------------------------------------------------- records
+
+def issue_ref(js: dict) -> tuple[str, int]:
+    """(project path, iid) of an issue from a cross-project listing."""
+    path, _, iid = js["references"]["full"].rpartition("#")
+    return path, int(iid)
+
 
 def from_remote(js: dict, ws: Workspace) -> dict:
     labels = js.get("labels") or []
@@ -1575,6 +1621,8 @@ def cmd_check(args):
             print(f"✓ {name}  {cfg['url']}  GitLab {v.get('version', '?')}")
         except (Unreachable, ApiError) as e:
             print(f"✗ {name}  {cfg['url']}  {e}")
+        if not cfg.get("username"):
+            print(f"  {name}: no username: set, so assigned/mention triggers are off")
 
 
 INIT_CONFIG = """\

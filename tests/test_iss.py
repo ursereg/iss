@@ -949,3 +949,67 @@ def test_refused_then_label_created_next_sync_pushes(env, capsys):
     run("sync", "-r", "a")
     i = a.issue("group/api", 1)
     assert i["labels"] == ["typo"] and i["due_date"] == "2026-12-31"
+
+
+# ----------------------------------------------------------------- phase 3: inbox
+
+def set_remote(root, name, extra):
+    """Add YAML flow-map entries to a remote, e.g. set_remote(root, "a", 'username: me')."""
+    cfg = root / "iss.yaml"
+    lines = cfg.read_text().splitlines()
+    for i, l in enumerate(lines):
+        if l.startswith(f"  {name}: {{"):
+            lines[i] = l[:-1] + f", {extra}}}"
+    cfg.write_text("\n".join(lines) + "\n")
+
+
+def test_inbox_config_validation(env, capsys):
+    root, a, b = env
+    orig = (root / "iss.yaml").read_text()
+    for extra in ("inbox: {assigned: server}", "inbox: {assigned: server}, inbox_workspace: nope",
+                  "inbox: {assigned: all}, inbox_workspace: work", "watch_groups: [group]"):
+        (root / "iss.yaml").write_text(orig)
+        set_remote(root, "a", extra)
+        assert iss.main(["status"]) == 2, extra
+    (root / "iss.yaml").write_text(orig)
+    set_remote(root, "a", "inbox: {assigned: server, mentions: server}, inbox_workspace: work, "
+                          "watch_groups: [group], username: me")
+    run("status")
+
+
+def test_watch_flags_parsed(env, capsys):
+    root, a, b = env
+    (root / "work" / "example" / "project.yaml").write_text(
+        "repos:\n  api: {remote: a, path: group/api, watch: true}\n  infra: b:ops/infra\n")
+    add_lab(root)
+    (root / "lab" / "tools" / "project.yaml").write_text("watch: true\nrepos:\n  cli: b:ops/cli\n")
+    r = iss.Root(root)
+    got = {repo.name: repo.watch for ws in r.workspaces.values() for repo in ws.repos}
+    assert got == {"api": True, "infra": False, "vpn": False, "cli": True}
+
+
+def test_client_inbox_queries(env, capsys):
+    root, a, b = env
+    a.add_issue("group/api", "Mine")
+    a.add_issue("group/sub/deep", "Deep")
+    a.add_issue("other/x", "Elsewhere")
+    a.assign("group/api", 1, "me")
+    a.add_todo("other/x", 1, "mentioned")
+    a.add_todo("other/x", 1, "assigned")
+    gl = iss.GitLab("a", {"url": a.url, "token": "secret"})
+    assert [iss.issue_ref(i) for i in gl.assigned_issues()] == [("group/api", 1)]
+    assert sorted(iss.issue_ref(i) for i in gl.group_issues("group")) == [("group/api", 1), ("group/sub/deep", 1)]
+    assert [(t["target"]["references"]["full"], t["action_name"]) for t in gl.todos()] == [("other/x#1", "mentioned")]
+    a.todos_forbidden = True
+    with pytest.raises(iss.ApiError):
+        gl.todos()
+
+
+def test_check_says_username_missing(env, capsys):
+    root, a, b = env
+    set_remote(root, "b", "username: me")
+    capsys.readouterr()
+    iss.main(["check"])
+    out = capsys.readouterr().out
+    assert "a: no username: set, so assigned/mention triggers are off" in out
+    assert "b: no username" not in out

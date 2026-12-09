@@ -22,6 +22,9 @@ class FakeGitLab:
         self.group_labels_forbidden = False  # 403 on creating group labels
         self.labels_broken = False           # 500 on listing labels
         self.labels_missing = False          # 404 on listing labels (project the token can't see)
+        self.todos: list[dict] = []          # the token owner's ("me") GitLab to-do list
+        self.todos_forbidden = False         # 403 on /todos (token without Todo: Read)
+        self.assigned_forbidden = False      # 403 on /issues (no user-level Work Item: Read)
         self.lock = threading.Lock()
         handler = type("H", (Handler,), {"gl": self})
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
@@ -68,7 +71,7 @@ class FakeGitLab:
             "labels": sorted(labels), "due_date": due, "updated_at": self.tick(),
             "web_url": f"{self.url}/{path}/-/issues/{iid}", "author": {"username": "alice"},
             "assignees": [], "milestone": None, "time_stats": {"time_estimate": estimate},
-            "user_notes_count": 0,
+            "user_notes_count": 0, "references": {"full": f"{path}#{iid}"},
         }
         p["notes"][iid] = []
         self.autocreate(path, labels)
@@ -89,6 +92,26 @@ class FakeGitLab:
 
     def issue(self, path, iid):
         return self.project(path)["issues"][iid]
+
+    def assign(self, path, iid, *users):
+        i = self.issue(path, iid)
+        i["assignees"] = [{"username": u} for u in users]
+        i["updated_at"] = self.tick()
+
+    def add_todo(self, path, iid, action="mentioned"):
+        self.note_id += 1
+        self.todos.append({"id": self.note_id, "action_name": action, "target_type": "Issue", "state": "pending",
+                           "target": self.issue(path, iid)})
+
+    def listing(self, items, q):
+        items = sorted(items, key=lambda i: (i["references"]["full"]))
+        st = q.get("state", "all")
+        if st != "all":
+            items = [i for i in items if i["state"] == st]
+        per, page = int(q.get("per_page", 20)), int(q.get("page", 1))
+        chunk = items[(page - 1) * per: page * per]
+        nxt = str(page + 1) if page * per < len(items) else ""
+        return chunk, nxt
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -153,6 +176,27 @@ class Handler(BaseHTTPRequestHandler):
                     gl.add_label("groups", path, name)
                     return self.send(201, {"name": name, "is_project_label": False})
                 return self.send(404, {"message": "404"})
+            if parts == ["issues"] and method == "GET":
+                if gl.assigned_forbidden:
+                    return self.send(403, {"message": "403 Forbidden"})
+                items = [i for pr in gl.projects.values() for i in pr["issues"].values()]
+                if q.get("scope") == "assigned_to_me":
+                    items = [i for i in items if any(a["username"] == "me" for a in i["assignees"])]
+                chunk, nxt = gl.listing(items, q)
+                return self.send(200, chunk, {"X-Next-Page": nxt})
+            if len(parts) == 3 and parts[0] == "groups" and parts[2] == "issues" and method == "GET":
+                g = unquote(parts[1])
+                sub = q.get("include_subgroups") == "true"
+                items = [i for path, pr in gl.projects.items()
+                         if path.rpartition("/")[0] == g or (sub and path.startswith(g + "/"))
+                         for i in pr["issues"].values()]
+                chunk, nxt = gl.listing(items, q)
+                return self.send(200, chunk, {"X-Next-Page": nxt})
+            if parts == ["todos"] and method == "GET":
+                if gl.todos_forbidden:
+                    return self.send(403, {"message": "403 Forbidden"})
+                items = [t for t in gl.todos if t["state"] == q.get("state", t["state"])]
+                return self.send(200, items, {"X-Next-Page": ""})
             if len(parts) < 3 or parts[0] != "projects" or parts[2] != "issues":
                 return self.send(404, {"message": "404"})
             proj = gl.project(unquote(parts[1]))
