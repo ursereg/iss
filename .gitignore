@@ -2,3 +2,4 @@
 try/
 __pycache__/
 .pytest_cache/
+try.old/
