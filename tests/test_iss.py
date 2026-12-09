@@ -407,3 +407,67 @@ def test_mark_without_column_is_refused_other_edits_apply(env, capsys):
     out = capsys.readouterr().out
     assert "no column for [h]" in out
     assert a.issue("group/api", 1)["labels"] == ["priority::medium"]
+
+
+def test_unreadable_file_is_not_overwritten(env, capsys):
+    root, a, b = env
+    a.add_issue("group/api", "Thing")
+    run("pull", "-r", "a")
+    f = issue_file(root, "api", 1)
+    fm_edit(f, column="testing")
+    f.write_text(f.read_text() + "my precious notes\n")
+    before = f.read_text()
+    run("sync", "-r", "a")
+    assert "not a column" in capsys.readouterr().out
+    assert f.read_text() == before
+
+
+def test_tag_added_after_strike_keeps_issue_closed(env, capsys):
+    root, a, b = env
+    a.add_issue("group/api", "Thing", labels=["status::todo"], state="closed")
+    run("pull", "-r", "a")
+    board = root / "work" / "BOARD.md"
+    board.write_text(board.read_text().replace("Thing #todo~~", "Thing #todo~~ #followup"))
+    run("sync", "-r", "a")
+    out = capsys.readouterr().out
+    i = a.issue("group/api", 1)
+    assert i["state"] == "closed" and "followup" in i["labels"] and not any("~" in l for l in i["labels"])
+    assert "doesn't wrap the whole line" in out
+
+
+def test_strike_over_title_only_does_not_mangle_title(env, capsys):
+    root, a, b = env
+    a.add_issue("group/api", "Thing", labels=["status::todo"])
+    run("pull", "-r", "a")
+    board = root / "work" / "BOARD.md"
+    board.write_text(board.read_text().replace("- [ ] [api#1](example/api/1-thing.md) Thing #todo",
+                                               "- [ ] ~~[api#1](example/api/1-thing.md) Thing~~ #todo"))
+    run("sync", "-r", "a")
+    i = a.issue("group/api", 1)
+    assert i["title"] == "Thing" and i["state"] == "opened"
+
+
+def test_boards_runs_even_with_old_flow_config(env, capsys):
+    root, a, b = env
+    (root / "work" / "workspace.yaml").write_text("flow:\n  - {name: open, label: null}\n")
+    a.boards[("groups", "group")] = [{"id": 1, "name": "Dev", "hide_backlog_list": False,
+                                      "lists": [{"id": 1, "label": {"name": "To Do"}, "position": 0}]}]
+    run("boards", "group", "-r", "a")
+    assert '  to_do: "To Do"' in capsys.readouterr().out
+
+
+def test_column_label_cannot_be_a_priority_label(env, capsys):
+    root, a, b = env
+    (root / "work" / "workspace.yaml").write_text('columns: {backlog: "priority::high", done: "status::done"}\n')
+    assert iss.main(["board"]) == 2
+    assert "priority" in capsys.readouterr().err
+
+
+def test_closed_must_be_true_or_false(env, capsys):
+    root, a, b = env
+    a.add_issue("group/api", "Thing", state="closed")
+    run("pull", "-r", "a")
+    fm_edit(issue_file(root, "api", 1), closed="true")
+    run("sync", "-r", "a")
+    assert "closed must be true or false" in capsys.readouterr().out
+    assert a.issue("group/api", 1)["state"] == "closed"

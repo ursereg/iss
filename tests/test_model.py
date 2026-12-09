@@ -48,3 +48,13 @@ def test_columns_reject_old_flow_and_two_nulls_and_bad_default():
 def test_check_marks_requires_every_column():
     with pytest.raises(iss.UserError, match="open.*marks"):
         iss.check_marks(iss.Columns({"columns": {"open": None}}, "test"), iss.Marks(None), "test")
+
+
+def test_column_names_must_be_tag_safe():
+    with pytest.raises(iss.UserError, match="to do"):
+        iss.Columns({"columns": {"to do": "To Do"}}, "w")
+
+
+def test_two_columns_cannot_share_a_label():
+    with pytest.raises(iss.UserError, match="same label"):
+        iss.Columns({"columns": {"a": "x", "b": "x"}}, "w")

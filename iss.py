@@ -166,12 +166,21 @@ class Columns:
             raise UserError(f"{where}: workspace.yaml uses the old `flow:` format; replace it with "
                             "`columns:` (run `iss boards <group-or-repo>` to print it)")
         cols = cfg.get("columns") or DEFAULT_COLUMNS
+        if not isinstance(cols, dict):
+            raise UserError(f"{where}: `columns:` must be a mapping of column name -> label")
         self.names = [str(n) for n in cols]
+        bad = [n for n in self.names if not re.fullmatch(r"[^\s#~\[\]]+", n)]
+        if bad:
+            raise UserError(f"{where}: column name(s) {', '.join(map(repr, bad))} can't be used as #tags "
+                            "(no spaces, #, ~ or brackets); use e.g. to_do and keep the label as is")
         self.label: dict[str, str | None] = {str(n): (None if l is None else str(l)) for n, l in cols.items()}
         nulls = [n for n, l in self.label.items() if l is None]
         if len(nulls) > 1:
             raise UserError(f"{where}: only one column may have no label (null); have {', '.join(nulls)}")
         self.by_label = {l: n for n, l in self.label.items() if l is not None}
+        if len(self.by_label) != len(self.label) - len(nulls):
+            dup = sorted({l for l in self.label.values() if l is not None and list(self.label.values()).count(l) > 1})
+            raise UserError(f"{where}: several columns have the same label: {', '.join(dup)}")
         self.labels = set(self.by_label)
         self.default = cfg.get("default_column") or (nulls[0] if nulls else self.names[0])
         if self.default not in self.label:
@@ -258,6 +267,10 @@ class Root:
             ws = Workspace(wsfile.parent.name, wsfile.parent, Columns(wcfg, f"workspace {wsfile.parent.name}"),
                            self.marks, Priority(wcfg), int(wcfg.get("closed_days", default_days)))
             check_marks(ws.columns, self.marks, f"workspace {ws.name}")
+            clash = ws.columns.labels & set(ws.prio.rev)
+            if clash:
+                raise UserError(f"workspace {ws.name}: label(s) {', '.join(sorted(clash))} are used both "
+                                "as a column and as a priority")
             for pfile in sorted(ws.dir.glob("*/project.yaml")):
                 ws.projects.append(pfile.parent.name)
                 for rname, spec in (load_yaml(pfile).get("repos") or {}).items():
@@ -468,6 +481,9 @@ def read_local(path: Path, ws: Workspace) -> Local:
         fm, body = split_file(path.read_text(encoding="utf-8"))
         fm.update(ws.pending.get(path.resolve(), {}))
         desc, new = parse_body(body)
+        closed = fm.get("closed", False)
+        if not isinstance(closed, bool):
+            raise ValueError(f"closed must be true or false, not {closed!r}")
         column = str(fm.get("column") or ws.columns.default)
         if column not in ws.columns.label:
             raise ValueError(f"column {column!r} is not a column of this workspace ({', '.join(ws.columns.names)})")
@@ -478,7 +494,7 @@ def read_local(path: Path, ws: Workspace) -> Local:
             "title": str(fm.get("title") or "").strip(),
             "description": desc,
             "column": column,
-            "closed": fm.get("closed") is True,
+            "closed": closed,
             "tags": norm_tags(fm.get("tags")),
             "priority": max(0, min(3, int(pr))),
             "due": norm_due(fm.get("due")),
@@ -675,6 +691,9 @@ def sync_repo(root: Root, gl: GitLab, repo: Repo, push: bool, dry: bool, rep: Re
     locals_, new_locals, errors = load_locals(repo)
     for e in errors:
         rep.add(repo.key, f"skipped (can't read) {e}")
+    # issues whose file can't be read are left completely alone: writing GitLab's version
+    # to that path would throw away whatever the user has in it
+    unreadable = {int(m.group(1)) for e in errors if (m := re.match(r"(\d+)-", e))}
     bases = load_base(root, repo)
 
     fetched: dict[int, dict] = {}
@@ -697,7 +716,7 @@ def sync_repo(root: Root, gl: GitLab, repo: Repo, push: bool, dry: bool, rep: Re
             except ApiError as e:
                 rep.add(repo.key, f"#{iid}: can't fetch from GitLab ({e}); left alone")
 
-    for iid in sorted(fetched):
+    for iid in sorted(set(fetched) - unreadable):
         sync_issue(root, gl, repo, fetched[iid], locals_.get(iid), bases.get(iid), push, dry, rep)
 
     for L in new_locals:
@@ -838,10 +857,15 @@ def parse_line(s: str):
     if not m:
         return None
     rest = m.group(6).rstrip()
-    # crossed out (= closed) only when ~~ wraps everything after the checkbox
-    struck = bool(m.group(3)) and rest.endswith("~~")
-    if struck:
-        rest = rest[:-2]
+    # crossed out (= closed) only when ~~ wraps everything after the checkbox.
+    # Opening ~~ without the closing one at the very end (a tag added after it, or only the
+    # title crossed out): drop that ~~ pair for parsing and leave open/closed alone (None).
+    struck = None if m.group(3) else False
+    if m.group(3) and rest.endswith("~~"):
+        struck, rest = True, rest[:-2]
+    elif m.group(3) and "~~" in rest:
+        i = rest.rindex("~~")
+        rest = rest[:i] + rest[i + 2:]
     words = rest.split()
     meta = []
     while words and META_RE.match(words[-1]):
@@ -950,7 +974,10 @@ def ingest(root: Root, ws: Workspace, rep: Report, write=True):
                             f"{rel(it.path, ws.dir)}: this workspace has no column for [{p['mark']}]; left as is")
                 elif col != prev["column"]:
                     up["column"] = col
-            if p["struck"] != prev["closed"]:
+            if p["struck"] is None:
+                rep.add(f"{ws.name}/{doc.name}",
+                        f"{rel(it.path, ws.dir)}: ~~ doesn't wrap the whole line; open/closed left as is")
+            elif p["struck"] != prev["closed"]:
                 up["closed"] = p["struck"]
             tags = sorted({known.get(t, t) for t in p["tags"] if t not in ws.columns.label})
             if tags != sorted(prev["tags"]):
@@ -1224,11 +1251,13 @@ def column_name(label: str) -> str:
 
 
 def cmd_boards(args):
-    root = Root(find_root())
-    remote = args.remote or (next(iter(root.remotes)) if len(root.remotes) == 1 else None)
-    if remote not in root.remotes:
-        raise UserError(f"pick a remote with -r ({', '.join(map(str, root.remotes))})")
-    kind, boards = GitLab(remote, root.remotes[remote]).boards(args.path)
+    # reads only iss.yaml: this is the command that helps fix a broken workspace.yaml
+    cfg = load_yaml(find_root() / CONFIG)
+    remotes, marks = cfg.get("remotes") or {}, Marks(cfg.get("marks"))
+    remote = args.remote or (next(iter(remotes)) if len(remotes) == 1 else None)
+    if remote not in remotes:
+        raise UserError(f"pick a remote with -r ({', '.join(map(str, remotes))})")
+    kind, boards = GitLab(remote, remotes[remote]).boards(args.path)
     if not boards:
         print(f"{kind} {args.path} has no boards")
         return
@@ -1259,7 +1288,7 @@ def cmd_boards(args):
             names.append(name)
             print(f"  {name}: {json.dumps(l['label']['name'])}")
         print(f"default_column: {names[0] if names else 'open'}")
-        unmarked = [n for n in names if n not in root.marks.by_column]
+        unmarked = [n for n in names if n not in marks.by_column]
         if unmarked:
             print(f"# no mark yet (add to marks: in iss.yaml): {', '.join(unmarked)}")
 
