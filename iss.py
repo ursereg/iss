@@ -912,6 +912,26 @@ def all_items(root: Root) -> dict[str, Item]:
     return items
 
 
+def resolve_link(root: Root, base: Path, link: str, items: dict[str, Item]) -> tuple[str | None, str | None]:
+    """Issue key for a TODO.md line's link -> (key, None), or (None, problem).
+    A line copied from a BOARD.md or INDEX.md has a link relative to that file's folder;
+    it is found by trying every workspace and project folder, and accepted only if unique."""
+    key = root.key(base / link)
+    if key in items:
+        return key, None
+    found = set()
+    for ws in root.workspaces.values():
+        for d in [ws.dir] + [ws.dir / proj for proj in ws.projects]:
+            k = root.key(d / link)
+            if k in items:
+                found.add(k)
+    if len(found) == 1:
+        return found.pop(), None
+    if found:
+        return None, f"matches several issues ({', '.join(sorted(found))}); use the full path"
+    return None, "can't find an issue file for this link"
+
+
 def line_attrs(it: Item) -> dict:
     r = it.rec
     return {"title": r["title"], "column": r["column"], "closed": r["closed"], "tags": r["tags"],
@@ -969,7 +989,13 @@ def ingest(root: Root, rep: Report, write=True) -> set[str]:
             p = parse_line(ln)
             if not p:
                 continue
-            key = root.key(doc.parent / p["link"])
+            if is_board:
+                key = root.key(doc.parent / p["link"])
+            else:
+                key, problem = resolve_link(root, doc.parent, p["link"], items)
+                if problem:
+                    rep.add(where, f"{p['link']}: {problem}")
+                    continue
             prev, it = rendered.get(key), items.get(key)
             if not prev or not it or "column" not in prev:  # "column": skip state from before phase 1
                 continue
@@ -1114,8 +1140,11 @@ def regen_todo(root: Root, renames: dict | None = None, held: frozenset = frozen
     for ln in todo.read_text(encoding="utf-8").splitlines():
         p = parse_line(ln)
         if p:
-            k = root.key(root.dir / p["link"])
+            k, _ = resolve_link(root, root.dir, p["link"], items)
             k = renames.get(k, k)
+            if k is None:  # renamed by this sync: the old path is no longer an item
+                k0 = root.key(root.dir / p["link"])
+                k = renames.get(k0)
             if k in items and k not in held:
                 ln = render_line(items[k], root.dir, p["indent"])
         lines.append(ln)

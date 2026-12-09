@@ -537,3 +537,53 @@ def test_list_edit_in_unselected_workspace_is_kept(env, capsys):
     assert "priority: 2" in f.read_text() and "!!" in (root / "TODO.md").read_text()
     run("sync", "lab")
     assert b.issue("ops/cli", 1)["labels"] == ["priority::medium"]
+
+
+def test_line_copied_from_board_gets_root_link_and_edits_apply(env, capsys):
+    root, a, b = env
+    a.add_issue("group/api", "Thing")
+    run("pull", "-r", "a")
+    (root / "TODO.md").write_text("# mine\n- [ ] [api#1](example/api/1-thing.md) Thing #backlog !!\n")
+    run("sync", "-r", "a")
+    assert (root / "TODO.md").read_text() == "# mine\n- [ ] [api#1](work/example/api/1-thing.md) Thing #backlog !!\n"
+    assert a.issue("group/api", 1)["labels"] == ["priority::medium"]
+
+
+def test_line_copied_from_index_gets_root_link(env, capsys):
+    root, a, b = env
+    a.add_issue("group/api", "Thing")
+    run("pull", "-r", "a")
+    (root / "TODO.md").write_text("- [ ] [api#1](api/1-thing.md) Thing #backlog\n")
+    run("board")
+    assert (root / "TODO.md").read_text() == "- [ ] [api#1](work/example/api/1-thing.md) Thing #backlog\n"
+
+
+def test_ambiguous_copied_link_is_reported_not_guessed(env, capsys):
+    root, a, b = env
+    add_lab(root, projects="example", repos="  api: b:ops/api\n")
+    a.add_issue("group/api", "Thing")
+    b.add_issue("ops/api", "Thing")
+    run("pull")
+    text = "- [ ] [api#1](example/api/1-thing.md) Thing #backlog !!!\n"
+    (root / "TODO.md").write_text(text)
+    capsys.readouterr()
+    run("sync")
+    assert "matches several" in capsys.readouterr().out
+    assert (root / "TODO.md").read_text() == text
+    assert a.issue("group/api", 1)["labels"] == [] and b.issue("ops/api", 1)["labels"] == []
+
+
+def test_missing_link_reported_and_plain_md_links_untouched(env, capsys):
+    root, a, b = env
+    a.add_issue("group/api", "Thing")
+    run("pull", "-r", "a")
+    (root / "notes.md").write_text("my notes\n")
+    text = ("- [ ] [x#9](nope/9-x.md) Gone\n- [ ] see [notes](notes.md)\n"
+            "- [ ] [notes](notes.md) read these\n")
+    (root / "TODO.md").write_text(text)
+    capsys.readouterr()
+    run("board")
+    out = capsys.readouterr().out
+    assert "nope/9-x.md: can't find" in out and "notes.md: can't find" in out
+    assert out.count("can't find") == 2
+    assert (root / "TODO.md").read_text() == text
