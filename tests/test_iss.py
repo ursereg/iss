@@ -587,3 +587,51 @@ def test_missing_link_reported_and_plain_md_links_untouched(env, capsys):
     assert "nope/9-x.md: can't find" in out and "notes.md: can't find" in out
     assert out.count("can't find") == 2
     assert (root / "TODO.md").read_text() == text
+
+
+def test_two_todo_copies_edited_differently_conflict(env, capsys):
+    root, a, b = env
+    a.add_issue("group/api", "Thing")
+    run("pull", "-r", "a")
+    line = "- [ ] [api#1](work/example/api/1-thing.md) Thing #backlog"
+    text = f"## a\n{line} !!\n## b\n{line} !!!\n"
+    (root / "TODO.md").write_text(text)
+    capsys.readouterr()
+    run("sync", "-r", "a")
+    assert "edited differently" in capsys.readouterr().out
+    assert a.issue("group/api", 1)["labels"] == [] and (root / "TODO.md").read_text() == text
+    (root / "TODO.md").write_text(text.replace(" !!\n", " !!!\n"))
+    run("sync", "-r", "a")
+    assert a.issue("group/api", 1)["labels"] == ["priority::high"]
+
+
+def test_same_edit_on_two_copies_applies_once(env, capsys):
+    root, a, b = env
+    a.add_issue("group/api", "Thing")
+    run("pull", "-r", "a")
+    line = "- [ ] [api#1](work/example/api/1-thing.md) Thing #backlog !!"
+    (root / "TODO.md").write_text(f"## a\n{line}\n## b\n{line}\n")
+    capsys.readouterr()
+    run("sync", "-r", "a")
+    assert "edited differently" not in capsys.readouterr().out
+    assert a.issue("group/api", 1)["labels"] == ["priority::medium"]
+
+
+def test_board_and_todo_copies_conflict_keeps_board_line(env, capsys):
+    root, a, b = env
+    a.add_issue("group/api", "Thing", labels=["status::todo"])
+    run("pull", "-r", "a")
+    board = root / "work" / "BOARD.md"
+    lines = board.read_text().splitlines()
+    one = next(l for l in lines if "[api#1]" in l)
+    lines.remove(one)
+    lines.insert(lines.index("## doing") + 1, one)
+    board.write_text("\n".join(lines) + "\n")
+    (root / "TODO.md").write_text("- [x] [api#1](work/example/api/1-thing.md) Thing #todo\n")
+    capsys.readouterr()
+    run("sync", "-r", "a")
+    assert "edited differently" in capsys.readouterr().out
+    assert a.issue("group/api", 1)["labels"] == ["status::todo"]
+    after = board.read_text()
+    assert after.index(one) > after.index("## doing") and after.count("[api#1]") == 1
+    assert (root / "TODO.md").read_text() == "- [x] [api#1](work/example/api/1-thing.md) Thing #todo\n"
