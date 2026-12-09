@@ -120,6 +120,11 @@ class RootConfig(ConfigModel):
 
     remotes: dict[str, Remote] = Field(default_factory=dict, description="GitLab servers, by a name you choose.")
     defaults: Defaults = Field(default_factory=Defaults, description="Defaults for every workspace.")
+    ignore_synced: bool = Field(
+        False,
+        description="Keep a block in .gitignore listing what `iss pull` rebuilds (issue folders, INDEX.md, "
+        ".schema/, .sync/base/), for an issues folder kept inside a notes repo.",
+    )
     marks: dict[str, list[str]] = Field(
         default_factory=lambda: {k: list(v) for k, v in DEFAULT_MARKS.items()},
         description="Checkbox mark -> board columns. When you change a line's mark, the first column "

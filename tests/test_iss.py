@@ -1649,3 +1649,44 @@ def test_project_archived_after_mirroring_left_group_and_unmapped(env, capsys):
     assert "- sub/web left group a:grp (archived or moved); folder kept" in out
     assert "example/sub/web/: not mapped to any repo" in out
     assert list((root / "work" / "example" / "sub" / "web").glob("1-*.md"))
+
+
+def test_gitignore_block_written_updated_and_removed(env):
+    root, a, b = env
+    gi = root / ".gitignore"
+    gi.write_text("my-own\n")
+    cfg = (root / "iss.yaml").read_text()
+    (root / "iss.yaml").write_text(cfg + "ignore_synced: true\n")
+    run("board")
+    text = gi.read_text()
+    assert text.startswith("my-own\n# >>> iss: generated, edits here are overwritten\n")
+    assert "/work/example/api/\n" in text and "/work/example/INDEX.md\n" in text and "/work/second/vpn/\n" in text
+    assert "/.sync/base/\n" in text and "/.schema/\n" in text
+    assert "TODO.md" not in text and "BOARD.md" not in text and "state.json" not in text
+    use_groups(root, "repos:\n  infra: b:ops/infra\n")
+    run("board")
+    assert "/work/example/api/" not in gi.read_text() and "/work/example/infra/\n" in gi.read_text()
+    (root / "iss.yaml").write_text(cfg)
+    run("board")
+    assert gi.read_text() == "my-own\n"
+
+
+def test_gitignore_not_written_on_dry_run(env):
+    root, a, b = env
+    (root / "iss.yaml").write_text((root / "iss.yaml").read_text() + "ignore_synced: true\n")
+    run("pull", "-n")
+    assert not (root / ".gitignore").exists()
+    run("pull")
+    assert "# <<< iss\n" in (root / ".gitignore").read_text()
+
+
+def test_fresh_checkout_rebuilt_by_pull(env, capsys):
+    root, a, b = env
+    a.add_issue("group/api", "Open one")
+    run("pull")
+    shutil.rmtree(root / "work" / "example" / "api")
+    shutil.rmtree(root / ".sync" / "base")
+    capsys.readouterr()
+    run("pull")
+    assert issue_file(root, "api", 1).exists()
+    assert "↓ new “Open one”" in capsys.readouterr().out

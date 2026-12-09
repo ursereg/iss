@@ -28,7 +28,7 @@ environment variable named in `iss.yaml` (or use `token_cmd: "pass show gitlab/w
     workspace.yaml                 board columns + priority labels for this workspace
     BOARD.md                       generated board, editable
     platform/                      project
-      project.yaml                 repos:  api: work:group/api
+      project.yaml                 repos:  api: work:group/api   (or groups: [work:group])
       INDEX.md                     generated: open issues per repo, tag index
       api/12-fix-login.md          one file per issue
   .sync/                           snapshots of the last sync (don't edit)
@@ -37,6 +37,14 @@ environment variable named in `iss.yaml` (or use `token_cmd: "pass show gitlab/w
 
 A workspace can mix repos from several GitLab servers. Each server is checked
 on its own: if one is behind a VPN that's down, it's skipped and the rest still sync.
+
+A project can mirror a whole GitLab group: `groups: [work:group]` in `project.yaml`.
+Every repo in it is synced, subgroups included and archived repos left out, in a folder
+named by its path below the group (`group/sub/web` → `platform/sub/web/`). The list of
+repos is refreshed on each pull and kept in `.sync/state.json`, so offline commands
+know it. A repo also listed under `repos:` keeps that entry (and its folder name).
+A folder that no repo maps to any more (removed from the config, or archived or moved
+out of a group) is left as it is and reported by `status`, `pull` and `sync`.
 
 Every key of the YAML files is described in [docs/config.md](docs/config.md). Editors that
 use yaml-language-server (e.g. VS Code's YAML extension) complete and check them against
@@ -54,11 +62,33 @@ pointing there; add the same line to older files. Unknown keys are errors.
 | `iss boards <group-or-repo> [-r remote]` | yes | print existing GitLab boards as `columns:` config |
 | `iss pull [workspace] [-r remote]` | yes | fetch and merge; never writes to GitLab |
 | `iss sync [workspace] [-r remote] [-n]` | yes | pull, then push your changes, comments and new issues. `-n` = dry run: reports what would happen, writes no file. `--project-labels` / `--group-labels`: see Labels |
+| `iss pull --all-closed` | yes | also fetch closed issues older than `closed_days` (once, e.g. after a fresh checkout); BOARD.md still shows only recent ones |
 | `iss schema` | no | rewrite `.schema/` (after upgrading iss) |
 | `iss labels [workspace] [-r remote] [--create-group]` | yes | which column/priority labels each repo is missing, or has only at project level; `--create-group` creates them in the repo's group |
 
 `pull` and `sync` commit to git before and after, so `git log` / `git diff HEAD~1`
-show what each sync did, and `git revert` undoes it locally.
+show what each sync did, and `git revert` undoes it locally. If the issues folder is
+inside another repo, those commits go there and contain only the issues folder.
+
+## Keeping the issues folder in your notes repo
+
+Put the folder inside your notes repo (`iss init ~/notes/issues` doesn't create a
+second repo there) and set `ignore_synced: true` in `iss.yaml`. iss then keeps a
+marked block in the folder's `.gitignore` listing what `iss pull` can rebuild:
+
+| committed | ignored, rebuilt by `iss pull` |
+|---|---|
+| `iss.yaml`, `workspace.yaml`, `project.yaml` | issue folders |
+| `TODO.md`, `BOARD.md` (your order) | `INDEX.md` |
+| `.sync/state.json` (inbox memory, list edits) | `.schema/` (or `iss schema`), `.sync/base/` |
+| inbox finds from repos you don't mirror (`_assigned/`) | |
+
+After a fresh checkout, `iss pull` downloads every open issue again;
+`iss pull --all-closed` also brings back older closed ones. Edits, new issues and
+comments you haven't synced live only in the ignored files, so run `iss sync`
+before you leave a machine. Folders committed before you turned the option on stay
+tracked until you run `git rm -r --cached` on them once. Keep the token out of the
+committed `iss.yaml`: use `token_env` or `token_cmd`, not `token:`.
 
 ## Where to edit
 
