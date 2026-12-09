@@ -4,7 +4,7 @@
 Layout (the root is the folder that holds iss.yaml):
 
     iss.yaml                       GitLab servers ("remotes")
-    <workspace>/workspace.yaml     kanban flow and priority labels
+    <workspace>/workspace.yaml     board columns and priority labels
     <workspace>/BOARD.md           generated board, editable (move lines, edit tags)
     <workspace>/TODO.md            your own ordered list; issue lines get refreshed
     <workspace>/<project>/project.yaml   repos: name -> remote:group/path
@@ -1219,7 +1219,7 @@ def cmd_new(args):
     print(f"created {rel(path, Path.cwd())} (pushed to GitLab on next `iss sync`)")
 
 
-def flow_name(label: str) -> str:
+def column_name(label: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", label.split("::")[-1].lower()).strip("_") or "col"
 
 
@@ -1246,19 +1246,22 @@ def cmd_boards(args):
         if scope:
             print(f"# scope (premium): {'; '.join(scope)}  -> consider a repo `query:` filter")
         if other:
-            print(f"# {len(other)} non-label list(s) (assignee/milestone/iteration) can't map to a flow; skipped")
-        print("flow:")
+            print(f"# {len(other)} non-label list(s) (assignee/milestone/iteration) can't map to a column; skipped")
+        print("columns:")
+        names = []
         if not b.get("hide_backlog_list"):
-            print("  - {name: open, label: null}          # GitLab's Open list: no board label")
-        used = set()
+            print("  open: null          # GitLab's Open list: no board label")
+            names.append("open")
         for l in lists:
-            name = flow_name(l["label"]["name"])
-            while name in used or name in ("open", "closed"):
+            name = column_name(l["label"]["name"])
+            while name in names or name == "open":
                 name += "_"
-            used.add(name)
-            print(f"  - {{name: {name}, label: {json.dumps(l['label']['name'])}}}")
-        print("  - {name: closed, closed: true}")
-        print(f"default_status: {'open' if not b.get('hide_backlog_list') else flow_name(lists[0]['label']['name']) if lists else 'closed'}")
+            names.append(name)
+            print(f"  {name}: {json.dumps(l['label']['name'])}")
+        print(f"default_column: {names[0] if names else 'open'}")
+        unmarked = [n for n in names if n not in root.marks.by_column]
+        if unmarked:
+            print(f"# no mark yet (add to marks: in iss.yaml): {', '.join(unmarked)}")
 
 
 def cmd_check(args):
@@ -1335,7 +1338,7 @@ def main(argv=None):
     p = sub.add_parser("init", help="create a starter iss.yaml + example workspace")
     p.add_argument("dir", nargs="?", default=".")
     p.set_defaults(fn=cmd_init)
-    p = sub.add_parser("boards", help="show a group's/repo's GitLab boards as ready-to-paste flow config")
+    p = sub.add_parser("boards", help="show a group's/repo's GitLab boards as ready-to-paste columns: config")
     p.add_argument("path", help="group (e.g. mygroup) or repo path (group/repo)")
     p.add_argument("-r", "--remote")
     p.set_defaults(fn=cmd_boards)

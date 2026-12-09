@@ -239,11 +239,12 @@ def test_boards_command_and_custom_labels(env, capsys):
     ]
     run("boards", "group", "-r", "a")
     out = capsys.readouterr().out
-    assert 'board “Development”' in out and '{name: to_do, label: "To Do"}' in out
+    assert 'board “Development”' in out and '  to_do: "To Do"' in out
     assert out.index("to_do") < out.index("in_progress")  # board order
-    assert "default_status: open" in out
-    assert '{name: testing, label: "QA::Testing"}' in out and "scope (premium): labels: qa" in out
-    assert "non-label list" in out and "default_status: testing" in out
+    assert "columns:\n  open: null" in out and "default_column: open" in out
+    assert '  testing: "QA::Testing"' in out and "scope (premium): labels: qa" in out
+    assert "non-label list" in out and "default_column: testing" in out
+    assert "no mark yet" in out and "closed" not in out.split("columns:")[1].split("\n#")[0]
     a.boards[("projects", "group/api")] = []
     run("boards", "group/api", "-r", "a")
     assert "has no boards" in capsys.readouterr().out

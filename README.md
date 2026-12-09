@@ -25,7 +25,7 @@ environment variable named in `iss.yaml` (or use `token_cmd: "pass show gitlab/w
 ~/issues/
   iss.yaml                         remotes: GitLab servers
   work/                            workspace
-    workspace.yaml                 kanban flow + priority labels for this workspace
+    workspace.yaml                 board columns + priority labels for this workspace
     BOARD.md                       generated board, editable
     TODO.md                        your list, your order
     platform/                      project
@@ -46,7 +46,7 @@ on its own: if one is behind a VPN that's down, it's skipped and the rest still 
 | `iss board` | no | apply edits made on BOARD/TODO lines, regenerate BOARD/TODO/INDEX |
 | `iss new work/platform/api "Title #tag !! [2026-12-20] est:2h"` | no | new local issue, created in GitLab on next sync |
 | `iss check` | yes | which servers are reachable right now |
-| `iss boards <group-or-repo> [-r remote]` | yes | print existing GitLab boards as `flow:` config |
+| `iss boards <group-or-repo> [-r remote]` | yes | print existing GitLab boards as `columns:` config |
 | `iss pull [workspace] [-r remote]` | yes | fetch and merge; never writes to GitLab |
 | `iss sync [workspace] [-r remote] [-n]` | yes | pull, then push your changes, comments and new issues. `-n` = dry run: reports what would happen, writes no file |
 
@@ -55,58 +55,94 @@ show what each sync did, and `git revert` undoes it locally.
 
 ## Where to edit
 
-**The issue file.** Front matter: `title`, `status`, `tags`, `priority` (0–3),
-`due`, `estimate`. The body is the description. Under `## New comment` you write a
-comment; it's posted on the next sync and then shows up under `## Comments`. Fields
-like `url`, `author` and `updated`, and the comments list, are read-only and are
-refreshed from GitLab.
+**The issue file.** Front matter: `title`, `column`, `closed`, `tags`, `priority`
+(0–3), `due`, `estimate`. The body is the description. Under `## New comment` you
+write a comment; it's posted on the next sync and then shows up under `## Comments`.
+Fields like `url`, `author` and `updated`, and the comments list, are read-only and
+are refreshed from GitLab.
 
-**BOARD.md.** Move a line under another `## column` to change its status. You can
-also edit the title, `#tags`, `!`/`!!`/`!!!`, `[YYYY-MM-DD]` or `est:` right on the
-line. Order within a column is kept; new items go to the bottom.
+**BOARD.md.** Move a line under another `## column`, or change its mark, to move it
+to another column. Cross the whole line out (`- [ ] ~~[api#3](…) Title #todo~~`) to
+close the issue; remove the `~~` to reopen it. You can also edit the title, `#tags`,
+`!`/`!!`/`!!!`, `[YYYY-MM-DD]` or `est:` right on the line. Order within a column is
+kept; new items go to the bottom.
 
 **TODO.md.** Your file. Copy issue lines into it from the board, order and group
 them under your own headings, and add plain notes. iss refreshes the issue lines
-and syncs your edits to them (`[x]` closes the issue, `[/]` moves it to the first
-in-progress column, a status tag like `#testing` sets that status). It never
+and syncs your edits to them (marks, `#column` tags, crossing out). It never
 touches your other lines.
+
+## Column, closed, and marks
+
+Two separate things, like in GitLab:
+
+- **Column**: where the issue sits on the team's board, i.e. which board label it has.
+  Shown as the checkbox mark and a `#column` tag.
+- **Closed**: GitLab's open/closed state. Shown by crossing the line out.
+
+`[x]` means "in a done column", not closed: an issue can be done and still open.
+Closing or reopening never touches labels (like GitLab's Close button).
+
+**Marks are yours**, defined once in `iss.yaml`. When you change a mark, the
+first column listed for it is used (add `#todo` on the line to pick another):
+
+```yaml
+marks:              # this is the default
+  " ": [backlog, todo]
+  "/": [doing]
+  "h": [on_hold]
+  "x": [done]
+```
+
+**Columns are per workspace**, in `workspace.yaml`, in board order:
+
+```yaml
+columns:
+  open: null          # no board label (GitLab's Open list)
+  todo: "To Do"
+  doing: "In Progress"
+  done: "Done"
+default_column: open  # issues without a board label
+```
+
+Every column needs a mark. If a workspace has none of a mark's columns (say
+`[h]` without an on-hold column), that edit is refused and reported; the rest of
+the line still syncs. Old `flow:` configs are refused with a pointer to `iss boards`.
 
 ## Mapping to GitLab
 
 | markdown | GitLab |
 |---|---|
-| `status` / `#doing` / the board column | label `status::doing` (configurable per column); a `closed: true` column closes the issue |
-| `[ ]` `[/]` `[x]` | follows from the status (`mark: "/"` columns show `[/]`) |
+| `#doing` / the mark / the board heading | the column's board label; other board labels are removed |
+| `~~…~~` around the whole line | issue closed (remove it to reopen); labels untouched |
 | `#tag` | label (spaces in labels become `_`: `#front_end` ↔ `front end`) |
 | `!` `!!` `!!!` | `priority::low/medium/high` (configurable) |
 | `[2026-12-10]` | due date |
 | `est:3h` | time estimate (GitLab counts 1d = 8h) |
 
-Each workspace has its own flow in `workspace.yaml`, so one can use
-backlog/todo/doing/done while another uses something else.
-
 ### Using your existing GitLab boards
 
 A GitLab board is an ordered list of labels, plus the built-in **Open** list
-(no board label) and **Closed** list. To match a board you already have:
+(no board label) and **Closed** list (that's the closed state, not a column). To
+match a board you already have:
 
 ```sh
 iss boards mygroup -r work         # group board(s); or a repo path for project boards
 ```
 
-This prints each board as a `flow:` block to paste into `workspace.yaml`. It keeps
+This prints each board as a `columns:` block to paste into `workspace.yaml`. It keeps
 the exact label names ("To Do", "In Progress", "QA::Testing"…) and turns them into
-short status names (`to_do`, `in_progress`) for your `#tags`. Open becomes
-`{name: open, label: null}`. On premium, a board can be limited to certain labels,
-a milestone or an assignee; the tool prints that scope so you can copy it into a
-repo `query:` filter.
+short column names (`to_do`, `in_progress`) for your `#tags`. Open becomes
+`open: null`. It also lists columns that have no mark yet in `iss.yaml`. On
+premium, a board can be limited to certain labels, a milestone or an assignee; the
+tool prints that scope so you can copy it into a repo `query:` filter.
 
 **Free vs premium:** labels work the same on both tiers. On free, though, scoped
 labels (`a::b`) don't stop an issue from carrying two board labels. iss handles
 this either way:
 - With more than one board label, the issue counts as being in the column
-  furthest along the flow, and the sync report warns about it.
-- When you change the status, all other board labels are removed, just like
+  furthest along the board, and the sync report warns about it.
+- When you change the column, all other board labels are removed, just like
   dragging the card on the GitLab board.
 
 ## Conflicts
@@ -134,7 +170,7 @@ Your files are never overwritten with remote changes that clash with yours.
 - Not synced: assignees, milestones, and attachments (they're shown read-only),
   and editing or deleting existing comments.
 - Issue files keep their name if the title changes, so links stay valid.
-- A file that fails to parse (bad YAML, unknown status) is reported and skipped;
+- A file that fails to parse (bad YAML, unknown column) is reported and skipped;
   everything else still syncs.
 - `readonly: true` on a remote: iss never writes to it (only GET requests), and
   `sync` acts as `pull` for it. Pair it with a `read_api` token for a second lock.
