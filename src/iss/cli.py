@@ -37,7 +37,7 @@ from iss.schema import SCHEMA_DIR, write_schemas
 from iss.state import RepoState
 from iss.sync import inbox_server, retire_catchall, sync_repo
 from iss.util import parse_dur, rel, slug
-from iss.vcs import git_commit
+from iss.vcs import git_commit, git_top
 
 
 def cmd_sync(args, push: bool):
@@ -400,8 +400,12 @@ def cmd_init(args):
     (d / "work" / "workspace.yaml").write_text(INIT_WORKSPACE)
     (d / "work" / "example" / "project.yaml").write_text(INIT_PROJECT)
     write_schemas(d)
-    if not (d / ".git").exists() and shutil.which("git"):
-        subprocess.run(["git", "init", "-q", str(d)], check=False)
+    top = git_top(d)
+    if top is None:
+        if shutil.which("git"):
+            subprocess.run(["git", "init", "-q", str(d)], check=False)
+    else:
+        print(f"inside the git repo at {top}; iss commits its own folder there")
     print(f"initialised {d}\nedit {d / CONFIG} and work/example/project.yaml, then: iss check && iss pull")
 
 

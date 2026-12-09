@@ -1,5 +1,6 @@
 import re
 import shutil
+import subprocess
 
 import pytest
 from fake_gitlab import FakeGitLab
@@ -1530,3 +1531,31 @@ def test_group_event_kept_until_its_repo_is_synced(env, capsys):
     run("sync", "-r", "a")
     t = (root / "TODO.md").read_text()
     assert "Brand new" in t
+
+
+# --------------------------------------------------------------------------- notes repo
+
+
+def git_out(d, *args):
+    return subprocess.run(["git", "-C", str(d), *args], capture_output=True, text=True, check=True).stdout
+
+
+def test_commits_into_parent_repo_only_own_paths(env, tmp_path):
+    root, a, b = env
+    shutil.rmtree(root / ".git")
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    (tmp_path / "note.md").write_text("mine\n")
+    git_out(tmp_path, "add", "note.md")
+    a.add_issue("group/api", "Fix login")
+    run("pull")
+    log = git_out(tmp_path, "log", "--name-only", "--format=%s")
+    assert "iss: pull" in log and "issues/work/example/api/1-fix-login.md" in log
+    assert "note.md" not in log
+    assert git_out(tmp_path, "diff", "--cached", "--name-only").strip() == "note.md"
+
+
+def test_init_inside_repo_does_not_nest(tmp_path, capsys):
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    run("init", str(tmp_path / "issues"))
+    assert not (tmp_path / "issues" / ".git").exists()
+    assert "inside the git repo at" in capsys.readouterr().out
