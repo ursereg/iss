@@ -59,11 +59,11 @@ def test_full_flow(env, capsys):
     assert "not reachable" in out  # 'off' remote skipped, others fine
     f1 = issue_file(root, "api", 1)
     text = f1.read_text()
-    assert "status: doing" in text and "tags: [backend]" in text
+    assert "column: doing" in text and "closed: false" in text and "tags: [backend]" in text
     board = (root / "work" / "BOARD.md").read_text()
     assert re.search(r"## doing\n\n- \[/\] \[api#1\]\(example/api/1-fix-login-timeout\.md\) Fix login timeout #doing #backend", board)
     assert "[infra#1](example/infra/1-rotate-certs.md) Rotate certs #backlog !!! [2026-12-20] est:2h" in board
-    assert "Old thing" in board.split("## done")[1]  # recently closed
+    assert "- [ ] ~~[api#2](example/api/2-old-thing.md) Old thing #todo~~" in board  # recently closed
     assert (root / "work" / "example" / "INDEX.md").exists()
     assert (root / ".git").exists()
 
@@ -143,7 +143,7 @@ def test_board_and_todo_edits(env, capsys):
     # TODO: tick off Three, rename it, keep it in my own section
     three = next(l for l in board.splitlines() if "Three" in l)
     (root / "work" / "TODO.md").write_text(
-        "# my list\n\n## this week\n" + three.replace("[ ]", "[x]").replace("Three", "Three renamed") +
+        "# my list\n\n## this week\n" + three.replace("] [api#3]", "] ~~[api#3]").replace("Three", "Three renamed") + "~~" +
         "\n- [ ] personal note, untouched\n")
     run("sync", "-r", "a")
     i1, i2, i3 = (a.issue("group/api", n) for n in (1, 2, 3))
@@ -152,10 +152,11 @@ def test_board_and_todo_edits(env, capsys):
     assert i2["due_date"] == "2026-12-24" and i2["time_stats"]["time_estimate"] == 5400
     assert i3["state"] == "closed" and i3["title"] == "Three renamed"
     assert "front end" in i3["labels"]  # label with a space survives #front_end round trip
+    assert "status::todo" in i3["labels"]  # closing keeps the board label
 
     todo = (root / "work" / "TODO.md").read_text()
     assert "## this week" in todo and "personal note, untouched" in todo
-    assert "- [x] [api#3](example/api/3-three.md) Three renamed #done #front_end" in todo
+    assert "- [ ] ~~[api#3](example/api/3-three.md) Three renamed #todo #front_end~~" in todo
     board = board_p.read_text()
     assert board.index("One") > board.index("## doing")
 
@@ -212,10 +213,10 @@ def test_bad_file_is_skipped(env, capsys):
     a.add_issue("group/api", "Thing")
     a.add_issue("group/api", "Other")
     run("pull", "-r", "a")
-    fm_edit(issue_file(root, "api", 1), status="nonsense")
+    fm_edit(issue_file(root, "api", 1), column="nonsense")
     fm_edit(issue_file(root, "api", 2), title="Other edited")
     run("sync", "-r", "a")
-    assert "not in flow" in capsys.readouterr().out
+    assert "not a column" in capsys.readouterr().out
     assert a.issue("group/api", 2)["title"] == "Other edited"
 
 
@@ -249,22 +250,22 @@ def test_boards_command_and_custom_labels(env, capsys):
 
     # use the Development board as the flow (plain labels, Open = no label)
     (root / "work" / "workspace.yaml").write_text(
-        'flow:\n  - {name: open, label: null}\n  - {name: to_do, label: "To Do"}\n'
-        '  - {name: in_progress, label: "In Progress", mark: "/"}\n  - {name: closed, closed: true}\n'
-        "default_status: open\n")
+        'columns: {open: null, to_do: "To Do", in_progress: "In Progress"}\ndefault_column: open\n')
+    cfg = root / "iss.yaml"
+    cfg.write_text(cfg.read_text() + 'marks: {" ": [open, to_do], "/": [in_progress], "x": [done]}\n')
     a.add_issue("group/api", "Both lists", "", ["To Do", "In Progress"])  # free tier allows this
     a.add_issue("group/api", "Unlabelled")
     run("pull", "-r", "a")
     out = capsys.readouterr().out
     assert "has 2 board labels" in out
     f = issue_file(root, "api", 1)
-    assert "status: in_progress" in f.read_text()  # furthest along the board wins
-    fm_edit(f, status="to_do")
-    fm_edit(issue_file(root, "api", 2), status="in_progress")
+    assert "column: in_progress" in f.read_text()  # furthest along the board wins
+    fm_edit(f, column="to_do")
+    fm_edit(issue_file(root, "api", 2), column="in_progress")
     run("sync", "-r", "a")
     assert a.issue("group/api", 1)["labels"] == ["To Do"]
     assert a.issue("group/api", 2)["labels"] == ["In Progress"]
-    fm_edit(f, status="open")
+    fm_edit(f, column="open")
     run("sync", "-r", "a")
     assert a.issue("group/api", 1)["labels"] == [] and a.issue("group/api", 1)["state"] == "opened"
 
@@ -347,3 +348,61 @@ def test_bad_token_is_not_called_unreachable(env, capsys):
     out = capsys.readouterr().out
     assert "remote a\n  ✗ skipped, token or access problem" in out
     assert "remote hidden\n  ✗ skipped, not reachable" in out
+
+
+def test_close_and_reopen_by_crossing_out_keep_labels(env, capsys):
+    root, a, b = env
+    a.add_issue("group/api", "Thing", labels=["backend", "status::doing"])
+    run("pull", "-r", "a")
+    board = root / "work" / "BOARD.md"
+    line = next(l for l in board.read_text().splitlines() if "[api#1]" in l)
+    board.write_text(board.read_text().replace(line, line.replace("] [api#1]", "] ~~[api#1]") + "~~"))
+    run("sync", "-r", "a")
+    i = a.issue("group/api", 1)
+    assert i["state"] == "closed" and i["labels"] == ["backend", "status::doing"]
+    assert "- [/] ~~[api#1](example/api/1-thing.md) Thing #doing #backend~~" in board.read_text()
+    board.write_text(board.read_text().replace("~~", ""))
+    run("sync", "-r", "a")
+    assert a.issue("group/api", 1)["state"] == "opened" and "status::doing" in a.issue("group/api", 1)["labels"]
+
+
+def test_remote_close_crosses_out_and_keeps_column(env, capsys):
+    root, a, b = env
+    a.add_issue("group/api", "Thing", labels=["status::todo"])
+    run("pull", "-r", "a")
+    a.edit("group/api", 1, state="closed")
+    run("pull", "-r", "a")
+    assert "- [ ] ~~[api#1](example/api/1-thing.md) Thing #todo~~" in (root / "work" / "BOARD.md").read_text()
+    assert "closed: true" in issue_file(root, "api", 1).read_text()
+
+
+def test_marks_change_column_not_state(env, capsys):
+    root, a, b = env
+    a.add_issue("group/api", "Thing", labels=["status::todo"])
+    run("pull", "-r", "a")
+    board = root / "work" / "BOARD.md"
+    board.write_text(board.read_text().replace("- [ ] [api#1]", "- [x] [api#1]"))
+    run("sync", "-r", "a")
+    i = a.issue("group/api", 1)
+    assert i["state"] == "opened" and i["labels"] == ["status::done"]
+
+
+def test_partial_strike_is_not_closed():
+    p = iss.parse_line("- [ ] [a#1](x.md) Fix ~~typo~~ here #todo")
+    assert p["struck"] is False and p["title"] == "Fix ~~typo~~ here"
+    assert iss.parse_line("- [ ] ~~[a#1](x.md) Fix it #todo~~")["struck"] is True
+
+
+def test_mark_without_column_is_refused_other_edits_apply(env, capsys):
+    root, a, b = env
+    (root / "work" / "workspace.yaml").write_text(
+        'columns: {backlog: "status::backlog", doing: "status::doing", done: "status::done"}\n')
+    a.add_issue("group/api", "Thing")
+    run("pull", "-r", "a")
+    board = root / "work" / "BOARD.md"
+    board.write_text(board.read_text().replace("- [ ] [api#1](example/api/1-thing.md) Thing #backlog",
+                                               "- [h] [api#1](example/api/1-thing.md) Thing #backlog !!"))
+    run("sync", "-r", "a")
+    out = capsys.readouterr().out
+    assert "no column for [h]" in out
+    assert a.issue("group/api", 1)["labels"] == ["priority::medium"]

@@ -35,14 +35,9 @@ CONFIG = "iss.yaml"
 SYNC_DIR = ".sync"
 MARK_COMMENTS = "<!-- iss:comments (read-only, refreshed on sync) -->"
 MARK_NEW = "<!-- iss:new-comment (write below this heading; posted on next sync) -->"
-FIELDS = ["title", "description", "status", "tags", "priority", "due", "estimate"]
-SCALARS = ["title", "status", "priority", "due", "estimate"]
+FIELDS = ["title", "description", "column", "closed", "tags", "priority", "due", "estimate"]
+SCALARS = ["title", "column", "closed", "priority", "due", "estimate"]
 
-DEFAULT_FLOW = [
-    {"name": "backlog"}, {"name": "todo"}, {"name": "doing", "mark": "/"},
-    {"name": "on_hold"}, {"name": "testing", "mark": "/"}, {"name": "tested"},
-    {"name": "done", "closed": True},
-]
 DEFAULT_PRIORITY = {1: "priority::low", 2: "priority::medium", 3: "priority::high"}
 
 
@@ -132,55 +127,6 @@ def load_yaml(path: Path) -> dict:
 
 
 # --------------------------------------------------------------------------- config model
-
-@dataclass
-class Column:
-    name: str
-    label: str | None
-    closed: bool
-    mark: str  # ' ', '/', 'x'
-
-
-class Flow:
-    def __init__(self, cfg: dict):
-        self.cols: list[Column] = []
-        for c in cfg.get("flow") or DEFAULT_FLOW:
-            if isinstance(c, str):
-                c = {"name": c}
-            closed = bool(c.get("closed"))
-            label = c["label"] if "label" in c else (None if closed else f"status::{c['name']}")
-            mark = "x" if closed else (c.get("mark") or " ")
-            self.cols.append(Column(c["name"], label, closed, mark))
-        if not any(c.closed for c in self.cols):
-            self.cols.append(Column("done", None, True, "x"))
-        self.by_name = {c.name: c for c in self.cols}
-        self.by_label = {c.label: c for c in self.cols if c.label}
-        self.labels = set(self.by_label)
-        self.default = cfg.get("default_status") or next(c.name for c in self.cols if not c.closed)
-        if self.default not in self.by_name:
-            raise UserError(f"default_status {self.default!r} is not in the flow")
-        self.first_closed = next(c.name for c in self.cols if c.closed)
-        self.first_doing = next((c.name for c in self.cols if c.mark == "/"), self.default)
-
-    def status_of(self, state: str, labels) -> str:
-        # several board labels (free tier doesn't stop that): take the one furthest along the flow
-        cols = sorted((self.by_label[l] for l in labels if l in self.by_label), key=self.cols.index, reverse=True)
-        if state == "closed":
-            return next((c.name for c in cols if c.closed), self.first_closed)
-        return next((c.name for c in cols if not c.closed), self.default)
-
-    def mark(self, status: str) -> str:
-        c = self.by_name.get(status)
-        return c.mark if c else " "
-
-    def status_from_mark(self, mark: str, current: str) -> str:
-        cur = self.by_name.get(current) or self.by_name[self.default]
-        if mark.lower() == "x":
-            return current if cur.closed else self.first_closed
-        if mark == "/":
-            return current if cur.mark == "/" else self.first_doing
-        return current if cur.mark == " " else self.default
-
 
 DEFAULT_MARKS = {" ": ["backlog", "todo"], "/": ["doing"], "h": ["on_hold"], "x": ["done"]}
 DEFAULT_COLUMNS = {c: f"status::{c}" for c in ("backlog", "todo", "doing", "on_hold", "done")}
@@ -280,7 +226,8 @@ class Repo:
 class Workspace:
     name: str
     dir: Path
-    flow: Flow
+    columns: Columns
+    marks: Marks
     prio: Priority
     closed_days: int
     repos: list[Repo] = field(default_factory=list)
@@ -305,10 +252,12 @@ class Root:
         self.state.setdefault("rendered", {})
         self.workspaces: dict[str, Workspace] = {}
         default_days = (self.cfg.get("defaults") or {}).get("closed_days", 30)
+        self.marks = Marks(self.cfg.get("marks"))
         for wsfile in sorted(path.glob("*/workspace.yaml")):
             wcfg = load_yaml(wsfile)
-            ws = Workspace(wsfile.parent.name, wsfile.parent, Flow(wcfg), Priority(wcfg),
-                           int(wcfg.get("closed_days", default_days)))
+            ws = Workspace(wsfile.parent.name, wsfile.parent, Columns(wcfg, f"workspace {wsfile.parent.name}"),
+                           self.marks, Priority(wcfg), int(wcfg.get("closed_days", default_days)))
+            check_marks(ws.columns, self.marks, f"workspace {ws.name}")
             for pfile in sorted(ws.dir.glob("*/project.yaml")):
                 ws.projects.append(pfile.parent.name)
                 for rname, spec in (load_yaml(pfile).get("repos") or {}).items():
@@ -461,8 +410,9 @@ def from_remote(js: dict, ws: Workspace) -> dict:
     return {
         "title": js.get("title") or "",
         "description": norm_text(js.get("description")),
-        "status": ws.flow.status_of(js.get("state", "opened"), labels),
-        "tags": sorted(l for l in labels if l not in ws.flow.labels and l not in ws.prio.rev),
+        "column": ws.columns.column_of(labels),
+        "closed": js.get("state") == "closed",
+        "tags": sorted(l for l in labels if l not in ws.columns.labels and l not in ws.prio.rev),
         "priority": max([ws.prio.rev[l] for l in labels if l in ws.prio.rev], default=0),
         "due": js.get("due_date") or None,
         "estimate": int((js.get("time_stats") or {}).get("time_estimate") or 0),
@@ -518,16 +468,17 @@ def read_local(path: Path, ws: Workspace) -> Local:
         fm, body = split_file(path.read_text(encoding="utf-8"))
         fm.update(ws.pending.get(path.resolve(), {}))
         desc, new = parse_body(body)
-        status = str(fm.get("status") or ws.flow.default)
-        if status not in ws.flow.by_name:
-            raise ValueError(f"status {status!r} not in flow ({', '.join(ws.flow.by_name)})")
+        column = str(fm.get("column") or ws.columns.default)
+        if column not in ws.columns.label:
+            raise ValueError(f"column {column!r} is not a column of this workspace ({', '.join(ws.columns.names)})")
         pr = fm.get("priority") or 0
         if isinstance(pr, str):
             pr = len(pr) if set(pr) == {"!"} else int(pr)
         rec = {
             "title": str(fm.get("title") or "").strip(),
             "description": desc,
-            "status": status,
+            "column": column,
+            "closed": fm.get("closed") is True,
             "tags": norm_tags(fm.get("tags")),
             "priority": max(0, min(3, int(pr))),
             "due": norm_due(fm.get("due")),
@@ -547,7 +498,8 @@ def render_issue(rec: dict, meta: dict, repo: Repo, notes: list, new_comment="",
         fm["iid"] = meta["iid"]
     fm["repo"] = repo.ref
     fm["title"] = rec["title"]
-    fm["status"] = rec["status"]
+    fm["column"] = rec["column"]
+    fm["closed"] = rec["closed"]
     fm["tags"] = rec["tags"]
     fm["priority"] = rec["priority"]
     fm["due"] = rec["due"]
@@ -647,7 +599,8 @@ def merge(b: dict, l: dict, r: dict):
         v, c = merge3(b.get(f), l[f], r[f])
         out[f] = v
         if c:
-            conflicts[f] = f"GitLab has: {fmt_dur(r[f]) if f == 'estimate' else r[f]}"
+            shown = fmt_dur(r[f]) if f == "estimate" else ("closed" if r[f] else "open") if f == "closed" else r[f]
+            conflicts[f] = f"GitLab has: {shown}"
     bt, lt, rt = set(b.get("tags", [])), set(l["tags"]), set(r["tags"])
     out["tags"] = sorted((rt - (bt - lt)) | (lt - bt))
     out["description"], c = merge_text(b.get("description"), l["description"], r["description"])
@@ -666,13 +619,12 @@ def push_payload(merged: dict, remote: dict, ws: Workspace):
         data["title"] = merged["title"]
     if merged["description"] != remote["description"]:
         data["description"] = merged["description"]
-    if merged["status"] != remote["status"]:
-        new, old = ws.flow.by_name[merged["status"]], ws.flow.by_name[remote["status"]]
-        if new.closed != old.closed:
-            data["state_event"] = "close" if new.closed else "reopen"
-        remove |= raw & ws.flow.labels
-        if new.label:
-            add.add(new.label)
+    if merged["column"] != remote["column"]:
+        remove |= raw & ws.columns.labels
+        if ws.columns.label[merged["column"]]:
+            add.add(ws.columns.label[merged["column"]])
+    if merged["closed"] != remote["closed"]:  # like GitLab's Close button: labels untouched
+        data["state_event"] = "close" if merged["closed"] else "reopen"
     add |= set(merged["tags"]) - set(remote["tags"])
     remove |= set(remote["tags"]) - set(merged["tags"])
     if merged["priority"] != remote["priority"]:
@@ -775,10 +727,10 @@ def sync_issue(root, gl, repo, js, L: Local | None, B: dict | None, push, dry, r
     path = L.path if L else repo.dir / f"{iid}-{slug(R['title'])}.md"
     n_new = len(notes) - len(B.get("notes", [])) if B else 0
     new_notes = f"{n_new} new comment{'s' if n_new != 1 else ''}" if n_new > 0 else ""
-    several = [l for l in R["meta"]["labels_raw"] if l in ws.flow.labels]
+    several = [l for l in R["meta"]["labels_raw"] if l in ws.columns.labels]
     if len(several) > 1:
         rep.add(where, f"#{iid}: has {len(several)} board labels ({', '.join(several)}); treated as "
-                       f"“{R['status']}”, the others go when you next change its status")
+                       f"“{R['column']}”, the others go when you next change its column")
 
     if L is None:
         if dry:
@@ -848,9 +800,8 @@ def sync_issue(root, gl, repo, js, L: Local | None, B: dict | None, push, dry, r
 def create_issue(root, gl, repo, L: Local, rep, renames):
     ws, rec = repo.ws, L.rec
     labels = list(rec["tags"])
-    col = ws.flow.by_name[rec["status"]]
-    if col.label:
-        labels.append(col.label)
+    if ws.columns.label[rec["column"]]:
+        labels.append(ws.columns.label[rec["column"]])
     if rec["priority"]:
         labels.append(ws.prio.label[rec["priority"]])
     data = {"title": rec["title"], "description": rec["description"], "labels": ",".join(labels)}
@@ -858,7 +809,7 @@ def create_issue(root, gl, repo, L: Local, rep, renames):
         data["due_date"] = rec["due"]
     js = gl.create(repo.path, data)
     iid = js["iid"]
-    if col.closed:
+    if rec["closed"]:
         gl.update(repo.path, iid, {"state_event": "close"})
     if rec["estimate"]:
         gl.set_estimate(repo.path, iid, rec["estimate"])
@@ -877,7 +828,7 @@ def create_issue(root, gl, repo, L: Local, rep, renames):
 
 # --------------------------------------------------------------------------- board / todo / index
 
-LINE_RE = re.compile(r"^(\s*)- \[(.)\] \[([^\]]*)\]\(([^)\s]+\.md)\)(.*)$")
+LINE_RE = re.compile(r"^(\s*)- \[(.)\] (~~)?\[([^\]]*)\]\(([^)\s]+\.md)\)(.*)$")
 META_RE = re.compile(r"^(#[^\s#]+|!{1,3}|\[\d{4}-\d{2}-\d{2}\]|est:\S+)$")
 HEAD_RE = re.compile(r"^##\s+(\S+)\s*$")
 
@@ -886,11 +837,16 @@ def parse_line(s: str):
     m = LINE_RE.match(s)
     if not m:
         return None
-    words = m.group(5).split()
+    rest = m.group(6).rstrip()
+    # crossed out (= closed) only when ~~ wraps everything after the checkbox
+    struck = bool(m.group(3)) and rest.endswith("~~")
+    if struck:
+        rest = rest[:-2]
+    words = rest.split()
     meta = []
     while words and META_RE.match(words[-1]):
         meta.insert(0, words.pop())
-    out = {"indent": m.group(1), "mark": m.group(2), "link": m.group(4), "title": " ".join(words),
+    out = {"indent": m.group(1), "mark": m.group(2), "link": m.group(5), "title": " ".join(words), "struck": struck,
            "tags": [], "priority": 0, "due": None, "est": None}
     for t in meta:
         if t.startswith("#"):
@@ -927,14 +883,16 @@ def collect(root: Root, ws: Workspace) -> dict[str, Item]:
 
 def line_attrs(it: Item) -> dict:
     r = it.rec
-    return {"title": r["title"], "status": r["status"], "tags": r["tags"], "priority": r["priority"],
-            "due": r["due"], "est": fmt_dur(r["estimate"]), "mark": it.repo.ws.flow.mark(r["status"])}
+    return {"title": r["title"], "column": r["column"], "closed": r["closed"], "tags": r["tags"],
+            "priority": r["priority"], "due": r["due"], "est": fmt_dur(r["estimate"]),
+            "mark": it.repo.ws.marks.mark_of(r["column"])}
 
 
 def render_line(it: Item, start: Path, indent="") -> str:
     a = line_attrs(it)
     ref = f"{it.repo.name}#{it.meta.get('iid') or 'new'}" + (" ⚠" if it.conflict else "")
-    parts = [f"{indent}- [{a['mark']}] [{ref}]({rel(it.path, start)})", a["title"], "#" + a["status"]]
+    strike = "~~" if a["closed"] else ""
+    parts = [f"{indent}- [{a['mark']}] {strike}[{ref}]({rel(it.path, start)})", a["title"], "#" + a["column"]]
     parts += ["#" + tagify(t) for t in a["tags"]]
     if a["priority"]:
         parts.append("!" * a["priority"])
@@ -942,7 +900,7 @@ def render_line(it: Item, start: Path, indent="") -> str:
         parts.append(f"[{a['due']}]")
     if a["est"]:
         parts.append(f"est:{a['est']}")
-    return " ".join(parts)
+    return " ".join(parts) + strike
 
 
 def update_frontmatter(path: Path, updates: dict):
@@ -967,27 +925,34 @@ def ingest(root: Root, ws: Workspace, rep: Report, write=True):
         for ln in doc.read_text(encoding="utf-8").splitlines():
             h = HEAD_RE.match(ln)
             if h:
-                heading = h.group(1) if h.group(1) in ws.flow.by_name else None
+                heading = h.group(1) if h.group(1) in ws.columns.label else None
                 continue
             p = parse_line(ln)
             if not p:
                 continue
             key = root.key(doc.parent / p["link"])
             prev, it = rendered.get(key), items.get(key)
-            if not prev or not it:
+            if not prev or not it or "column" not in prev:  # "column": skip state from before phase 1
                 continue
             up = {}
             if p["title"] and p["title"] != " ".join(prev["title"].split()):
                 up["title"] = p["title"]
-            st_tags = [t for t in p["tags"] if t in ws.flow.by_name]
-            moved = [t for t in st_tags if t != prev["status"]]
+            col_tags = [t for t in p["tags"] if t in ws.columns.label]
+            moved = [t for t in col_tags if t != prev["column"]]
             if moved:
-                up["status"] = moved[0]
-            elif is_board and heading and heading != prev["status"]:
-                up["status"] = heading
+                up["column"] = moved[0]
+            elif is_board and heading and heading != prev["column"]:
+                up["column"] = heading
             elif p["mark"] != prev["mark"]:
-                up["status"] = ws.flow.status_from_mark(p["mark"], prev["status"])
-            tags = sorted({known.get(t, t) for t in p["tags"] if t not in ws.flow.by_name})
+                col = ws.columns.for_mark(p["mark"], ws.marks)
+                if col is None:
+                    rep.add(f"{ws.name}/{doc.name}",
+                            f"{rel(it.path, ws.dir)}: this workspace has no column for [{p['mark']}]; left as is")
+                elif col != prev["column"]:
+                    up["column"] = col
+            if p["struck"] != prev["closed"]:
+                up["closed"] = p["struck"]
+            tags = sorted({known.get(t, t) for t in p["tags"] if t not in ws.columns.label})
             if tags != sorted(prev["tags"]):
                 up["tags"] = tags
             if p["priority"] != prev["priority"]:
@@ -1031,13 +996,16 @@ def regen(root: Root, ws: Workspace, renames: dict | None = None):
                 k = root.key(ws.dir / p["link"])
                 order.setdefault(col, []).append(renames.get(k, k))
     out = [f"# {ws.name} board", "",
-           "<!-- Generated by iss. Edit lines in place: move a line under another heading to change status,",
-           "     edit #tags, !/!!/!!!, [YYYY-MM-DD], est:2h, or the title. Order inside a column is kept. -->", ""]
-    for c in ws.flow.cols:
-        members = {k: it for k, it in items.items() if it.rec["status"] == c.name and (not c.closed or recent(it))}
-        keys = [k for k in order.get(c.name, []) if k in members]
-        keys += [it.key for it in sorted((it for k, it in members.items() if k not in keys), key=sort_key)]
-        out.append(f"## {c.name}")
+           "<!-- Generated by iss. Edit lines in place: move a line under another heading or change [ ]/[x]/... to",
+           "     change its column, cross it out (~~...~~) to close it, edit #tags, !/!!/!!!, [YYYY-MM-DD], est:2h",
+           "     or the title. Order inside a column is kept. -->", ""]
+    for cname in ws.columns.names:
+        members = {k: it for k, it in items.items()
+                   if it.rec["column"] == cname and (not it.rec["closed"] or recent(it))}
+        keys = [k for k in order.get(cname, []) if k in members]
+        keys += [it.key for it in sorted((it for k, it in members.items() if k not in keys),
+                                         key=lambda it: (it.rec["closed"], *sort_key(it)))]
+        out.append(f"## {cname}")
         out.append("")
         out += [render_line(items[k], ws.dir) for k in keys]
         if keys:
@@ -1070,11 +1038,11 @@ def regen(root: Root, ws: Workspace, renames: dict | None = None):
         for repo in [r for r in ws.repos if r.project == proj]:
             ri = [it for it in pitems if it.repo is repo]
             out += [f"## {repo.name} · `{repo.ref}`", ""]
-            pos = {c.name: i for i, c in enumerate(ws.flow.cols)}
-            open_ = sorted((it for it in ri if not ws.flow.by_name[it.rec["status"]].closed),
-                           key=lambda it: (pos[it.rec["status"]], *sort_key(it)))
+            pos = {n: i for i, n in enumerate(ws.columns.names)}
+            open_ = sorted((it for it in ri if not it.rec["closed"]),
+                           key=lambda it: (pos[it.rec["column"]], *sort_key(it)))
             out += [render_line(it, pdir) for it in open_] or ["_no open issues_"]
-            closed = [it for it in ri if ws.flow.by_name[it.rec["status"]].closed and recent(it)]
+            closed = [it for it in ri if it.rec["closed"] and recent(it)]
             if closed:
                 out += ["", f"<details><summary>recently closed ({len(closed)})</summary>", ""]
                 out += [render_line(it, pdir) for it in sorted(closed, key=sort_key)]
@@ -1082,7 +1050,7 @@ def regen(root: Root, ws: Workspace, renames: dict | None = None):
             out.append("")
         tags: dict[str, list[Item]] = {}
         for it in pitems:
-            if not ws.flow.by_name[it.rec["status"]].closed:
+            if not it.rec["closed"]:
                 for t in it.rec["tags"]:
                     tags.setdefault(t, []).append(it)
         if tags:
@@ -1217,12 +1185,12 @@ def cmd_new(args):
     repo = next((r for r in ws.repos if r.project == proj and r.name == rname), None)
     if not repo:
         raise UserError(f"no repo {args.where}")
-    words, tags, pr, due, est, status = args.title.split() + (args.extra or []), [], 0, None, None, ws.flow.default
+    words, tags, pr, due, est, column = args.title.split() + (args.extra or []), [], 0, None, None, ws.columns.default
     title = []
     for w in words:
         if w.startswith("#") and len(w) > 1:
-            if w[1:] in ws.flow.by_name:
-                status = w[1:]
+            if w[1:] in ws.columns.label:
+                column = w[1:]
             else:
                 tags.append(w[1:])
         elif re.fullmatch(r"!{1,3}", w):
@@ -1233,7 +1201,7 @@ def cmd_new(args):
             est = parse_dur(w[4:])
         else:
             title.append(w)
-    rec = {"title": " ".join(title), "description": args.body or "", "status": status, "tags": sorted(tags),
+    rec = {"title": " ".join(title), "description": args.body or "", "column": column, "closed": False, "tags": sorted(tags),
            "priority": pr, "due": due, "estimate": est or 0}
     path = repo.dir / f"new-{slug(rec['title'])}.md"
     n = 2
@@ -1314,21 +1282,25 @@ remotes:
     # readonly: true      # never write to this server: `sync` only pulls (pair with a read_api token)
 defaults:
   closed_days: 30         # closed issues: first pull fetches this far back; board shows this long
+# Checkbox marks -> board columns (first column = the one used when you change the mark).
+# marks:
+#   " ": [backlog, todo]
+#   "/": [doing]
+#   "h": [on_hold]
+#   "x": [done]
 """
 
 INIT_WORKSPACE = """\
-# Kanban flow, in board order. Each column maps to a GitLab label (default status::<name>).
-# mark: "/" shows the item as [/] (in progress). closed: true closes the issue.
-# Use label: null for a column that means "no status label" (e.g. backlog).
-flow:
-  - {name: backlog}
-  - {name: todo}
-  - {name: doing, mark: "/"}
-  - {name: on_hold}
-  - {name: testing, mark: "/"}
-  - {name: tested}
-  - {name: done, closed: true}
-default_status: backlog   # open issues without a status label land here
+# Board columns, in board order: column name -> GitLab label (null = no label, like GitLab's Open list).
+# Every column needs a mark in iss.yaml `marks:`. Closed/open is separate: cross a line out to close it.
+# `iss boards <group-or-repo>` prints this block for an existing GitLab board.
+columns:
+  backlog: "status::backlog"
+  todo: "status::todo"
+  doing: "status::doing"
+  on_hold: "status::on_hold"
+  done: "status::done"
+default_column: backlog   # issues without a board label land here
 priority:                 # ! !! !!!  <->  these labels
   1: "priority::low"
   2: "priority::medium"
