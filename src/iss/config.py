@@ -49,21 +49,9 @@ def load_model[M: BaseModel](cls: type[M], path: Path, where: str) -> M:
 
 
 class ConfigModel(BaseModel):
-    """Unknown keys are errors; a key left empty (`key:`) means its default."""
+    """Unknown keys are errors; leave a key out to get its default."""
 
     model_config = ConfigDict(extra="forbid")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _empty_is_default(cls, data: Any) -> Any:
-        if isinstance(data, dict):
-            return {k: v for k, v in data.items() if v is not None or k not in cls.model_fields or _nullable(cls, k)}
-        return data
-
-
-def _nullable(cls: type[BaseModel], name: str) -> bool:
-    """A field whose default is None: an explicit null is kept (it means the same)."""
-    return cls.model_fields[name].default is None
 
 
 class Inbox(ConfigModel):
@@ -150,15 +138,6 @@ class RootConfig(ConfigModel):
                     )
         return data
 
-    @field_validator("marks", mode="before")
-    @classmethod
-    def _marks_shape(cls, v: Any) -> Any:
-        if not v:
-            return {k: list(c) for k, c in DEFAULT_MARKS.items()}
-        if isinstance(v, dict):
-            return {str(m): [str(c) for c in (cols if isinstance(cols, list) else [cols])] for m, cols in v.items()}
-        return v
-
     @field_validator("marks")
     @classmethod
     def _marks_valid(cls, v: dict[str, list[str]]) -> dict[str, list[str]]:
@@ -178,6 +157,7 @@ class WorkspaceConfig(ConfigModel):
 
     columns: dict[str, str | None] = Field(
         default_factory=lambda: dict(DEFAULT_COLUMNS),
+        min_length=1,
         description="Board columns in board order: column name (used as #tag) -> GitLab label, "
         "or null for the one column without a label (like GitLab's Open list). Every column needs a mark.",
     )
@@ -199,20 +179,6 @@ class WorkspaceConfig(ConfigModel):
                 "`columns:` (run `iss boards <group-or-repo>` to print it)"
             )
         return data
-
-    @field_validator("columns", mode="before")
-    @classmethod
-    def _columns_shape(cls, v: Any) -> Any:
-        if not v:
-            return dict(DEFAULT_COLUMNS)
-        if isinstance(v, dict):
-            return {str(n): (None if l is None else str(l)) for n, l in v.items()}
-        return v
-
-    @field_validator("priority", mode="before")
-    @classmethod
-    def _priority_default(cls, v: Any) -> Any:
-        return v or dict(DEFAULT_PRIORITY)
 
     @model_validator(mode="after")
     def _check(self) -> WorkspaceConfig:

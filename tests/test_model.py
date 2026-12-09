@@ -5,7 +5,7 @@ from iss.errors import UserError
 
 
 def marks(cfg=None):
-    return Marks(validate(RootConfig, {"marks": cfg}, "iss.yaml").marks)
+    return Marks(validate(RootConfig, {} if cfg is None else {"marks": cfg}, "iss.yaml").marks)
 
 
 def columns(cfg):

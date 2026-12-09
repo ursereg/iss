@@ -1,6 +1,7 @@
 import pytest
+from pydantic import ValidationError
 
-from iss.config import ProjectConfig, RepoSpec, Root, RootConfig
+from iss.config import ProjectConfig, RepoSpec, Root, WorkspaceConfig
 from iss.errors import UserError
 
 
@@ -64,8 +65,9 @@ def test_repo_short_form_without_colon(tmp_path):
         make_root(tmp_path, "remotes:\n  work: {url: http://x}\n", "repos:\n  api: group/api\n")
 
 
-def test_marks_bare_string():
-    assert RootConfig.model_validate({"marks": {"x": "done"}}).marks["x"] == ["done"]
+def test_marks_bare_string_refused(tmp_path):
+    with pytest.raises(UserError, match=r"iss\.yaml: marks\.x: Input should be a valid list"):
+        make_root(tmp_path, "remotes:\n  work: {url: http://x}\nmarks:\n  x: done\n")
 
 
 def test_unknown_remote_in_project(tmp_path):
@@ -73,9 +75,14 @@ def test_unknown_remote_in_project(tmp_path):
         make_root(tmp_path, "remotes:\n  work: {url: http://x}\n", "repos:\n  api: other:group/api\n")
 
 
-def test_empty_values_mean_default(tmp_path):
-    root = make_root(tmp_path, "remotes:\n  work: {url: http://x, watch_groups: , inbox: }\nmarks:\n")
-    assert root.remotes["work"].watch_groups == [] and root.marks.columns_of("/") == ["doing"]
+def test_empty_value_refused(tmp_path):
+    with pytest.raises(UserError, match=r"remotes\.work\.watch_groups: Input should be a valid list"):
+        make_root(tmp_path, "remotes:\n  work: {url: http://x, watch_groups: }\n")
+
+
+def test_empty_columns_refused():
+    with pytest.raises(ValidationError, match="columns"):
+        WorkspaceConfig.model_validate({"columns": {}})
 
 
 def test_repo_query_lists_and_null_pass_through(tmp_path):

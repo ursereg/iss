@@ -2,7 +2,7 @@
 
 <!-- generated from the pydantic models in src/iss: `uv run python -m iss.schema > docs/config.md` -->
 
-Unknown keys are errors. A key left empty (`key:`) means its default. `iss init` and `iss schema` write JSON Schema files to `.schema/` for editor autocompletion.
+Unknown keys are errors; leave a key out to get its default. `iss init` and `iss schema` write JSON Schema files to `.schema/` for editor autocompletion.
 
 ## iss.yaml
 
