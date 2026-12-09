@@ -1,3 +1,5 @@
-from iss.core import main
+import sys
 
-main()
+from iss.cli import main
+
+sys.exit(main())

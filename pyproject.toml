@@ -11,7 +11,7 @@ dependencies = [
 ]
 
 [project.scripts]
-iss = "iss.core:main"
+iss = "iss.cli:main"
 
 [dependency-groups]
 dev = [

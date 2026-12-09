@@ -4,14 +4,22 @@ import shutil
 import pytest
 from fake_gitlab import FakeGitLab
 
-from iss import core as iss
+from iss.cli import INIT_WORKSPACE, main
+from iss.config import Root
+from iss.errors import ApiError
+from iss.gitlab import GitLab, issue_ref
+from iss.inbox import InboxEvent, apply_inbox
+from iss.issuefile import update_frontmatter
+from iss.lists import parse_line, refresh_lists
+from iss.report import Report
+from iss.util import fmt_dur, parse_dur
 
 
 @pytest.fixture
 def env(tmp_path, monkeypatch):
     a, b = FakeGitLab(), FakeGitLab()
     root = tmp_path / "issues"
-    iss.main(["init", str(root)])
+    main(["init", str(root)])
     (root / "iss.yaml").write_text(f"""
 remotes:
   a: {{url: "{a.url}", new_labels: project, token_env: TOK, timeout: 3}}
@@ -30,7 +38,7 @@ remotes:
 
 
 def run(*args):
-    assert iss.main(list(args)) == 0
+    assert main(list(args)) == 0
 
 
 def issue_file(root, repo, iid):
@@ -38,7 +46,7 @@ def issue_file(root, repo, iid):
 
 
 def fm_edit(path, **kw):
-    iss.update_frontmatter(path, kw)
+    update_frontmatter(path, kw)
 
 
 def test_full_flow(env, capsys):
@@ -221,12 +229,12 @@ def test_bad_file_is_skipped(env, capsys):
 
 
 def test_durations():
-    assert iss.parse_dur("1h30m") == 5400
-    assert iss.parse_dur("1d") == 8 * 3600
-    assert iss.parse_dur(2) == 7200
-    assert iss.fmt_dur(5400) == "1h30m"
+    assert parse_dur("1h30m") == 5400
+    assert parse_dur("1d") == 8 * 3600
+    assert parse_dur(2) == 7200
+    assert fmt_dur(5400) == "1h30m"
     with pytest.raises(ValueError):
-        iss.parse_dur("soon")
+        parse_dur("soon")
 
 
 def test_boards_command_and_custom_labels(env, capsys):
@@ -300,8 +308,8 @@ def test_readonly_remote_never_writes(env, capsys):
     assert a.issue("group/api", 1)["title"] == "Thing"
     assert len(a.project("group/api")["issues"]) == 1
     assert "Changed" in f.read_text()  # local edit kept, not lost
-    with pytest.raises(iss.ApiError, match="read-only"):
-        iss.GitLab("a", {"url": a.url, "token": "x", "readonly": True}).req("PUT", "/x")
+    with pytest.raises(ApiError, match="read-only"):
+        GitLab("a", {"url": a.url, "token": "x", "readonly": True}).req("PUT", "/x")
 
 
 def test_token_without_version_access_still_syncs(env, capsys):
@@ -405,9 +413,9 @@ def test_marks_change_column_not_state(env, capsys):
 
 
 def test_partial_strike_is_not_closed():
-    p = iss.parse_line("- [ ] [a#1](x.md) Fix ~~typo~~ here #todo")
+    p = parse_line("- [ ] [a#1](x.md) Fix ~~typo~~ here #todo")
     assert p["struck"] is False and p["title"] == "Fix ~~typo~~ here"
-    assert iss.parse_line("- [ ] ~~[a#1](x.md) Fix it #todo~~")["struck"] is True
+    assert parse_line("- [ ] ~~[a#1](x.md) Fix it #todo~~")["struck"] is True
 
 
 def test_mark_without_column_is_refused_other_edits_apply(env, capsys):
@@ -489,7 +497,7 @@ def test_boards_runs_even_with_old_flow_config(env, capsys):
 def test_column_label_cannot_be_a_priority_label(env, capsys):
     root, a, b = env
     (root / "work" / "workspace.yaml").write_text('columns: {backlog: "priority::high", done: "status::done"}\n')
-    assert iss.main(["board"]) == 2
+    assert main(["board"]) == 2
     assert "priority" in capsys.readouterr().err
 
 
@@ -505,7 +513,7 @@ def test_closed_must_be_true_or_false(env, capsys):
 
 def add_lab(root, projects="tools", repos="  cli: b:ops/cli\n"):
     (root / "lab" / projects).mkdir(parents=True)
-    (root / "lab" / "workspace.yaml").write_text(iss.INIT_WORKSPACE)
+    (root / "lab" / "workspace.yaml").write_text(INIT_WORKSPACE)
     (root / "lab" / projects / "project.yaml").write_text("repos:\n" + repos)
 
 
@@ -713,13 +721,13 @@ def test_fake_and_client_labels(env, capsys):
     root, a, b = env
     a.add_label("groups", "group", "status::doing")
     a.add_issue("group/api", "Thing", labels=["mine"])
-    gl = iss.GitLab("a", {"url": a.url, "token": "secret"})
+    gl = GitLab("a", {"url": a.url, "token": "secret"})
     got = {l["name"]: l["is_project_label"] for l in gl.labels("group/api")}
     assert got == {"status::doing": False, "mine": True}
     gl.create_group_label("group", "new")
     assert "new" in {l["name"] for l in gl.labels("group/api")}
     a.group_labels_forbidden = True
-    with pytest.raises(iss.ApiError):
+    with pytest.raises(ApiError):
         gl.create_group_label("group", "other")
 
 
@@ -820,7 +828,7 @@ def test_unreadable_labels_reported_and_not_checked(env, capsys):
 def test_bad_new_labels_value_is_an_error(env, capsys):
     root, a, b = env
     set_policy(root, "sometimes")
-    assert iss.main(["sync"]) == 2
+    assert main(["sync"]) == 2
 
 
 def test_priority_label_typed_as_tag_is_not_applied(env, capsys):
@@ -1003,7 +1011,7 @@ def test_inbox_config_validation(env, capsys):
     ):
         (root / "iss.yaml").write_text(orig)
         set_remote(root, "a", extra)
-        assert iss.main(["status"]) == 2, extra
+        assert main(["status"]) == 2, extra
     (root / "iss.yaml").write_text(orig)
     set_remote(
         root,
@@ -1020,7 +1028,7 @@ def test_watch_flags_parsed(env, capsys):
     )
     add_lab(root)
     (root / "lab" / "tools" / "project.yaml").write_text("watch: true\nrepos:\n  cli: b:ops/cli\n")
-    r = iss.Root(root)
+    r = Root(root)
     got = {repo.name: repo.watch for ws in r.workspaces.values() for repo in ws.repos}
     assert got == {"api": True, "infra": False, "vpn": False, "cli": True}
 
@@ -1033,12 +1041,12 @@ def test_client_inbox_queries(env, capsys):
     a.assign("group/api", 1, "me")
     a.add_todo("other/x", 1, "mentioned")
     a.add_todo("other/x", 1, "assigned")
-    gl = iss.GitLab("a", {"url": a.url, "token": "secret"})
-    assert [iss.issue_ref(i) for i in gl.assigned_issues()] == [("group/api", 1)]
-    assert sorted(iss.issue_ref(i) for i in gl.group_issues("group")) == [("group/api", 1), ("group/sub/deep", 1)]
+    gl = GitLab("a", {"url": a.url, "token": "secret"})
+    assert [issue_ref(i) for i in gl.assigned_issues()] == [("group/api", 1)]
+    assert sorted(issue_ref(i) for i in gl.group_issues("group")) == [("group/api", 1), ("group/sub/deep", 1)]
     assert [(t["target"]["references"]["full"], t["action_name"]) for t in gl.todos()] == [("other/x#1", "mentioned")]
     a.todos_forbidden = True
-    with pytest.raises(iss.ApiError):
+    with pytest.raises(ApiError):
         gl.todos()
 
 
@@ -1046,7 +1054,7 @@ def test_check_says_username_missing(env, capsys):
     root, a, b = env
     set_remote(root, "b", "username: me")
     capsys.readouterr()
-    iss.main(["check"])
+    main(["check"])
     out = capsys.readouterr().out
     assert "a: no username: set, so assigned/mention triggers are off" in out
     assert "b: no username" not in out
@@ -1054,11 +1062,11 @@ def test_check_says_username_missing(env, capsys):
 
 def inbox(root, *events, dry=False):
     """Apply hand-made inbox events the way a sync does at its end; returns the report text."""
-    r = iss.Root(root)
-    rep = iss.Report()
-    iss.apply_inbox(r, [iss.InboxEvent(*e) for e in events], rep, dry)
+    r = Root(root)
+    rep = Report()
+    apply_inbox(r, [InboxEvent(*e) for e in events], rep, dry)
     if not dry:
-        iss.refresh_lists(r)
+        refresh_lists(r)
         r.save_state()
     return "\n".join(m for _, m in rep.lines)
 
@@ -1449,9 +1457,9 @@ def test_failed_sync_does_not_reflag_cleared_bubble(env, capsys, monkeypatch):
     run("sync", "-r", "a")
 
     def boom(self, *a_, **k):
-        raise iss.ApiError("-> 403 forbidden", 403)
+        raise ApiError("-> 403 forbidden", 403)
 
-    monkeypatch.setattr(iss.GitLab, "update", boom)
+    monkeypatch.setattr(GitLab, "update", boom)
     a.comment("group/api", 1, "hi")
     todo.write_text(todo.read_text().replace("Thing #backlog", "Thing changed #backlog"))
     run("sync", "-r", "a")
@@ -1466,16 +1474,16 @@ def test_first_run_failing_partway_does_not_reimport(env, capsys, monkeypatch):
     watch_api(root)
     a.add_issue("group/api", "One")
     a.add_issue("group/api", "Two")
-    orig = iss.GitLab.notes
+    orig = GitLab.notes
     calls = {"n": 0}
 
     def flaky(self, proj, iid):
         if iid == 2 and calls["n"] == 0:
             calls["n"] += 1
-            raise iss.ApiError("-> 500", 500)
+            raise ApiError("-> 500", 500)
         return orig(self, proj, iid)
 
-    monkeypatch.setattr(iss.GitLab, "notes", flaky)
+    monkeypatch.setattr(GitLab, "notes", flaky)
     run("sync", "-r", "a")
     todo = root / "TODO.md"
     todo.write_text("\n".join(l for l in todo_lines(root) if "api#1" not in l) + "\n")  # user triages #1 away

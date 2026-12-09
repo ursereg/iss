@@ -1,0 +1,145 @@
+from __future__ import annotations
+
+import os
+import subprocess
+from urllib.parse import quote
+
+import requests
+
+from iss.errors import ApiError, Unreachable
+from iss.util import fmt_dur, norm_text
+
+
+class GitLab:
+    def __init__(self, name: str, cfg: dict):
+        self.name = name
+        self.url = cfg["url"].rstrip("/")
+        self.timeout = cfg.get("timeout", 10)
+        self.cfg = cfg
+        self.readonly = bool(cfg.get("readonly"))
+        self.labels_unreadable = False  # set once the token turned out not to read labels
+        self.s = requests.Session()
+        self._token = None
+
+    def token(self) -> str:
+        if self._token is None:
+            c = self.cfg
+            if c.get("token_env"):
+                self._token = os.environ.get(c["token_env"]) or ""
+                if not self._token:
+                    raise ApiError(f"environment variable {c['token_env']} is not set")
+            elif c.get("token_cmd"):
+                r = subprocess.run(c["token_cmd"], shell=True, capture_output=True, text=True)
+                if r.returncode:
+                    raise ApiError(f"token_cmd failed: {r.stderr.strip()}")
+                self._token = r.stdout.strip().splitlines()[0] if r.stdout.strip() else ""
+            else:
+                self._token = c.get("token", "")
+        return self._token
+
+    def req(self, method, path, **kw):
+        if self.readonly and method != "GET":
+            raise ApiError(f"{self.name}: read-only remote, refusing {method} {path}")
+        url = f"{self.url}/api/v4{path}"
+        try:
+            r = self.s.request(method, url, timeout=self.timeout, headers={"PRIVATE-TOKEN": self.token()}, **kw)
+        except requests.RequestException as e:
+            raise Unreachable(f"{self.name}: {e.__class__.__name__}: {e}") from None
+        if r.status_code >= 400:
+            raise ApiError(f"{self.name}: {method} {path} -> {r.status_code} {r.text[:200]}", r.status_code)
+        return r
+
+    @staticmethod
+    def pid(path):
+        return quote(path, safe="")
+
+    def check(self):
+        """Reachable and token accepted. A 403 still proves both: fine-grained tokens
+        often can't read /version (it needs the instance-level Metadata permission)."""
+        try:
+            return self.req("GET", "/version").json()
+        except ApiError as e:
+            if e.status == 403:
+                return {"version": "? (token can't read /version; that's fine)"}
+            raise
+
+    def pages(self, path, params):
+        params = dict(params, per_page=100, page=1)
+        while True:
+            r = self.req("GET", path, params=params)
+            yield from r.json()
+            nxt = r.headers.get("X-Next-Page")
+            if not nxt:
+                return
+            params["page"] = int(nxt)
+
+    def issues(self, proj, **params):
+        return list(self.pages(f"/projects/{self.pid(proj)}/issues", params))
+
+    def issue(self, proj, iid):
+        return self.req("GET", f"/projects/{self.pid(proj)}/issues/{iid}").json()
+
+    def update(self, proj, iid, data):
+        return self.req("PUT", f"/projects/{self.pid(proj)}/issues/{iid}", json=data).json()
+
+    def create(self, proj, data):
+        return self.req("POST", f"/projects/{self.pid(proj)}/issues", json=data).json()
+
+    def set_estimate(self, proj, iid, secs):
+        base = f"/projects/{self.pid(proj)}/issues/{iid}"
+        if secs:
+            self.req("POST", f"{base}/time_estimate", json={"duration": fmt_dur(secs)})
+        else:
+            self.req("POST", f"{base}/reset_time_estimate")
+
+    def notes(self, proj, iid):
+        out = self.pages(f"/projects/{self.pid(proj)}/issues/{iid}/notes", {"sort": "asc", "order_by": "created_at"})
+        return [
+            {
+                "id": n["id"],
+                "author": (n.get("author") or {}).get("username", "?"),
+                "created": n.get("created_at", ""),
+                "body": norm_text(n.get("body")),
+            }
+            for n in out
+            if not n.get("system")
+        ]
+
+    def add_note(self, proj, iid, body):
+        self.req("POST", f"/projects/{self.pid(proj)}/issues/{iid}/notes", json={"body": body})
+
+    def labels(self, proj):
+        """Labels the project can use: its own and its ancestor groups' (is_project_label tells)."""
+        return list(self.pages(f"/projects/{self.pid(proj)}/labels", {"include_ancestor_groups": "true"}))
+
+    def create_group_label(self, group, name):
+        return self.req("POST", f"/groups/{self.pid(group)}/labels", json={"name": name, "color": "#6699cc"}).json()
+
+    def assigned_issues(self):
+        return list(self.pages("/issues", {"scope": "assigned_to_me", "state": "opened"}))
+
+    def group_issues(self, group):
+        return list(self.pages(f"/groups/{self.pid(group)}/issues", {"state": "opened", "include_subgroups": "true"}))
+
+    def todos(self):
+        """Pending to-dos that mention the user on an issue."""
+        return [
+            t
+            for t in self.pages("/todos", {"state": "pending"})
+            if t.get("target_type") == "Issue" and t.get("action_name") in ("mentioned", "directly_addressed")
+        ]
+
+    def boards(self, path):
+        """Boards of a group, or of a project if `path` is not a group."""
+        try:
+            return "group", self.req("GET", f"/groups/{self.pid(path)}/boards").json()
+        except ApiError as e:
+            if "-> 404" not in str(e):
+                raise
+        return "project", self.req("GET", f"/projects/{self.pid(path)}/boards").json()
+
+
+def issue_ref(js: dict) -> tuple[str, int]:
+    """(project path, iid) of an issue from a cross-project listing."""
+    path, _, iid = js["references"]["full"].rpartition("#")
+    return path, int(iid)
