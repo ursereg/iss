@@ -77,6 +77,14 @@ class GitLab:
     def issues(self, proj, **params):
         return list(self.pages(f"/projects/{self.pid(proj)}/issues", params))
 
+    def group_projects(self, group: str) -> list[str]:
+        """Paths of the group's projects with issues on, subgroups included, archived ones left out."""
+        found = self.pages(
+            f"/groups/{self.pid(group)}/projects",
+            {"include_subgroups": "true", "archived": "false", "with_issues_enabled": "true"},
+        )
+        return sorted(p["path_with_namespace"] for p in found)
+
     def issue(self, proj, iid):
         return self.req("GET", f"/projects/{self.pid(proj)}/issues/{iid}").json()
 

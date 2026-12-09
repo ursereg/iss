@@ -35,7 +35,7 @@ from iss.merge import changed_fields, has_markers
 from iss.report import Report
 from iss.schema import SCHEMA_DIR, write_schemas
 from iss.state import RepoState
-from iss.sync import inbox_server, retire_catchall, sync_repo
+from iss.sync import inbox_server, refresh_groups, retire_catchall, sync_repo
 from iss.util import parse_dur, rel, slug
 from iss.vcs import git_commit, git_top
 
@@ -56,6 +56,9 @@ def cmd_sync(args, push: bool):
         for repo in ws.repos:
             if not repo.catchall:  # synced by inbox_server, finds only
                 by_remote.setdefault(repo.remote, []).append(repo)
+    for ws in wss:
+        for g in ws.groups:
+            by_remote.setdefault(g.spec.remote, [])
     server_inbox = {k for k, rc in root.remotes.items() if rc.inbox_workspace in {w.name for w in wss}}
     for k in sorted(server_inbox):
         by_remote.setdefault(k, [])
@@ -73,6 +76,12 @@ def cmd_sync(args, push: bool):
             continue
         if push and gl.readonly:
             rep.add(f"remote {rname}", "read-only: pulling only, local changes stay local")
+        try:
+            refresh_groups(root, gl, rname, wss, rep)
+        except Unreachable as e:
+            rep.add(f"remote {rname}", f"✗ connection lost, stopping this remote: {e}")
+            continue
+        repos = [r for ws in wss for r in ws.repos if r.remote == rname and not r.catchall]
         for repo in repos:
             try:
                 policy = getattr(args, "new_labels", None) or root.remotes[rname].new_labels
@@ -132,6 +141,9 @@ def cmd_status(args):
     refresh_lists(root, held=frozenset(held))
     warn_unknown_tags(root, rep, root.select(args.workspace))
     for ws in root.select(args.workspace):
+        for g in ws.groups:
+            if g.ref not in root.state.groups:
+                rep.add(f"{ws.name}/{g.project}", f"group {g.ref} not listed yet; run iss pull")
         for repo in ws.repos:
             by_iid, new, errors = load_locals(repo)
             bases = load_base(root, repo)
@@ -173,7 +185,7 @@ def cmd_board(args):
 def cmd_new(args):
     root = Root(find_root())
     try:
-        wsn, proj, rname = args.where.split("/")
+        wsn, proj, rname = args.where.split("/", 2)
     except ValueError:
         raise UserError("where must be workspace/project/repo") from None
     ws = root.select([wsn])[0]

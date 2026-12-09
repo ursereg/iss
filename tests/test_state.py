@@ -46,3 +46,11 @@ def test_state_ignores_unknown_keys(tmp_path):
     p.write_text('{"old_key": 1, "rendered": {"k": {"status": "x"}}}')
     st = SyncState.load(p)
     assert "column" not in st.rendered["k"]  # pre-phase-1 entries have no column: lists skip them
+
+
+def test_state_groups_roundtrip(tmp_path):
+    p = tmp_path / "state.json"
+    st = SyncState.load(p)
+    st.groups["a:grp"] = ["grp/api", "grp/sub/web"]
+    st.save(p)
+    assert SyncState.load(p).groups == {"a:grp": ["grp/api", "grp/sub/web"]}

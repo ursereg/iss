@@ -63,6 +63,7 @@ project.yaml, in each project folder.
 | key | type | default | description |
 |---|---|---|---|
 | `repos` | mapping string → [RepoSpec](#repospec) | `{}` | Folder name -> repo, as `<remote>:<group/path>` or the long form. |
+| `groups` | list of [RepoSpec](#repospec) | `[]` | GitLab groups whose every repo (subgroups included, archived skipped) is mirrored here, in folders named by the path below the group. `query` and `watch` apply to each of them; a repo also listed under `repos:` keeps that entry. |
 | `watch` | boolean | `false` | New issues in every repo of this project go to the inbox. |
 
 ### RepoSpec

@@ -5,7 +5,7 @@ import re
 import shutil
 from pathlib import Path
 
-from iss.config import CATCHALL, LabelPolicy, Repo, Root, add_catchall
+from iss.config import CATCHALL, LabelPolicy, Repo, Root, Workspace, add_catchall
 from iss.errors import ApiError
 from iss.gitlab import GitLab, issue_ref
 from iss.inbox import InboxEvent, Triggers
@@ -16,6 +16,29 @@ from iss.merge import changed_fields, describe_payload, has_markers, merge, push
 from iss.report import Report
 from iss.state import InboxRemoteState, RepoState, SeenIssue
 from iss.util import slug, write_if_changed
+
+
+def refresh_groups(root: Root, gl: GitLab, remote: str, wss: list[Workspace], rep: Report) -> None:
+    """List the projects of every group of `remote` in wss, store the lists (state `groups`)
+    and rebuild the workspaces' group repos from them."""
+    for ws in wss:
+        for g in ws.groups:
+            if g.spec.remote != remote:
+                continue
+            where = f"{ws.name}/{g.project}"
+            try:
+                paths = gl.group_projects(g.spec.path)
+            except ApiError as e:
+                rep.add(where, f"✗ can't list group {g.ref} ({e}); using its last listing")
+                continue
+            before = {r.path: r.name for r in ws.repos if r.group == g.ref}
+            root.state.groups[g.ref] = paths
+            root.apply_groups(ws)
+            after = {r.path: r.name for r in ws.repos if r.group == g.ref}
+            for p in sorted(set(after) - set(before)):
+                rep.add(where, f"+ {after[p]} (new in group {g.ref})")
+            for p in sorted(set(before) - set(after)):
+                rep.add(where, f"- {before[p]} left group {g.ref} (archived or moved); folder kept")
 
 
 def sync_repo(

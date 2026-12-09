@@ -1,3 +1,4 @@
+import json
 import re
 import shutil
 import subprocess
@@ -1570,3 +1571,54 @@ def test_all_closed_fetches_old_closed_but_board_hides_them(env):
     run("pull", "--all-closed")
     assert issue_file(root, "api", 1).exists()
     assert "Ancient" not in (root / "work" / "BOARD.md").read_text()
+
+
+# --------------------------------------------------------------------------- groups
+
+
+def use_groups(root, text):
+    (root / "work" / "example" / "project.yaml").write_text(text)
+
+
+def test_group_mirrors_subgroups_skips_archived(env, capsys):
+    root, a, b = env
+    use_groups(root, "groups:\n  - a:grp\n")
+    a.add_issue("grp/api", "Top")
+    a.add_issue("grp/sub/web", "Nested")
+    a.add_issue("grp/old", "Gone")
+    a.archive("grp/old")
+    a.add_issue("other/x", "Not in group")
+    run("pull")
+    out = capsys.readouterr().out
+    assert "+ sub/web (new in group a:grp)" in out
+    proj = root / "work" / "example"
+    assert list((proj / "api").glob("1-*.md")) and list((proj / "sub" / "web").glob("1-*.md"))
+    assert not (proj / "old").exists() and not (proj / "x").exists()
+    assert "[sub/web#1](example/sub/web/1-nested.md) Nested" in (root / "work" / "BOARD.md").read_text()
+    run("new", "work/example/sub/web", "Offline new")  # nested name, found offline from state.json
+    assert (proj / "sub" / "web" / "new-offline-new.md").exists()
+
+
+def test_group_explicit_repo_wins_and_name_clash_is_an_error(env, capsys):
+    root, a, b = env
+    use_groups(root, "repos:\n  api: a:grp/api\ngroups:\n  - a:grp\n")
+    a.add_issue("grp/api", "One")
+    run("pull")
+    assert "new in group" not in capsys.readouterr().out  # grp/api is the explicit repo, not a group one
+    use_groups(root, "repos:\n  api: a:grp/api\ngroups:\n  - a:grp\n  - a:other\n")
+    a.add_issue("other/api", "Two")
+    assert main(["pull"]) == 2
+    err = capsys.readouterr().err
+    assert "other/api" in err and "grp/api" in err
+
+
+def test_group_not_listed_yet_and_dry_run_stores_nothing(env, capsys):
+    root, a, b = env
+    use_groups(root, "groups:\n  - a:grp\n")
+    a.add_issue("grp/api", "Top")
+    run("status")
+    assert "group a:grp not listed yet; run iss pull" in capsys.readouterr().out
+    run("pull", "-n")
+    assert "would download “Top”" in capsys.readouterr().out
+    state = root / ".sync" / "state.json"
+    assert not state.exists() or not json.loads(state.read_text()).get("groups")

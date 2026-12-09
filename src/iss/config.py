@@ -242,6 +242,12 @@ class ProjectConfig(ConfigModel):
         default_factory=dict,
         description="Folder name -> repo, as `<remote>:<group/path>` or the long form.",
     )
+    groups: list[RepoSpec] = Field(
+        default_factory=list,
+        description="GitLab groups whose every repo (subgroups included, archived skipped) is mirrored here, "
+        "in folders named by the path below the group. `query` and `watch` apply to each of them; "
+        "a repo also listed under `repos:` keeps that entry.",
+    )
     watch: bool = Field(False, description="New issues in every repo of this project go to the inbox.")
 
 
@@ -306,6 +312,7 @@ class Repo:
     query: dict
     watch: bool = False  # new issues here go to the inbox
     catchall: bool = False  # holds only inbox finds from a repo that isn't mirrored
+    group: str | None = None  # ref of the project.yaml group it was found in
 
     @property
     def dir(self) -> Path:
@@ -325,6 +332,19 @@ class Repo:
 
 
 @dataclass
+class GroupRef:
+    """A `groups:` entry of a project.yaml."""
+
+    project: str
+    spec: RepoSpec
+    source: str  # the project.yaml, for messages
+
+    @property
+    def ref(self) -> str:
+        return f"{self.spec.remote}:{self.spec.path}"
+
+
+@dataclass
 class Workspace:
     name: str
     dir: Path
@@ -334,6 +354,7 @@ class Workspace:
     closed_days: int
     repos: list[Repo] = field(default_factory=list)
     projects: list[str] = field(default_factory=list)
+    groups: list[GroupRef] = field(default_factory=list)
     # dry run: list edits held in memory instead of written to the issue files
     pending: dict[Path, dict] = field(default_factory=dict)
 
@@ -390,6 +411,13 @@ class Root:
                             watch=spec.watch or pcfg.watch,
                         )
                     )
+                for spec in pcfg.groups:
+                    if spec.remote not in self.remotes:
+                        raise UserError(f"{pfile}: group {spec.path}: unknown remote {spec.remote!r}")
+                    if pcfg.watch:
+                        spec = spec.model_copy(update={"watch": True})
+                    ws.groups.append(GroupRef(pfile.parent.name, spec, str(pfile)))
+            self.apply_groups(ws)
             self.workspaces[ws.name] = ws
         self.retired: list[tuple[Workspace, str, str]] = []  # catch-all paths that are mirrored now
         for k, rc in self.remotes.items():
@@ -406,6 +434,29 @@ class Root:
                         self.retired.append((self.workspaces[iw], k, ppath))
                     else:
                         add_catchall(self.workspaces[iw], k, ppath)
+
+    def apply_groups(self, ws: Workspace) -> None:
+        """Rebuild the repos found in ws's groups from the stored listings (state `groups`).
+        Explicit repos first, then groups in the order listed; a path already mapped is skipped."""
+        ws.repos = [r for r in ws.repos if r.group is None]
+        taken = {(r.remote, r.path) for r in ws.repos if not r.catchall}
+        names = {(r.project, r.name): r.path for r in ws.repos if not r.catchall}
+        for g in ws.groups:
+            for path in self.state.groups.get(g.ref, []):
+                if (g.spec.remote, path) in taken or not path.startswith(g.spec.path + "/"):
+                    continue
+                name = path[len(g.spec.path) + 1 :]
+                other = names.get((g.project, name))
+                if other is not None:
+                    raise UserError(
+                        f"{g.source}: group {g.ref}: {path} and {other} would both use the folder "
+                        f"{g.project}/{name}; list one of them under repos: with another name"
+                    )
+                taken.add((g.spec.remote, path))
+                names[(g.project, name)] = path
+                ws.repos.append(
+                    Repo(ws, g.project, name, g.spec.remote, path, g.spec.query, watch=g.spec.watch, group=g.ref)
+                )
 
     def select(self, names) -> list[Workspace]:
         if not names:

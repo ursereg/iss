@@ -40,7 +40,13 @@ class FakeGitLab:
         return self.clock.strftime("%Y-%m-%dT%H:%M:%S.000Z")
 
     def project(self, path):
-        return self.projects.setdefault(path, {"issues": {}, "notes": {}, "next": 1})
+        return self.projects.setdefault(path, {"issues": {}, "notes": {}, "next": 1, "archived": False})
+
+    def add_project(self, path):
+        return self.project(path)
+
+    def archive(self, path):
+        self.project(path)["archived"] = True
 
     def add_label(self, kind, path, name):
         self.labels.setdefault((kind, path), set()).add(name)
@@ -220,6 +226,19 @@ class Handler(BaseHTTPRequestHandler):
                 ]
                 chunk, nxt = gl.listing(items, q)
                 return self.send(200, chunk, {"X-Next-Page": nxt})
+            if len(parts) == 3 and parts[0] == "groups" and parts[2] == "projects" and method == "GET":
+                g = unquote(parts[1])
+                sub = q.get("include_subgroups") == "true"
+                found = [
+                    {"path_with_namespace": path, "archived": pr["archived"]}
+                    for path, pr in sorted(gl.projects.items())
+                    if path.rpartition("/")[0] == g or (sub and path.startswith(g + "/"))
+                ]
+                if q.get("archived") == "false":
+                    found = [f for f in found if not f["archived"]]
+                per, page = int(q.get("per_page", 20)), int(q.get("page", 1))
+                nxt = str(page + 1) if page * per < len(found) else ""
+                return self.send(200, found[(page - 1) * per : page * per], {"X-Next-Page": nxt})
             if parts == ["todos"] and method == "GET":
                 if gl.todos_forbidden:
                     return self.send(403, {"message": "403 Forbidden"})

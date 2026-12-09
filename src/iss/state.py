@@ -67,6 +67,9 @@ class SyncState(StateModel):
         default_factory=dict, description="Repo key -> iid (as string) -> what the inbox has seen."
     )
     inbox_remote: dict[str, InboxRemoteState] = Field(default_factory=dict, description="Remote -> query results.")
+    groups: dict[str, list[str]] = Field(
+        default_factory=dict, description="Group ref (<remote>:<path>) -> project paths found at the last listing."
+    )
 
     @classmethod
     def load(cls, path: Path) -> SyncState:
