@@ -635,3 +635,47 @@ def test_board_and_todo_copies_conflict_keeps_board_line(env, capsys):
     after = board.read_text()
     assert after.index(one) > after.index("## doing") and after.count("[api#1]") == 1
     assert (root / "TODO.md").read_text() == "- [x] [api#1](work/example/api/1-thing.md) Thing #todo\n"
+
+
+def test_held_new_issue_is_not_created_and_keeps_both_lines(env, capsys):
+    root, a, b = env
+    run("new", "work/example/api", "Newthing")
+    line = "- [ ] [api#new](work/example/api/new-newthing.md) Newthing #backlog"
+    text = f"{line} !!\n{line} !!!\n"
+    (root / "TODO.md").write_text(text)
+    capsys.readouterr()
+    run("sync", "-r", "a")
+    assert "edited differently" in capsys.readouterr().out
+    assert a.project("group/api")["issues"] == {} and (root / "TODO.md").read_text() == text
+    (root / "TODO.md").write_text(text.replace(" !!\n", " !!!\n"))
+    run("sync", "-r", "a")
+    assert set(a.issue("group/api", 1)["labels"]) == {"priority::high", "status::backlog"}
+    assert "(work/example/api/1-newthing.md)" in (root / "TODO.md").read_text()
+
+
+def test_two_held_copies_on_one_board_keep_their_own_text(env, capsys):
+    root, a, b = env
+    a.add_issue("group/api", "Thing")
+    run("pull", "-r", "a")
+    board = root / "work" / "BOARD.md"
+    line = next(l for l in board.read_text().splitlines() if "[api#1]" in l)
+    board.write_text(board.read_text().replace(line, f"{line} !!\n{line} !!!"))
+    run("board")
+    t = board.read_text()
+    assert f"{line} !!\n" in t and f"{line} !!!\n" in t
+    run("board")
+    assert "priority: 0" in issue_file(root, "api", 1).read_text()
+
+
+def test_held_board_line_under_other_heading_is_kept(env, capsys):
+    root, a, b = env
+    a.add_issue("group/api", "Thing")
+    run("pull", "-r", "a")
+    board = root / "work" / "BOARD.md"
+    line = next(l for l in board.read_text().splitlines() if "[api#1]" in l)
+    board.write_text(board.read_text().replace(line + "\n", "") + f"\n## later\n\n{line} !!\n")
+    (root / "TODO.md").write_text(line.replace("](example/", "](work/example/") + " !!!\n")
+    run("board")
+    assert f"{line} !!\n" in board.read_text()
+    run("board")
+    assert "priority: 0" in issue_file(root, "api", 1).read_text()
