@@ -1013,3 +1013,100 @@ def test_check_says_username_missing(env, capsys):
     out = capsys.readouterr().out
     assert "a: no username: set, so assigned/mention triggers are off" in out
     assert "b: no username" not in out
+
+
+def inbox(root, *events, dry=False):
+    """Apply hand-made inbox events the way a sync does at its end; returns the report text."""
+    r = iss.Root(root)
+    rep = iss.Report()
+    iss.apply_inbox(r, [iss.InboxEvent(*e) for e in events], rep, dry)
+    if not dry:
+        iss.refresh_lists(r)
+        r.save_state()
+    return "\n".join(m for _, m in rep.lines)
+
+
+def todo_lines(root):
+    return (root / "TODO.md").read_text().splitlines()
+
+
+def test_inbox_line_added_under_new_heading(env, capsys):
+    root, a, b = env
+    a.add_issue("group/api", "Thing", labels=["x"])
+    run("pull", "-r", "a")
+    (root / "TODO.md").write_text("# mine\n\nintro\n\n## today\n- [ ] call vendor\n")
+    out = inbox(root, ("a", "group/api", 1, "assigned to you", False))
+    assert "+ api#1" in out and "assigned to you" in out
+    t = todo_lines(root)
+    i = t.index("## inbox")
+    assert t.index("intro") < i < t.index("## today")
+    assert t[i + 1] == "- [ ] [api#1](work/example/api/1-thing.md) Thing #backlog #x"
+
+
+def test_inbox_appends_to_existing_section_end(env, capsys):
+    root, a, b = env
+    a.add_issue("group/api", "One")
+    a.add_issue("group/api", "Two")
+    run("pull", "-r", "a")
+    (root / "TODO.md").write_text("# mine\n\n## inbox\n- [ ] old thing\n\n## later\n- [ ] x\n")
+    inbox(root, ("a", "group/api", 1, "new issue", False), ("a", "group/api", 2, "new issue", False))
+    t = todo_lines(root)
+    assert t[2:6] == ["## inbox", "- [ ] old thing", "- [ ] [api#1](work/example/api/1-one.md) One #backlog",
+                      "- [ ] [api#2](work/example/api/2-two.md) Two #backlog"]
+    assert t[6] == ""
+
+
+def test_issue_in_todo_gets_bubble_not_second_line(env, capsys):
+    root, a, b = env
+    a.add_issue("group/api", "Thing")
+    run("pull", "-r", "a")
+    (root / "TODO.md").write_text("# mine\n\n## a\n- [ ] [api#1](work/example/api/1-thing.md) Thing #backlog\n"
+                                  "## b\n- [ ] [api#1](work/example/api/1-thing.md) Thing #backlog\n")
+    out = inbox(root, ("a", "group/api", 1, "new comment", False), ("a", "group/api", 1, "mentioned you", False))
+    assert "💬 api#1" in out and "new comment, mentioned you" in out
+    t = todo_lines(root)
+    assert [l for l in t if "api#1" in l] == ["- [ ] [api#1](work/example/api/1-thing.md) Thing #backlog 💬"] * 2
+    assert "## inbox" not in t
+    run("board")  # nothing pushed or rewritten from the 💬
+    assert "Thing 💬" not in issue_file(root, "api", 1).read_text()
+
+
+def test_bubble_cleared_by_user_stays_cleared(env, capsys):
+    root, a, b = env
+    a.add_issue("group/api", "Thing")
+    run("pull", "-r", "a")
+    (root / "TODO.md").write_text("- [ ] [api#1](work/example/api/1-thing.md) Thing #backlog\n")
+    inbox(root, ("a", "group/api", 1, "new comment", False))
+    todo = root / "TODO.md"
+    todo.write_text(todo.read_text().replace(" 💬", ""))
+    run("board")
+    run("sync", "-r", "a")
+    assert "💬" not in todo.read_text()
+
+
+def test_struck_line_with_bubble_still_closed_and_title_clean(env, capsys):
+    root, a, b = env
+    a.add_issue("group/api", "Thing")
+    run("pull", "-r", "a")
+    (root / "TODO.md").write_text("- [ ] [api#1](work/example/api/1-thing.md) Thing #backlog\n")
+    inbox(root, ("a", "group/api", 1, "new comment", False))
+    todo = root / "TODO.md"
+    todo.write_text(todo.read_text().replace("- [ ] [api#1](work/example/api/1-thing.md) Thing #backlog",
+                                             "- [ ] ~~[api#1](work/example/api/1-thing.md) Thing #backlog~~"))
+    run("sync", "-r", "a")
+    i = a.issue("group/api", 1)
+    assert i["state"] == "closed" and i["title"] == "Thing"
+    assert todo.read_text().rstrip().endswith("~~ 💬")
+
+
+def test_first_run_goes_to_new_import(env, capsys):
+    root, a, b = env
+    a.add_issue("group/api", "One")
+    a.add_issue("group/api", "Two")
+    run("pull", "-r", "a")
+    (root / "TODO.md").write_text("# mine\n\n## inbox\n")
+    inbox(root, ("a", "group/api", 1, "new issue", True))
+    inbox(root, ("a", "group/api", 2, "new issue", False))
+    t = todo_lines(root)
+    assert t.index("## New import") < t.index("## inbox")
+    assert "One" in t[t.index("## New import") + 1] and "Two" in t[t.index("## inbox") + 1]

@@ -286,6 +286,7 @@ class Root:
         self.state.setdefault("repos", {})
         self.state.setdefault("rendered", {})
         self.state.setdefault("labels", {})  # repo key -> label names the project can use (last sync)
+        self.state.setdefault("bubbles", [])  # issue keys whose TODO.md lines show 💬
         self.workspaces: dict[str, Workspace] = {}
         default_days = (self.cfg.get("defaults") or {}).get("closed_days", 30)
         self.marks = Marks(self.cfg.get("marks"))
@@ -989,7 +990,13 @@ META_RE = re.compile(r"^(#[^\s#]+|!{1,3}|\[\d{4}-\d{2}-\d{2}\]|est:\S+)$")
 HEAD_RE = re.compile(r"^##\s+(\S+)\s*$")
 
 
+BUBBLE = "💬"
+
+
 def parse_line(s: str):
+    bubble = BUBBLE in s  # iss's "something new here" flag; never part of the title
+    if bubble:
+        s = re.sub(r"\s*" + BUBBLE, "", s)
     m = LINE_RE.match(s)
     if not m:
         return None
@@ -1008,7 +1015,7 @@ def parse_line(s: str):
     while words and META_RE.match(words[-1]):
         meta.insert(0, words.pop())
     out = {"indent": m.group(1), "mark": m.group(2), "link": m.group(5), "title": " ".join(words), "struck": struck,
-           "tags": [], "priority": 0, "due": None, "est": None}
+           "tags": [], "priority": 0, "due": None, "est": None, "bubble": bubble}
     for t in meta:
         if t.startswith("#"):
             out["tags"].append(t[1:])
@@ -1119,6 +1126,99 @@ def tag_label(ws: Workspace, t: str, known: dict[str, str]) -> tuple[str, str | 
     return lab, None
 
 
+def todo_keys(root: Root, items: dict) -> list[tuple[str, dict]]:
+    """(issue key, parsed line) for every issue line of the root TODO.md that resolves."""
+    todo = root.dir / "TODO.md"
+    if not todo.exists():
+        return []
+    out = []
+    for ln in todo.read_text(encoding="utf-8").splitlines():
+        p = parse_line(ln)
+        if p:
+            k, _ = resolve_link(root, root.dir, p["link"], items)
+            if k:
+                out.append((k, p))
+    return out
+
+
+def clear_bubbles(root: Root, items: dict):
+    """A 💬 the user deleted from a TODO.md line stays deleted."""
+    gone = {k for k, p in todo_keys(root, items) if not p["bubble"]}
+    root.state["bubbles"] = [k for k in root.state["bubbles"] if k not in gone]
+
+
+@dataclass
+class InboxEvent:
+    remote: str
+    path: str   # GitLab project path
+    iid: int
+    reason: str  # "assigned to you", "new issue", "new comment", "mentioned you"
+    first: bool  # found by a first run: goes under "## New import"
+
+
+INBOX_HEADING, IMPORT_HEADING = "## inbox", "## New import"
+BUBBLE_ONLY = {"new comment"}  # reasons that never add a line of their own
+
+
+def insert_under(lines: list[str], heading: str, new: list[str]) -> list[str]:
+    """Append `new` at the end of the `heading` section (before its trailing blank lines);
+    a missing heading goes before the first `## ` heading, or at the end."""
+    if heading not in lines:
+        at = next((i for i, l in enumerate(lines) if l.startswith("## ")), None)
+        if at is None:
+            if lines and lines[-1].strip():
+                lines = lines + [""]
+            return lines + [heading] + new
+        return lines[:at] + [heading] + new + [""] + lines[at:]
+    i = lines.index(heading) + 1
+    while i < len(lines) and not lines[i].startswith("## "):
+        i += 1
+    while i > lines.index(heading) + 1 and not lines[i - 1].strip():
+        i -= 1
+    return lines[:i] + new + lines[i:]
+
+
+def apply_inbox(root: Root, events: list[InboxEvent], rep: Report, dry: bool):
+    """New lines under ## inbox / ## New import for issues not in TODO.md, 💬 for those that are."""
+    if not events:
+        return
+    items = all_items(root)
+    by_key: dict[str, list[InboxEvent]] = {}
+    for ev in events:
+        repo = next((r for ws in root.workspaces.values() for r in ws.repos
+                     if r.remote == ev.remote and r.path == ev.path), None)
+        f = next(repo.dir.glob(f"{ev.iid}-*.md"), None) if repo and repo.dir.exists() else None
+        if f is None or root.key(f) not in items:
+            continue  # not downloaded (dry run, or its repo wasn't synced)
+        by_key.setdefault(root.key(f), []).append(ev)
+    listed = {k for k, _ in todo_keys(root, items)}
+    todo = root.dir / "TODO.md"
+    lines = todo.read_text(encoding="utf-8").splitlines() if todo.exists() else TODO_HEADER.splitlines()
+    add: dict[str, list[str]] = {INBOX_HEADING: [], IMPORT_HEADING: []}
+    for k, evs in by_key.items():
+        reasons = ", ".join(dict.fromkeys(e.reason for e in evs))
+        line = render_line(items[k], root.dir, "")
+        ref = LINE_RE.match(line).group(4)
+        if k in listed:
+            if k not in root.state["bubbles"]:
+                rep.add("TODO.md", f"{'would flag' if dry else BUBBLE} {ref} ({reasons})")
+                if not dry:
+                    root.state["bubbles"].append(k)
+            continue
+        if all(e.reason in BUBBLE_ONLY for e in evs):
+            continue
+        heading = IMPORT_HEADING if all(e.first for e in evs) else INBOX_HEADING
+        rep.add("TODO.md", f"{'would add' if dry else '+'} {ref} ({reasons})")
+        add[heading].append(line)
+        listed.add(k)
+    if dry:
+        return
+    for heading, new in add.items():
+        if new:
+            lines = insert_under(lines, heading, new)
+    write_if_changed(todo, "\n".join(lines) + "\n")
+
+
 def ingest(root: Root, rep: Report, write=True) -> set[str]:
     """Apply edits made to issue lines in every workspace's BOARD.md and the root TODO.md back
     to the issue files. Always covers all workspaces, whatever a command was asked to sync:
@@ -1127,6 +1227,7 @@ def ingest(root: Root, rep: Report, write=True) -> set[str]:
     Returns the keys of issues held back (copies edited differently); empty for now."""
     rendered = root.state["rendered"]
     items = all_items(root)
+    clear_bubbles(root, items)
     known = label_names(root, items)
     for w in root.workspaces.values():
         if (w.dir / "TODO.md").exists():
@@ -1341,6 +1442,8 @@ def regen_todo(root: Root, renames: dict | None = None, held: frozenset = frozen
                 k = renames.get(k0)
             if k in items and k not in held:
                 ln = render_line(items[k], root.dir, p["indent"])
+                if k in root.state["bubbles"]:
+                    ln += " " + BUBBLE
         lines.append(ln)
     write_if_changed(todo, "\n".join(lines) + "\n")
 
