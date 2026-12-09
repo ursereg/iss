@@ -24,10 +24,10 @@ environment variable named in `iss.yaml` (or use `token_cmd: "pass show gitlab/w
 ```
 ~/issues/
   iss.yaml                         remotes: GitLab servers
+  TODO.md                          your list across all workspaces, your order
   work/                            workspace
     workspace.yaml                 board columns + priority labels for this workspace
     BOARD.md                       generated board, editable
-    TODO.md                        your list, your order
     platform/                      project
       project.yaml                 repos:  api: work:group/api
       INDEX.md                     generated: open issues per repo, tag index
@@ -43,7 +43,7 @@ on its own: if one is behind a VPN that's down, it's skipped and the rest still 
 | command | network | what it does |
 |---|---|---|
 | `iss status` | no | local changes, conflicts, comments waiting to be posted |
-| `iss board` | no | apply edits made on BOARD/TODO lines, regenerate BOARD/TODO/INDEX |
+| `iss board` | no | apply edits made on BOARD/TODO lines, refresh BOARD/TODO/INDEX (all workspaces) |
 | `iss new work/platform/api "Title #tag !! [2026-12-20] est:2h"` | no | new local issue, created in GitLab on next sync |
 | `iss check` | yes | which servers are reachable right now |
 | `iss boards <group-or-repo> [-r remote]` | yes | print existing GitLab boards as `columns:` config |
@@ -67,10 +67,25 @@ close the issue; remove the `~~` to reopen it. You can also edit the title, `#ta
 `!`/`!!`/`!!!`, `[YYYY-MM-DD]` or `est:` right on the line. Order within a column is
 kept; new items go to the bottom.
 
-**TODO.md.** Your file. Copy issue lines into it from the board, order and group
-them under your own headings, and add plain notes. iss refreshes the issue lines
-and syncs your edits to them (marks, `#column` tags, crossing out). It never
-touches your other lines.
+**TODO.md** (at the top, next to `iss.yaml`). Your one list across every workspace
+and server. Copy issue lines into it from any BOARD.md or INDEX.md: their links are
+relative to that file, so iss finds the issue and rewrites the link to the full path
+(if the link fits issues in two workspaces, it asks you to use the full path).
+Order and group lines under your own headings, and add your own tasks as plain
+lines in the same format (`- [ ] send minutes ! [2026-12-09] #meeting`; crossing one
+out means dropped). iss refreshes the issue lines in place and syncs your edits to
+them (marks, `#column` tags, crossing out, `!`, dates, titles). It never moves,
+regroups or rewrites your headings or other lines, and a link it can't resolve is
+reported and left alone.
+
+The same issue can appear more than once (in TODO.md twice, or on BOARD.md and in
+TODO.md). If you edit the copies differently, nothing is applied for that issue and
+the report says so; the lines stay as you typed them until they agree.
+
+Lists are always read and refreshed for all workspaces, even when you sync only one
+(`iss sync work`), so an edit on a line is never overwritten. A `TODO.md` inside a
+workspace folder is from an older version: it's no longer read, and the report
+reminds you to move its lines.
 
 ## Column, closed, and marks
 

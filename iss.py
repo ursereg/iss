@@ -1446,7 +1446,7 @@ def main(argv=None):
     p = sub.add_parser("check", help="which GitLab servers are reachable right now")
     p.set_defaults(fn=cmd_check)
     for name, fn, hlp in (("status", cmd_status, "offline: what changed locally, conflicts, pending comments"),
-                          ("board", cmd_board, "offline: apply list edits, regenerate BOARD/TODO/INDEX")):
+                          ("board", cmd_board, "offline: apply list edits, refresh BOARD/TODO/INDEX for all workspaces")):
         p = sub.add_parser(name, help=hlp)
         p.add_argument("workspace", nargs="*")
         p.set_defaults(fn=fn)
