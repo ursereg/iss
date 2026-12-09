@@ -48,7 +48,8 @@ on its own: if one is behind a VPN that's down, it's skipped and the rest still 
 | `iss check` | yes | which servers are reachable right now |
 | `iss boards <group-or-repo> [-r remote]` | yes | print existing GitLab boards as `columns:` config |
 | `iss pull [workspace] [-r remote]` | yes | fetch and merge; never writes to GitLab |
-| `iss sync [workspace] [-r remote] [-n]` | yes | pull, then push your changes, comments and new issues. `-n` = dry run: reports what would happen, writes no file |
+| `iss sync [workspace] [-r remote] [-n]` | yes | pull, then push your changes, comments and new issues. `-n` = dry run: reports what would happen, writes no file. `--project-labels` / `--group-labels`: see Labels |
+| `iss labels [workspace] [-r remote] [--create-group]` | yes | which column/priority labels each repo is missing, or has only at project level; `--create-group` creates them in the repo's group |
 
 `pull` and `sync` commit to git before and after, so `git log` / `git diff HEAD~1`
 show what each sync did, and `git revert` undoes it locally.
@@ -159,6 +160,26 @@ this either way:
   furthest along the board, and the sync report warns about it.
 - When you change the column, all other board labels are removed, just like
   dragging the card on the GitLab board.
+
+### Labels must exist
+
+GitLab silently creates a **project-level** label when an issue gets one that doesn't
+exist, so a typo like `#bakend` becomes a new label. iss checks first (one extra request
+per repo per sync) and, by default, **pushes nothing for an issue that would add an
+unknown label**; the report names it. Other issues sync normally, and your edit stays in
+the file for next time. Ways out:
+
+- create the label in GitLab (best at group level, so group boards can use it), or fix the tag;
+- `iss sync --project-labels`: let GitLab create it in the project, for this run;
+- `iss sync --group-labels`: iss creates it in the repo's group first
+  (needs Maintainer and a token with *Label: Create*);
+- per remote in `iss.yaml`: `new_labels: refuse | project | group` (default `refuse`).
+
+Removing labels, or keeping ones the issue already has, is never refused. If the token
+can't read labels, iss says so and doesn't check. `iss status` / `iss board` warn offline
+about tags that weren't labels at the last sync. Priority and column labels typed as tags
+(`#priority::high`, `#status::doing`) are not applied: use `!`s and the mark instead.
+`iss labels` checks that the column and priority labels exist at group level.
 
 ## Conflicts
 
