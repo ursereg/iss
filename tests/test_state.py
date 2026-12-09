@@ -30,7 +30,7 @@ def test_state_legacy_roundtrip(tmp_path):
     st = SyncState.load(p)
     assert st.inbox_seen["work/example/api"]["1"].note == 12 and st.repos["work/example/api"].inbox == ["jdoe", True]
     st.save(p)
-    assert json.loads(p.read_text()) == LEGACY
+    assert json.loads(p.read_text()) == {**LEGACY, "groups": {}}  # keys added since come back empty
 
 
 def test_state_missing_file_and_keys(tmp_path):
