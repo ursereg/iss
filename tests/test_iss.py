@@ -830,3 +830,17 @@ def test_offline_warning_for_unknown_tag(env, capsys):
     capsys.readouterr()
     run("status")
     assert "#typo isn't a label in group/api yet" in capsys.readouterr().out
+
+
+def test_labels_command_lists_and_creates(env, capsys):
+    root, a, b = env
+    a.add_label("groups", "group", "status::backlog")
+    a.add_issue("group/api", "Thing", labels=["priority::high"])
+    capsys.readouterr()
+    run("labels", "-r", "a")
+    out = capsys.readouterr().out
+    missing = next(l for l in out.splitlines() if "missing:" in l)
+    assert "status::todo" in missing and "priority::low" in missing and "status::backlog" not in missing
+    assert "project-level only: priority::high" in out
+    run("labels", "-r", "a", "--create-group")
+    assert {"status::todo", "priority::low"} <= a.labels[("groups", "group")]

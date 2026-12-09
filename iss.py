@@ -1487,6 +1487,53 @@ def cmd_boards(args):
             print(f"# no mark yet (add to marks: in iss.yaml): {', '.join(unmarked)}")
 
 
+def cmd_labels(args):
+    """Which column and priority labels each mirrored repo is missing (or has only at project level)."""
+    root = Root(find_root())
+    rep = Report()
+    by_remote: dict[str, list[Repo]] = {}
+    for ws in root.select(args.workspace):
+        for repo in ws.repos:
+            if not args.remote or repo.remote in args.remote:
+                by_remote.setdefault(repo.remote, []).append(repo)
+    for rname, repos in by_remote.items():
+        gl = GitLab(rname, root.remotes[rname])
+        try:
+            gl.check()
+        except Unreachable as e:
+            rep.add(f"remote {rname}", f"✗ skipped, not reachable: {e}")
+            continue
+        except ApiError as e:
+            rep.add(f"remote {rname}", f"✗ skipped, token or access problem: {e}")
+            continue
+        for repo in repos:
+            ws = repo.ws
+            needed = sorted(ws.columns.labels) + [ws.prio.label[n] for n in sorted(ws.prio.label)]
+            try:
+                have = {l["name"]: l.get("is_project_label", False) for l in gl.labels(repo.path)}
+            except ApiError as e:
+                rep.add(repo.key, f"✗ can't read labels: {e}")
+                continue
+            missing = [n for n in needed if n not in have]
+            project_only = [n for n in needed if have.get(n)]
+            group = repo.path.rpartition("/")[0]
+            if missing:
+                rep.add(repo.key, f"missing: {', '.join(missing)}")
+            if project_only:
+                rep.add(repo.key, f"project-level only: {', '.join(project_only)}")
+            if args.create_group and missing:
+                if not group:
+                    rep.add(repo.key, f"✗ {repo.path} isn't in a group; can't create group labels")
+                    continue
+                for n in missing:
+                    try:
+                        gl.create_group_label(group, n)
+                        rep.add(repo.key, f"created group label {n} in {group}")
+                    except ApiError as e:
+                        rep.add(repo.key, f"✗ couldn't create group label {n} in {group} ({e})")
+    rep.show()
+
+
 def cmd_check(args):
     root = Root(find_root())
     for name, cfg in root.remotes.items():
@@ -1565,6 +1612,11 @@ def main(argv=None):
     p.add_argument("path", help="group (e.g. mygroup) or repo path (group/repo)")
     p.add_argument("-r", "--remote")
     p.set_defaults(fn=cmd_boards)
+    p = sub.add_parser("labels", help="check column/priority labels exist (at group level) in mirrored repos")
+    p.add_argument("workspace", nargs="*")
+    p.add_argument("-r", "--remote", action="append", help="only this remote (repeatable)")
+    p.add_argument("--create-group", action="store_true", help="create missing ones in each repo's group")
+    p.set_defaults(fn=cmd_labels)
     p = sub.add_parser("check", help="which GitLab servers are reachable right now")
     p.set_defaults(fn=cmd_check)
     for name, fn, hlp in (("status", cmd_status, "offline: what changed locally, conflicts, pending comments"),
