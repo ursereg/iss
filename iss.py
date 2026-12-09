@@ -329,14 +329,19 @@ class Root:
                                          watch=bool(spec.get("watch") or pcfg.get("watch"))))
             self.workspaces[ws.name] = ws
         self.state.setdefault("catchall", {})  # remote -> project paths with inbox finds stored locally
+        self.retired: list[tuple[Workspace, str, str]] = []  # catch-all paths that are mirrored now
         for k, rc in self.remotes.items():
             iw = (rc or {}).get("inbox_workspace")
             if iw is not None and iw not in self.workspaces:
                 raise UserError(f"{CONFIG}: remote {k}: inbox_workspace {iw!r} is not a workspace "
                                 f"(have: {', '.join(self.workspaces)})")
             if iw is not None:
+                mirrored = {r.path for w in self.workspaces.values() for r in w.repos if r.remote == k}
                 for path in self.state["catchall"].get(k, []):
-                    add_catchall(self.workspaces[iw], k, path)
+                    if path in mirrored:  # mirrored now: its inbox copies are moved over by the next sync
+                        self.retired.append((self.workspaces[iw], k, path))
+                    else:
+                        add_catchall(self.workspaces[iw], k, path)
 
     def select(self, names) -> list[Workspace]:
         if not names:
@@ -834,43 +839,52 @@ def new_issue_labels(ws: Workspace, rec: dict) -> list[str]:
 
 
 class Triggers:
-    """Inbox triggers for one repo: compares GitLab with the last-synced snapshot, so each fires once.
-    A first run (repo never checked, or username/watch changed) fires on current state instead."""
+    """Inbox triggers for one repo. What the inbox has seen of each issue (newest comment id,
+    assignees, mention in the description) is kept in state["inbox_seen"][repo key][iid] and
+    recorded as soon as the issue is checked, so each trigger fires once, even if the issue's
+    sync then fails. While a repo floods (first run: never checked, or username/watch changed),
+    issues not seen yet fire on their current state; a flood that breaks off resumes next time."""
 
-    def __init__(self, repo: Repo, me: str | None, first: bool, events: list):
-        self.repo, self.me, self.first, self.events = repo, me, first, events
+    def __init__(self, repo: Repo, me: str | None, flooding: bool, seen: dict, events: list):
+        self.repo, self.me, self.flooding, self.seen, self.events = repo, me, flooding, seen, events
 
     def mentions(self, text) -> bool:
         return bool(self.me) and re.search(rf"(?<![\w@])@{re.escape(self.me)}(?![\w-])", text or "") is not None
 
-    def check(self, R: dict, B: dict | None, L, notes: list):
+    def check(self, R: dict, L, notes: list):
         me, why = self.me, []
+        iid = R["meta"]["iid"]
+        S = self.seen.get(str(iid))
+        first = self.flooding and S is None
         is_open = not R["closed"]
         others = [n for n in notes if n.get("author") != me]
-        assigned = me in (R["meta"].get("assignees") or []) if me else False
-        if self.first:
+        assignees = R["meta"].get("assignees") or []
+        assigned = bool(me) and me in assignees
+        desc_mention = self.mentions(R["description"])
+        if first:
             if is_open:
                 if self.repo.watch:
                     why.append("new issue")
                 if assigned:
                     why.append("assigned to you")
-                if self.mentions(R["description"]) or any(self.mentions(n["body"]) for n in others):
+                if desc_mention or any(self.mentions(n["body"]) for n in others):
                     why.append("mentioned you")
         else:
-            seen = {n.get("id") for n in (B or {}).get("notes", [])}
-            new = [n for n in others if B and n.get("id") not in seen]
+            last = S["note"] if S else -1
+            new = [n for n in others if S is not None and (n.get("id") or 0) > last]
             if is_open:
-                if B is None and L is None and self.repo.watch and R["meta"].get("author") != me:
+                if S is None and L is None and self.repo.watch and R["meta"].get("author") != me:
                     why.append("new issue")
-                if assigned and (B is None or me not in (B["meta"].get("assignees") or [])):
+                if assigned and (S is None or me not in S["assignees"]):
                     why.append("assigned to you")
-                if ((self.mentions(R["description"]) and not (B and self.mentions(B["description"])))
-                        or any(self.mentions(n["body"]) for n in new)):
+                if (desc_mention and not (S and S["mention"])) or any(self.mentions(n["body"]) for n in new):
                     why.append("mentioned you")
             if new:
                 why.append("new comment")
+        self.seen[str(iid)] = {"note": max([n.get("id") or 0 for n in notes], default=0),
+                               "assignees": assignees, "mention": desc_mention}
         for w in why:
-            self.events.append(InboxEvent(self.repo.remote, self.repo.path, R["meta"]["iid"], w, self.first))
+            self.events.append(InboxEvent(self.repo.remote, self.repo.path, iid, w, first))
 
 
 def sync_repo(root: Root, gl: GitLab, repo: Repo, push: bool, dry: bool, rep: Report, renames: dict,
@@ -881,7 +895,18 @@ def sync_repo(root: Root, gl: GitLab, repo: Repo, push: bool, dry: bool, rep: Re
     st = root.state["repos"].setdefault(repo.key, {})
     me = (root.remotes[repo.remote] or {}).get("username")
     marker = [me, repo.watch]  # a change of either is a fresh start for the inbox
-    trig = Triggers(repo, me, st.get("inbox") != marker, events if events is not None else [])
+    all_seen = root.state.setdefault("inbox_seen", {})
+    if st.get("inbox") != marker:  # fresh start: forget what was seen, flood until a full pass
+        seen: dict = {}
+        flooding = True
+        if not dry:
+            st["inbox"], st["inbox_flood"], all_seen[repo.key] = marker, True, seen
+    else:
+        flooding = bool(st.get("inbox_flood"))
+        seen = all_seen.setdefault(repo.key, {}) if not dry else dict(all_seen.get(repo.key, {}))
+    if dry:
+        seen = {k: dict(v) for k, v in seen.items()}  # a dry run records nothing
+    trig = Triggers(repo, me, flooding, seen, events if events is not None else [])
     last = st.get("last_sync")
     locals_, new_locals, errors = load_locals(repo)
     for e in errors:
@@ -935,11 +960,11 @@ def sync_repo(root: Root, gl: GitLab, repo: Repo, push: bool, dry: bool, rep: Re
     if not dry and max_upd:
         st["last_sync"] = max_upd
     if not dry:
-        st["inbox"] = marker
+        st["inbox_flood"] = False  # a full pass: the flood is over
 
 
 def inbox_server(root: Root, gl: GitLab, rname: str, push: bool, dry: bool, rep: Report, renames: dict,
-                 held: frozenset, policy: str, events: list):
+                 held: frozenset, policy: str, events: list, synced: frozenset = frozenset()):
     """Server-wide inbox queries of one remote (assigned: server, watch_groups, mentions: server).
     Finds in repos that aren't mirrored are synced into catch-all repos of inbox_workspace."""
     rc = root.remotes[rname] or {}
@@ -951,6 +976,13 @@ def inbox_server(root: Root, gl: GitLab, rname: str, push: bool, dry: bool, rep:
     new_rs: dict = {"groups": {}}
     hits: dict[tuple[str, int], dict] = {}
     where = f"remote {rname}"
+    mirrored = {r.path for w in root.workspaces.values() for r in w.repos if r.remote == rname and not r.catchall}
+
+    def delivered(js) -> bool:
+        """A find in a mirrored repo that wasn't synced this time can't reach TODO.md yet:
+        not recorded as seen, so it fires on the next sync that includes its repo."""
+        path = issue_ref(js)[0]
+        return path not in mirrored or path in synced
 
     def found(js, reason, first):
         path, iid = issue_ref(js)
@@ -980,7 +1012,7 @@ def inbox_server(root: Root, gl: GitLab, rname: str, push: bool, dry: bool, rep:
                     hits[issue_ref(js)] = js
                     if prev is None or ref not in prev:
                         found(js, "assigned to you", prev is None)
-                new_rs["assigned"] = [js["references"]["full"] for js in lst]
+                new_rs["assigned"] = [js["references"]["full"] for js in lst if delivered(js)]
     for g in groups:
         try:
             lst = gl.group_issues(g)
@@ -993,7 +1025,7 @@ def inbox_server(root: Root, gl: GitLab, rname: str, push: bool, dry: bool, rep:
             if prev is None or (js["references"]["full"] not in prev
                                 and (js.get("author") or {}).get("username") != me):
                 found(js, "new issue", prev is None)
-        new_rs["groups"][g] = [js["references"]["full"] for js in lst]
+        new_rs["groups"][g] = [js["references"]["full"] for js in lst if delivered(js)]
     if ib.get("mentions") == "server":
         try:
             todos = gl.todos()
@@ -1005,10 +1037,9 @@ def inbox_server(root: Root, gl: GitLab, rname: str, push: bool, dry: bool, rep:
             for t in todos:
                 if prev is None or t["id"] not in prev:
                     found(t["target"], "mentioned you", prev is None)
-            new_rs["todos"] = sorted({t["id"] for t in todos} | set(prev or []))
+            new_rs["todos"] = sorted({t["id"] for t in todos if delivered(t["target"])} | set(prev or []))
 
     # catch-all: this sync's finds, plus issues already stored there that TODO.md links to
-    mirrored = {r.path for w in root.workspaces.values() for r in w.repos if r.remote == rname and not r.catchall}
     by_path: dict[str, dict[int, dict]] = {}
     for (path, iid), js in hits.items():
         if path not in mirrored:
@@ -1038,6 +1069,42 @@ def inbox_server(root: Root, gl: GitLab, rname: str, push: bool, dry: bool, rep:
         root.state["inbox_remote"][rname] = new_rs
 
 
+def retire_catchall(root: Root, rep: Report, renames: dict, dry: bool, remotes: set):
+    """A project whose inbox finds were kept in the catch-all folder is mirrored now: point
+    TODO.md at the mirrored files and delete the old copies (only those without local changes)."""
+    for ws, rname, path in root.retired:
+        if rname not in remotes:
+            continue
+        old = Repo(ws, CATCHALL, path.rpartition("/")[2], rname, path, {}, catchall=True)
+        mrepo = next(r for w in root.workspaces.values() for r in w.repos if r.remote == rname and r.path == path)
+        locals_, _, errors = load_locals(old)
+        bases = load_base(root, old)
+        kept = [Path(e.split(":")[0]).name for e in errors]
+        for iid, L in locals_.items():
+            new_f = next(mrepo.dir.glob(f"{iid}-*.md"), None) if mrepo.dir.exists() else None
+            if new_f is None:
+                kept.append(L.path.name)
+                continue
+            renames[root.key(L.path)] = root.key(new_f)
+            if iid in bases and not changed_fields(L.rec, bases[iid]) and not L.new_comment:
+                if not dry:
+                    L.path.unlink()
+            else:
+                kept.append(L.path.name)
+        where = old.key
+        if kept:
+            rep.add(where, f"{path} is mirrored now as {mrepo.key}; kept {', '.join(sorted(kept))} here "
+                           "(local changes, or not found there): move what you need over, then delete this folder")
+            continue
+        rep.add(where, f"{path} is mirrored now as {mrepo.key}; {'would move' if dry else 'moved'} "
+                       "its inbox copies there")
+        if not dry:
+            shutil.rmtree(old.dir, ignore_errors=True)
+            shutil.rmtree(root.base_dir(old), ignore_errors=True)
+            root.state["catchall"][rname].remove(path)
+            root.state["bubbles"] = [renames.get(k, k) for k in root.state["bubbles"]]
+
+
 def sync_issue(root, gl, repo, js, L: Local | None, B: dict | None, push, dry, rep, gate: LabelGate,
                trig: Triggers | None = None):
     ws = repo.ws
@@ -1051,7 +1118,7 @@ def sync_issue(root, gl, repo, js, L: Local | None, B: dict | None, push, dry, r
     else:
         notes = gl.notes(repo.path, iid)
     if trig:
-        trig.check(R, B, L, notes)
+        trig.check(R, L, notes)
     path = L.path if L else repo.dir / f"{iid}-{slug(R['title'])}.md"
     n_new = len(notes) - len(B.get("notes", [])) if B else 0
     new_notes = f"{n_new} new comment{'s' if n_new != 1 else ''}" if n_new > 0 else ""
@@ -1165,9 +1232,9 @@ BUBBLE = "💬"
 
 
 def parse_line(s: str):
-    bubble = BUBBLE in s  # iss's "something new here" flag; never part of the title
-    if bubble:
-        s = re.sub(r"\s*" + BUBBLE, "", s)
+    # iss's "something new here" flag: only a 💬 at the very end; one inside a title is the title's
+    s, n = re.subn(r"\s+" + BUBBLE + r"\s*$", "", s)
+    bubble = n > 0
     m = LINE_RE.match(s)
     if not m:
         return None
@@ -1670,6 +1737,7 @@ def cmd_sync(args, push: bool):
     if not args.dry_run:
         refresh_lists(root, held=frozenset(held))
     events: list[InboxEvent] = []
+    synced: set[str] = set()  # remote:path of mirrored repos synced this time
     by_remote: dict[str, list[Repo]] = {}
     for ws in wss:
         for repo in ws.repos:
@@ -1698,6 +1766,7 @@ def cmd_sync(args, push: bool):
                 policy = getattr(args, "new_labels", None) or root.remotes[rname].get("new_labels", "refuse")
                 sync_repo(root, gl, repo, push and not gl.readonly, args.dry_run, rep, renames, frozenset(held),
                           policy, events)
+                synced.add(repo.path)
             except Unreachable as e:
                 rep.add(f"remote {rname}", f"✗ connection lost, stopping this remote: {e}")
                 break
@@ -1708,9 +1777,14 @@ def cmd_sync(args, push: bool):
                 policy = getattr(args, "new_labels", None) or root.remotes[rname].get("new_labels", "refuse")
                 try:
                     inbox_server(root, gl, rname, push and not gl.readonly, args.dry_run, rep, renames,
-                                 frozenset(held), policy, events)
+                                 frozenset(held), policy, events,
+                                 frozenset(r.path for r in repos if r.path in synced))
                 except Unreachable as e:
                     rep.add(f"remote {rname}", f"✗ connection lost during inbox queries: {e}")
+    retire_catchall(root, rep, renames, args.dry_run,
+                    {k for k in by_remote if not args.remote or k in args.remote})
+    if renames and not args.dry_run:
+        regen_todo(root, renames, frozenset(held))  # so the inbox sees moved issues as listed
     apply_inbox(root, events, rep, args.dry_run)
     if not args.dry_run:
         refresh_lists(root, renames, frozenset(held))

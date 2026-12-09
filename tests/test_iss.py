@@ -1,3 +1,4 @@
+import shutil
 import os
 import re
 import sys
@@ -1363,3 +1364,83 @@ def test_first_run_never_flags_listed_issues(env, capsys):
     watch_api(root)
     run("sync", "-r", "a")
     assert "💬" not in (root / "TODO.md").read_text()
+
+
+
+def test_title_containing_bubble_is_not_changed(env, capsys):
+    root, a, b = env
+    a.add_issue("group/api", "Add 💬 reactions")
+    run("sync", "-r", "a")
+    run("sync", "-r", "a")
+    assert a.issue("group/api", 1)["title"] == "Add 💬 reactions"
+
+
+def test_catchall_repo_that_becomes_mirrored_leaves_one_copy(env, capsys):
+    root, a, b = env
+    set_remote(root, "a", "username: me, inbox: {assigned: server}, inbox_workspace: work")
+    a.add_issue("other/x", "Elsewhere")
+    a.assign("other/x", 1, "me")
+    run("sync", "-r", "a")
+    (root / "work" / "example" / "project.yaml").write_text(
+        "repos:\n  api: a:group/api\n  infra: b:ops/infra\n  x: a:other/x\n")
+    run("sync", "-r", "a")
+    files = sorted(str(p.relative_to(root)) for p in root.rglob("1-elsewhere.md"))
+    assert len(files) == 1
+    lines = [l for l in todo_lines(root) if "#1](" in l and "elsewhere" in l]
+    assert lines == ["- [ ] [x#1](work/example/x/1-elsewhere.md) Elsewhere #backlog"]
+
+
+def test_failed_sync_does_not_reflag_cleared_bubble(env, capsys, monkeypatch):
+    root, a, b = env
+    set_remote(root, "a", "username: me")
+    a.add_issue("group/api", "Thing")
+    run("sync", "-r", "a")
+    todo = root / "TODO.md"
+    todo.write_text("- [ ] [api#1](work/example/api/1-thing.md) Thing #backlog\n")
+    run("sync", "-r", "a")
+
+    def boom(self, *a_, **k):
+        raise iss.ApiError("-> 403 forbidden", 403)
+    monkeypatch.setattr(iss.GitLab, "update", boom)
+    a.comment("group/api", 1, "hi")
+    todo.write_text(todo.read_text().replace("Thing #backlog", "Thing changed #backlog"))
+    run("sync", "-r", "a")
+    assert "💬" in todo.read_text()
+    todo.write_text(todo.read_text().replace(" 💬", ""))
+    run("sync", "-r", "a")
+    assert "💬" not in todo.read_text()
+
+
+def test_first_run_failing_partway_does_not_reimport(env, capsys, monkeypatch):
+    root, a, b = env
+    watch_api(root)
+    a.add_issue("group/api", "One")
+    a.add_issue("group/api", "Two")
+    orig = iss.GitLab.notes
+    calls = {"n": 0}
+
+    def flaky(self, proj, iid):
+        if iid == 2 and calls["n"] == 0:
+            calls["n"] += 1
+            raise iss.ApiError("-> 500", 500)
+        return orig(self, proj, iid)
+    monkeypatch.setattr(iss.GitLab, "notes", flaky)
+    run("sync", "-r", "a")
+    todo = root / "TODO.md"
+    todo.write_text("\n".join(l for l in todo_lines(root) if "api#1" not in l) + "\n")  # user triages #1 away
+    run("sync", "-r", "a")
+    assert not any("api#1" in l for l in todo_lines(root))
+
+
+def test_group_event_kept_until_its_repo_is_synced(env, capsys):
+    root, a, b = env
+    (root / "inb").mkdir()
+    shutil.copy(root / "work" / "workspace.yaml", root / "inb" / "workspace.yaml")
+    set_remote(root, "a", "username: me, watch_groups: [group], inbox_workspace: inb")
+    a.add_issue("group/api", "Old")
+    run("sync", "-r", "a")
+    a.add_issue("group/api", "Brand new")
+    run("sync", "inb", "-r", "a")
+    run("sync", "-r", "a")
+    t = (root / "TODO.md").read_text()
+    assert "Brand new" in t
