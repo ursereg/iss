@@ -252,7 +252,7 @@ class RepoSpec(ConfigModel):
 
     remote: str = Field(description="Name of a remote in iss.yaml.")
     path: str = Field(description="Project path on that server, e.g. group/api.")
-    query: dict[str, str | int | bool] = Field(
+    query: dict[str, str | int | bool | list[str | int] | None] = Field(
         default_factory=dict,
         description="Extra filter for the GitLab issues API, e.g. {scope: assigned_to_me}.",
     )

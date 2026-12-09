@@ -76,3 +76,12 @@ def test_unknown_remote_in_project(tmp_path):
 def test_empty_values_mean_default(tmp_path):
     root = make_root(tmp_path, "remotes:\n  work: {url: http://x, watch_groups: , inbox: }\nmarks:\n")
     assert root.remotes["work"].watch_groups == [] and root.marks.columns_of("/") == ["doing"]
+
+
+def test_repo_query_lists_and_null_pass_through(tmp_path):
+    root = make_root(
+        tmp_path,
+        "remotes:\n  work: {url: http://x}\n",
+        "repos:\n  api: {remote: work, path: g/api, query: {labels: [a, b], iids: [1, 2], milestone: null}}\n",
+    )
+    assert root.workspaces["w"].repos[0].query == {"labels": ["a", "b"], "iids": [1, 2], "milestone": None}

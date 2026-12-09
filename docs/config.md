@@ -73,5 +73,5 @@ A repo in project.yaml, long form. Short form: `<remote>:<group/path>`.
 |---|---|---|---|
 | `remote` | string | **required** | Name of a remote in iss.yaml. |
 | `path` | string | **required** | Project path on that server, e.g. group/api. |
-| `query` | mapping string → string or integer or boolean | `{}` | Extra filter for the GitLab issues API, e.g. {scope: assigned_to_me}. |
+| `query` | mapping string → string or integer or boolean or list of string or integer or null | `{}` | Extra filter for the GitLab issues API, e.g. {scope: assigned_to_me}. |
 | `watch` | boolean | `false` | New issues in this repo go to the inbox. |
