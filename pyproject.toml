@@ -30,3 +30,20 @@ build-backend = "uv_build"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["tests"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF"]
+ignore = [
+    "E741",  # `l` is the usual name for a label here
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["RUF059"]  # `root, a, b = env`: fixtures unpacked whole, not every part used
+
+[tool.ty.environment]
+python-version = "3.12"
+extra-paths = ["tests"]

@@ -1,4 +1,5 @@
 """Minimal in-memory GitLab REST API (just the endpoints iss uses), for tests."""
+
 import datetime as dt
 import json
 import re
@@ -12,19 +13,19 @@ TOKEN = "secret"
 class FakeGitLab:
     def __init__(self):
         self.projects = {}  # path -> {"issues": {iid: dict}, "notes": {iid: [..]}, "next": int}
-        self.clock = dt.datetime(2026, 12, 1, 9, 0, tzinfo=dt.timezone.utc)
+        self.clock = dt.datetime(2026, 12, 1, 9, 0, tzinfo=dt.UTC)
         self.note_id = 1000
         self.calls = []
         self.version_forbidden = False  # like a fine-grained token without Metadata
         self.boards = {}  # ("groups"|"projects", path) -> [board]
         self.labels: dict[tuple[str, str], set[str]] = {}  # ("groups"|"projects", path) -> names
-        self.labels_forbidden = False        # 403 on listing labels (token without Label: Read)
+        self.labels_forbidden = False  # 403 on listing labels (token without Label: Read)
         self.group_labels_forbidden = False  # 403 on creating group labels
-        self.labels_broken = False           # 500 on listing labels
-        self.labels_missing = False          # 404 on listing labels (project the token can't see)
-        self.todos: list[dict] = []          # the token owner's ("me") GitLab to-do list
-        self.todos_forbidden = False         # 403 on /todos (token without Todo: Read)
-        self.assigned_forbidden = False      # 403 on /issues (no user-level Work Item: Read)
+        self.labels_broken = False  # 500 on listing labels
+        self.labels_missing = False  # 404 on listing labels (project the token can't see)
+        self.todos: list[dict] = []  # the token owner's ("me") GitLab to-do list
+        self.todos_forbidden = False  # 403 on /todos (token without Todo: Read)
+        self.assigned_forbidden = False  # 403 on /issues (no user-level Work Item: Read)
         self.lock = threading.Lock()
         handler = type("H", (Handler,), {"gl": self})
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
@@ -67,11 +68,20 @@ class FakeGitLab:
         iid = p["next"]
         p["next"] += 1
         p["issues"][iid] = {
-            "iid": iid, "title": title, "description": description, "state": state,
-            "labels": sorted(labels), "due_date": due, "updated_at": self.tick(),
-            "web_url": f"{self.url}/{path}/-/issues/{iid}", "author": {"username": "alice"},
-            "assignees": [], "milestone": None, "time_stats": {"time_estimate": estimate},
-            "user_notes_count": 0, "references": {"full": f"{path}#{iid}"},
+            "iid": iid,
+            "title": title,
+            "description": description,
+            "state": state,
+            "labels": sorted(labels),
+            "due_date": due,
+            "updated_at": self.tick(),
+            "web_url": f"{self.url}/{path}/-/issues/{iid}",
+            "author": {"username": "alice"},
+            "assignees": [],
+            "milestone": None,
+            "time_stats": {"time_estimate": estimate},
+            "user_notes_count": 0,
+            "references": {"full": f"{path}#{iid}"},
         }
         p["notes"][iid] = []
         self.autocreate(path, labels)
@@ -86,8 +96,15 @@ class FakeGitLab:
     def comment(self, path, iid, body, author="bob"):
         p = self.project(path)
         self.note_id += 1
-        p["notes"][iid].append({"id": self.note_id, "body": body, "author": {"username": author},
-                                "created_at": self.tick(), "system": False})
+        p["notes"][iid].append(
+            {
+                "id": self.note_id,
+                "body": body,
+                "author": {"username": author},
+                "created_at": self.tick(),
+                "system": False,
+            }
+        )
         p["issues"][iid]["user_notes_count"] += 1  # like gitlab.com: updated_at does NOT change
 
     def issue(self, path, iid):
@@ -100,16 +117,23 @@ class FakeGitLab:
 
     def add_todo(self, path, iid, action="mentioned"):
         self.note_id += 1
-        self.todos.append({"id": self.note_id, "action_name": action, "target_type": "Issue", "state": "pending",
-                           "target": self.issue(path, iid)})
+        self.todos.append(
+            {
+                "id": self.note_id,
+                "action_name": action,
+                "target_type": "Issue",
+                "state": "pending",
+                "target": self.issue(path, iid),
+            }
+        )
 
     def listing(self, items, q):
-        items = sorted(items, key=lambda i: (i["references"]["full"]))
+        items = sorted(items, key=lambda i: i["references"]["full"])
         st = q.get("state", "all")
         if st != "all":
             items = [i for i in items if i["state"] == st]
         per, page = int(q.get("per_page", 20)), int(q.get("page", 1))
-        chunk = items[(page - 1) * per: page * per]
+        chunk = items[(page - 1) * per : page * per]
         nxt = str(page + 1) if page * per < len(items) else ""
         return chunk, nxt
 
@@ -165,8 +189,9 @@ class Handler(BaseHTTPRequestHandler):
                         found = gl.known(path)
                     else:
                         found = {n: False for n in gl.labels.get(("groups", path), ())}
-                    return self.send(200, [{"name": n, "is_project_label": v} for n, v in sorted(found.items())],
-                                     {"X-Next-Page": ""})
+                    return self.send(
+                        200, [{"name": n, "is_project_label": v} for n, v in sorted(found.items())], {"X-Next-Page": ""}
+                    )
                 if method == "POST" and kind == "groups":
                     if gl.group_labels_forbidden:
                         return self.send(403, {"message": "403 Forbidden"})
@@ -187,9 +212,12 @@ class Handler(BaseHTTPRequestHandler):
             if len(parts) == 3 and parts[0] == "groups" and parts[2] == "issues" and method == "GET":
                 g = unquote(parts[1])
                 sub = q.get("include_subgroups") == "true"
-                items = [i for path, pr in gl.projects.items()
-                         if path.rpartition("/")[0] == g or (sub and path.startswith(g + "/"))
-                         for i in pr["issues"].values()]
+                items = [
+                    i
+                    for path, pr in gl.projects.items()
+                    if path.rpartition("/")[0] == g or (sub and path.startswith(g + "/"))
+                    for i in pr["issues"].values()
+                ]
                 chunk, nxt = gl.listing(items, q)
                 return self.send(200, chunk, {"X-Next-Page": nxt})
             if parts == ["todos"] and method == "GET":
@@ -213,7 +241,7 @@ class Handler(BaseHTTPRequestHandler):
                     want = set(q["labels"].split(","))
                     items = [i for i in items if want <= set(i["labels"])]
                 per, page = int(q.get("per_page", 20)), int(q.get("page", 1))
-                chunk = items[(page - 1) * per: page * per]
+                chunk = items[(page - 1) * per : page * per]
                 nxt = str(page + 1) if page * per < len(items) else ""
                 return self.send(200, chunk, {"X-Next-Page": nxt})
             if not rest and method == "POST":
@@ -221,8 +249,9 @@ class Handler(BaseHTTPRequestHandler):
                 labels = b.get("labels") or []
                 if isinstance(labels, str):
                     labels = [l for l in labels.split(",") if l]
-                i = gl.add_issue(unquote(parts[1]), b["title"], b.get("description") or "", labels,
-                                 due=b.get("due_date") or None)
+                i = gl.add_issue(
+                    unquote(parts[1]), b["title"], b.get("description") or "", labels, due=b.get("due_date") or None
+                )
                 i["author"] = {"username": "me"}
                 return self.send(201, i)
             iid = int(rest[0])
@@ -253,8 +282,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, i)
             if rest[1:] == ["time_estimate"] and method == "POST":
                 d = self.body().get("duration") or q.get("duration")
-                secs = sum(int(n) * {"h": 3600, "m": 60, "d": 28800, "w": 144000}[u]
-                           for n, u in re.findall(r"(\d+)([wdhm])", d))
+                secs = sum(
+                    int(n) * {"h": 3600, "m": 60, "d": 28800, "w": 144000}[u]
+                    for n, u in re.findall(r"(\d+)([wdhm])", d)
+                )
                 i["time_stats"]["time_estimate"] = secs
                 i["updated_at"] = gl.tick()
                 return self.send(201, i["time_stats"])
@@ -266,8 +297,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, proj["notes"][iid], {"X-Next-Page": ""})
             if rest[1:] == ["notes"] and method == "POST":
                 gl.note_id += 1
-                n = {"id": gl.note_id, "body": self.body()["body"], "author": {"username": "me"},
-                     "created_at": gl.tick(), "system": False}
+                n = {
+                    "id": gl.note_id,
+                    "body": self.body()["body"],
+                    "author": {"username": "me"},
+                    "created_at": gl.tick(),
+                    "system": False,
+                }
                 proj["notes"][iid].append(n)
                 i["user_notes_count"] += 1
                 return self.send(201, n)

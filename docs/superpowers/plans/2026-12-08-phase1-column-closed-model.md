@@ -55,9 +55,13 @@ def test_marks_defaults_and_lookup():
     assert m.mark_of("todo") == " " and m.mark_of("doing") == "/" and m.mark_of("on_hold") == "h"
     assert m.columns_of("x") == ["done"] and m.columns_of("X") == ["done"] and m.columns_of("?") == []
 
+
 def test_marks_reject_bad_config():
-    with pytest.raises(iss.UserError): iss.Marks({"xx": ["done"]})            # key not one char
-    with pytest.raises(iss.UserError): iss.Marks({" ": ["a"], "/": ["a"]})    # column in two marks
+    with pytest.raises(iss.UserError):
+        iss.Marks({"xx": ["done"]})  # key not one char
+    with pytest.raises(iss.UserError):
+        iss.Marks({" ": ["a"], "/": ["a"]})  # column in two marks
+
 
 def test_columns_defaults_order_and_null():
     c = iss.Columns({}, "w")
@@ -66,16 +70,22 @@ def test_columns_defaults_order_and_null():
     g = iss.Columns({"columns": {"open": None, "backlog": "backlog"}}, "w")
     assert g.default == "open" and g.labels == {"backlog"}
     assert g.column_of(["aaa"]) == "open" and g.column_of(["backlog", "x"]) == "backlog"
-    assert c.column_of(["status::todo", "status::doing"]) == "doing"           # furthest wins
+    assert c.column_of(["status::todo", "status::doing"]) == "doing"  # furthest wins
+
 
 def test_columns_for_mark():
     m, g = iss.Marks(None), iss.Columns({"columns": {"backlog": "b", "doing": "d"}}, "w")
     assert g.for_mark(" ", m) == "backlog" and g.for_mark("/", m) == "doing" and g.for_mark("h", m) is None
 
+
 def test_columns_reject_old_flow_and_two_nulls_and_bad_default():
-    with pytest.raises(iss.UserError, match="old `flow:` format.*iss boards"): iss.Columns({"flow": []}, "w")
-    with pytest.raises(iss.UserError): iss.Columns({"columns": {"a": None, "b": None}}, "w")
-    with pytest.raises(iss.UserError): iss.Columns({"columns": {"a": "a"}, "default_column": "z"}, "w")
+    with pytest.raises(iss.UserError, match="old `flow:` format.*iss boards"):
+        iss.Columns({"flow": []}, "w")
+    with pytest.raises(iss.UserError):
+        iss.Columns({"columns": {"a": None, "b": None}}, "w")
+    with pytest.raises(iss.UserError):
+        iss.Columns({"columns": {"a": "a"}, "default_column": "z"}, "w")
+
 
 def test_check_marks_requires_every_column():
     with pytest.raises(iss.UserError, match="open.*marks"):
@@ -126,6 +136,7 @@ def test_close_and_reopen_by_crossing_out_keep_labels(env, capsys):
     run("sync", "-r", "a")
     assert a.issue("group/api", 1)["state"] == "opened" and "status::doing" in a.issue("group/api", 1)["labels"]
 
+
 def test_remote_close_crosses_out_and_keeps_column(env, capsys):
     root, a, b = env
     a.add_issue("group/api", "Thing", labels=["status::todo"])
@@ -134,6 +145,7 @@ def test_remote_close_crosses_out_and_keeps_column(env, capsys):
     run("pull", "-r", "a")
     assert "- [ ] ~~[api#1](example/api/1-thing.md) Thing #todo~~" in (root / "work" / "BOARD.md").read_text()
     assert "closed: true" in issue_file(root, "api", 1).read_text()
+
 
 def test_marks_change_column_not_state(env, capsys):
     root, a, b = env
@@ -145,20 +157,27 @@ def test_marks_change_column_not_state(env, capsys):
     i = a.issue("group/api", 1)
     assert i["state"] == "opened" and i["labels"] == ["status::done"]
 
+
 def test_partial_strike_is_not_closed():
     p = iss.parse_line("- [ ] [a#1](x.md) Fix ~~typo~~ here #todo")
     assert p["struck"] is False and p["title"] == "Fix ~~typo~~ here"
     assert iss.parse_line("- [ ] ~~[a#1](x.md) Fix it #todo~~")["struck"] is True
 
+
 def test_mark_without_column_is_refused_other_edits_apply(env, capsys):
     root, a, b = env
     (root / "work" / "workspace.yaml").write_text(
-        'columns: {backlog: "status::backlog", doing: "status::doing", done: "status::done"}\n')
+        'columns: {backlog: "status::backlog", doing: "status::doing", done: "status::done"}\n'
+    )
     a.add_issue("group/api", "Thing")
     run("pull", "-r", "a")
     board = root / "work" / "BOARD.md"
-    board.write_text(board.read_text().replace("- [ ] [api#1](example/api/1-thing.md) Thing #backlog",
-                                               "- [h] [api#1](example/api/1-thing.md) Thing #backlog !!"))
+    board.write_text(
+        board.read_text().replace(
+            "- [ ] [api#1](example/api/1-thing.md) Thing #backlog",
+            "- [h] [api#1](example/api/1-thing.md) Thing #backlog !!",
+        )
+    )
     run("sync", "-r", "a")
     out = capsys.readouterr().out
     assert "no column for [h]" in out

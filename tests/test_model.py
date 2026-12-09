@@ -1,5 +1,3 @@
-import sys
-from pathlib import Path
 
 import pytest
 
@@ -14,9 +12,9 @@ def test_marks_defaults_and_lookup():
 
 def test_marks_reject_bad_config():
     with pytest.raises(iss.UserError):
-        iss.Marks({"xx": ["done"]})            # key not one char
+        iss.Marks({"xx": ["done"]})  # key not one char
     with pytest.raises(iss.UserError):
-        iss.Marks({" ": ["a"], "/": ["a"]})    # column in two marks
+        iss.Marks({" ": ["a"], "/": ["a"]})  # column in two marks
 
 
 def test_columns_defaults_order_and_null():
@@ -26,7 +24,7 @@ def test_columns_defaults_order_and_null():
     g = iss.Columns({"columns": {"open": None, "backlog": "backlog"}}, "w")
     assert g.default == "open" and g.labels == {"backlog"}
     assert g.column_of(["aaa"]) == "open" and g.column_of(["backlog", "x"]) == "backlog"
-    assert c.column_of(["status::todo", "status::doing"]) == "doing"           # furthest wins
+    assert c.column_of(["status::todo", "status::doing"]) == "doing"  # furthest wins
 
 
 def test_columns_for_mark():

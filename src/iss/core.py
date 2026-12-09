@@ -13,6 +13,7 @@ Layout (the root is the folder that holds iss.yaml):
 
 Commands: init, check, status, board, new, pull, sync.  Run `iss <cmd> -h`.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -164,16 +165,20 @@ class Columns:
 
     def __init__(self, cfg: dict, where: str):
         if "flow" in cfg:
-            raise UserError(f"{where}: workspace.yaml uses the old `flow:` format; replace it with "
-                            "`columns:` (run `iss boards <group-or-repo>` to print it)")
+            raise UserError(
+                f"{where}: workspace.yaml uses the old `flow:` format; replace it with "
+                "`columns:` (run `iss boards <group-or-repo>` to print it)"
+            )
         cols = cfg.get("columns") or DEFAULT_COLUMNS
         if not isinstance(cols, dict):
             raise UserError(f"{where}: `columns:` must be a mapping of column name -> label")
         self.names = [str(n) for n in cols]
         bad = [n for n in self.names if not re.fullmatch(r"[^\s#~\[\]]+", n)]
         if bad:
-            raise UserError(f"{where}: column name(s) {', '.join(map(repr, bad))} can't be used as #tags "
-                            "(no spaces, #, ~ or brackets); use e.g. to_do and keep the label as is")
+            raise UserError(
+                f"{where}: column name(s) {', '.join(map(repr, bad))} can't be used as #tags "
+                "(no spaces, #, ~ or brackets); use e.g. to_do and keep the label as is"
+            )
         self.label: dict[str, str | None] = {str(n): (None if l is None else str(l)) for n, l in cols.items()}
         nulls = [n for n, l in self.label.items() if l is None]
         if len(nulls) > 1:
@@ -199,8 +204,7 @@ class Columns:
 def check_marks(columns: Columns, marks: Marks, where: str) -> None:
     missing = [c for c in columns.names if c not in marks.by_column]
     if missing:
-        raise UserError(f"{where}: column(s) {', '.join(missing)} have no mark; "
-                        "add them to `marks:` in iss.yaml")
+        raise UserError(f"{where}: column(s) {', '.join(missing)} have no mark; add them to `marks:` in iss.yaml")
 
 
 class Priority:
@@ -212,13 +216,13 @@ class Priority:
 
 @dataclass
 class Repo:
-    ws: "Workspace"
+    ws: Workspace
     project: str
     name: str
     remote: str
     path: str
     query: dict
-    watch: bool = False     # new issues here go to the inbox
+    watch: bool = False  # new issues here go to the inbox
     catchall: bool = False  # holds only inbox finds from a repo that isn't mirrored
 
     @property
@@ -256,7 +260,7 @@ INBOX_SCOPES = ("mirrored", "server")
 CATCHALL = "_assigned"  # <inbox_workspace>/_assigned/<remote>/<path>/: inbox finds from repos that aren't mirrored
 
 
-def add_catchall(ws: "Workspace", remote: str, path: str) -> "Repo":
+def add_catchall(ws: Workspace, remote: str, path: str) -> Repo:
     for r in ws.repos:
         if r.catchall and r.remote == remote and r.path == path:
             return r
@@ -279,8 +283,10 @@ def check_inbox_cfg(name: str, rc: dict):
     if not isinstance(groups, list):
         raise UserError(f"{CONFIG}: remote {name}: watch_groups must be a list of group paths")
     if ("server" in inbox.values() or groups) and not rc.get("inbox_workspace"):
-        raise UserError(f"{CONFIG}: remote {name}: inbox_workspace is needed for server-wide inbox or "
-                        "watch_groups (finds from repos that aren't mirrored are stored there)")
+        raise UserError(
+            f"{CONFIG}: remote {name}: inbox_workspace is needed for server-wide inbox or "
+            "watch_groups (finds from repos that aren't mirrored are stored there)"
+        )
 
 
 class Root:
@@ -290,13 +296,16 @@ class Root:
         self.remotes = self.cfg.get("remotes") or {}
         for k in self.remotes:
             if not isinstance(k, str):
-                raise UserError(f"{CONFIG}: remote name {k!r} is read by YAML as a non-string "
-                                "(on/off/yes/no/numbers); quote it or pick another name")
+                raise UserError(
+                    f"{CONFIG}: remote name {k!r} is read by YAML as a non-string "
+                    "(on/off/yes/no/numbers); quote it or pick another name"
+                )
             check_inbox_cfg(k, self.remotes[k] or {})
             pol = (self.remotes[k] or {}).get("new_labels", "refuse")
             if pol not in LABEL_POLICIES:
-                raise UserError(f"{CONFIG}: remote {k}: new_labels must be one of {', '.join(LABEL_POLICIES)}, "
-                                f"not {pol!r}")
+                raise UserError(
+                    f"{CONFIG}: remote {k}: new_labels must be one of {', '.join(LABEL_POLICIES)}, not {pol!r}"
+                )
         self.sync = path / SYNC_DIR
         self.state_file = self.sync / "state.json"
         self.state = json.loads(self.state_file.read_text()) if self.state_file.exists() else {}
@@ -309,13 +318,21 @@ class Root:
         self.marks = Marks(self.cfg.get("marks"))
         for wsfile in sorted(path.glob("*/workspace.yaml")):
             wcfg = load_yaml(wsfile)
-            ws = Workspace(wsfile.parent.name, wsfile.parent, Columns(wcfg, f"workspace {wsfile.parent.name}"),
-                           self.marks, Priority(wcfg), int(wcfg.get("closed_days", default_days)))
+            ws = Workspace(
+                wsfile.parent.name,
+                wsfile.parent,
+                Columns(wcfg, f"workspace {wsfile.parent.name}"),
+                self.marks,
+                Priority(wcfg),
+                int(wcfg.get("closed_days", default_days)),
+            )
             check_marks(ws.columns, self.marks, f"workspace {ws.name}")
             clash = ws.columns.labels & set(ws.prio.rev)
             if clash:
-                raise UserError(f"workspace {ws.name}: label(s) {', '.join(sorted(clash))} are used both "
-                                "as a column and as a priority")
+                raise UserError(
+                    f"workspace {ws.name}: label(s) {', '.join(sorted(clash))} are used both "
+                    "as a column and as a priority"
+                )
             for pfile in sorted(ws.dir.glob("*/project.yaml")):
                 ws.projects.append(pfile.parent.name)
                 pcfg = load_yaml(pfile)
@@ -325,17 +342,27 @@ class Root:
                         spec = {"remote": remote, "path": rpath}
                     if spec.get("remote") not in self.remotes:
                         raise UserError(f"{pfile}: repo {rname}: unknown remote {spec.get('remote')!r}")
-                    ws.repos.append(Repo(ws, pfile.parent.name, rname, spec["remote"], spec["path"],
-                                         spec.get("query") or {},
-                                         watch=bool(spec.get("watch") or pcfg.get("watch"))))
+                    ws.repos.append(
+                        Repo(
+                            ws,
+                            pfile.parent.name,
+                            rname,
+                            spec["remote"],
+                            spec["path"],
+                            spec.get("query") or {},
+                            watch=bool(spec.get("watch") or pcfg.get("watch")),
+                        )
+                    )
             self.workspaces[ws.name] = ws
         self.state.setdefault("catchall", {})  # remote -> project paths with inbox finds stored locally
         self.retired: list[tuple[Workspace, str, str]] = []  # catch-all paths that are mirrored now
         for k, rc in self.remotes.items():
             iw = (rc or {}).get("inbox_workspace")
             if iw is not None and iw not in self.workspaces:
-                raise UserError(f"{CONFIG}: remote {k}: inbox_workspace {iw!r} is not a workspace "
-                                f"(have: {', '.join(self.workspaces)})")
+                raise UserError(
+                    f"{CONFIG}: remote {k}: inbox_workspace {iw!r} is not a workspace "
+                    f"(have: {', '.join(self.workspaces)})"
+                )
             if iw is not None:
                 mirrored = {r.path for w in self.workspaces.values() for r in w.repos if r.remote == k}
                 for path in self.state["catchall"].get(k, []):
@@ -375,6 +402,7 @@ def find_root() -> Path:
 
 # --------------------------------------------------------------------------- GitLab client
 
+
 class GitLab:
     def __init__(self, name: str, cfg: dict):
         self.name = name
@@ -407,8 +435,7 @@ class GitLab:
             raise ApiError(f"{self.name}: read-only remote, refusing {method} {path}")
         url = f"{self.url}/api/v4{path}"
         try:
-            r = self.s.request(method, url, timeout=self.timeout,
-                               headers={"PRIVATE-TOKEN": self.token()}, **kw)
+            r = self.s.request(method, url, timeout=self.timeout, headers={"PRIVATE-TOKEN": self.token()}, **kw)
         except requests.RequestException as e:
             raise Unreachable(f"{self.name}: {e.__class__.__name__}: {e}") from None
         if r.status_code >= 400:
@@ -459,11 +486,17 @@ class GitLab:
             self.req("POST", f"{base}/reset_time_estimate")
 
     def notes(self, proj, iid):
-        out = self.pages(f"/projects/{self.pid(proj)}/issues/{iid}/notes",
-                         {"sort": "asc", "order_by": "created_at"})
-        return [{"id": n["id"], "author": (n.get("author") or {}).get("username", "?"),
-                 "created": n.get("created_at", ""), "body": norm_text(n.get("body"))}
-                for n in out if not n.get("system")]
+        out = self.pages(f"/projects/{self.pid(proj)}/issues/{iid}/notes", {"sort": "asc", "order_by": "created_at"})
+        return [
+            {
+                "id": n["id"],
+                "author": (n.get("author") or {}).get("username", "?"),
+                "created": n.get("created_at", ""),
+                "body": norm_text(n.get("body")),
+            }
+            for n in out
+            if not n.get("system")
+        ]
 
     def add_note(self, proj, iid, body):
         self.req("POST", f"/projects/{self.pid(proj)}/issues/{iid}/notes", json={"body": body})
@@ -483,8 +516,11 @@ class GitLab:
 
     def todos(self):
         """Pending to-dos that mention the user on an issue."""
-        return [t for t in self.pages("/todos", {"state": "pending"})
-                if t.get("target_type") == "Issue" and t.get("action_name") in ("mentioned", "directly_addressed")]
+        return [
+            t
+            for t in self.pages("/todos", {"state": "pending"})
+            if t.get("target_type") == "Issue" and t.get("action_name") in ("mentioned", "directly_addressed")
+        ]
 
     def boards(self, path):
         """Boards of a group, or of a project if `path` is not a group."""
@@ -497,6 +533,7 @@ class GitLab:
 
 
 # --------------------------------------------------------------------------- records
+
 
 def issue_ref(js: dict) -> tuple[str, int]:
     """(project path, iid) of an issue from a cross-project listing."""
@@ -548,7 +585,7 @@ def split_file(text: str):
         else:
             raise ValueError("front matter is not closed with ---")
     fm = yaml.safe_load(text[4:end]) or {}
-    body = text[end + 5:]
+    body = text[end + 5 :]
     return fm, body
 
 
@@ -590,7 +627,7 @@ def read_local(path: Path, ws: Workspace) -> Local:
             raise ValueError("title is empty")
         meta = {k: fm.get(k) for k in ("iid", "url", "author", "assignees", "milestone", "updated")}
         return Local(path, rec, meta, new, fm.get("conflict") or None)
-    except Exception as e:  # noqa: BLE001 - report and skip the file
+    except Exception as e:
         return Local(path, None, {}, "", None, f"{path.name}: {e}")
 
 
@@ -667,6 +704,7 @@ def has_markers(text: str) -> bool:
 
 # --------------------------------------------------------------------------- merge
 
+
 def merge3(b, l, r):
     if l == r or l == b:
         return r, False
@@ -688,8 +726,11 @@ def merge_text(b, l, r):
                 p = Path(td, name)
                 p.write_text(txt + "\n")
                 paths.append(str(p))
-            res = subprocess.run(["git", "merge-file", "-p", "-L", "local", "-L", "base", "-L", "remote", *paths],
-                                 capture_output=True, text=True)
+            res = subprocess.run(
+                ["git", "merge-file", "-p", "-L", "local", "-L", "base", "-L", "remote", *paths],
+                capture_output=True,
+                text=True,
+            )
             if res.returncode >= 0:
                 return norm_text(res.stdout), res.returncode > 0
     return f"<<<<<<< local\n{l}\n=======\n{r}\n>>>>>>> remote", True
@@ -712,6 +753,7 @@ def merge(b: dict, l: dict, r: dict):
 
 
 # --------------------------------------------------------------------------- push
+
 
 def push_payload(merged: dict, remote: dict, ws: Workspace):
     data: dict = {}
@@ -751,6 +793,7 @@ def describe_payload(data: dict, est: bool, merged: dict) -> str:
 
 
 # --------------------------------------------------------------------------- sync
+
 
 class Report:
     def __init__(self):
@@ -792,8 +835,10 @@ class LabelGate:
                 gl.labels_unreadable = True
                 rep.add(f"remote {gl.name}", "can't read labels (token needs Label: Read); new labels not checked")
             elif e.status == 404:
-                rep.add(repo.key, f"can't read labels: {repo.path} not found, or the token can't see it; "
-                                  "new labels not checked")
+                rep.add(
+                    repo.key,
+                    f"can't read labels: {repo.path} not found, or the token can't see it; new labels not checked",
+                )
             else:
                 rep.add(repo.key, f"can't read labels ({e}); new labels not checked")
 
@@ -825,8 +870,11 @@ class LabelGate:
                 self.known.add(n)
                 self.rep.add(key, f"created group label {n} in {group}")
             return True
-        self.rep.add(key, f"{what}: ✗ label {lst} doesn't exist in {path} or its groups; nothing pushed. "
-                          "Create it in GitLab, fix the tag, or sync with --project-labels / --group-labels")
+        self.rep.add(
+            key,
+            f"{what}: ✗ label {lst} doesn't exist in {path} or its groups; nothing pushed. "
+            "Create it in GitLab, fix the tag, or sync with --project-labels / --group-labels",
+        )
         return False
 
 
@@ -882,15 +930,28 @@ class Triggers:
                     why.append("mentioned you")
             if new:
                 why.append("new comment")
-        self.seen[str(iid)] = {"note": max([n.get("id") or 0 for n in notes], default=0),
-                               "assignees": assignees, "mention": desc_mention}
+        self.seen[str(iid)] = {
+            "note": max([n.get("id") or 0 for n in notes], default=0),
+            "assignees": assignees,
+            "mention": desc_mention,
+        }
         for w in why:
             self.events.append(InboxEvent(self.repo.remote, self.repo.path, iid, w, first))
 
 
-def sync_repo(root: Root, gl: GitLab, repo: Repo, push: bool, dry: bool, rep: Report, renames: dict,
-              held: frozenset = frozenset(), policy: str = "refuse", events: list | None = None,
-              listing: dict | None = None):
+def sync_repo(
+    root: Root,
+    gl: GitLab,
+    repo: Repo,
+    push: bool,
+    dry: bool,
+    rep: Report,
+    renames: dict,
+    held: frozenset = frozenset(),
+    policy: str = "refuse",
+    events: list | None = None,
+    listing: dict | None = None,
+):
     ws = repo.ws
     gate = LabelGate(gl, repo, policy, rep, dry, push)
     st = root.state["repos"].setdefault(repo.key, {})
@@ -925,7 +986,7 @@ def sync_repo(root: Root, gl: GitLab, repo: Repo, push: bool, dry: bool, rep: Re
             fetched[js["iid"]] = js
         # Closed issues: the closed_days window, re-listed every time (a new comment doesn't change
         # updated_at, only user_notes_count), widened to the last sync if that's older.
-        since = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=ws.closed_days)).isoformat()
+        since = (dt.datetime.now(dt.UTC) - dt.timedelta(days=ws.closed_days)).isoformat()
         if last and last < since:
             since = last
         for js in gl.issues(repo.path, state="closed", updated_after=since, **repo.query):
@@ -964,8 +1025,19 @@ def sync_repo(root: Root, gl: GitLab, repo: Repo, push: bool, dry: bool, rep: Re
         st["inbox_flood"] = False  # a full pass: the flood is over
 
 
-def inbox_server(root: Root, gl: GitLab, rname: str, push: bool, dry: bool, rep: Report, renames: dict,
-                 held: frozenset, policy: str, events: list, synced: frozenset = frozenset()):
+def inbox_server(
+    root: Root,
+    gl: GitLab,
+    rname: str,
+    push: bool,
+    dry: bool,
+    rep: Report,
+    renames: dict,
+    held: frozenset,
+    policy: str,
+    events: list,
+    synced: frozenset = frozenset(),
+):
     """Server-wide inbox queries of one remote (assigned: server, watch_groups, mentions: server).
     Finds in repos that aren't mirrored are synced into catch-all repos of inbox_workspace."""
     rc = root.remotes[rname] or {}
@@ -1023,8 +1095,9 @@ def inbox_server(root: Root, gl: GitLab, rname: str, push: bool, dry: bool, rep:
         prev = (rs.get("groups") or {}).get(g)
         for js in lst:
             hits[issue_ref(js)] = js
-            if prev is None or (js["references"]["full"] not in prev
-                                and (js.get("author") or {}).get("username") != me):
+            if prev is None or (
+                js["references"]["full"] not in prev and (js.get("author") or {}).get("username") != me
+            ):
                 found(js, "new issue", prev is None)
         new_rs["groups"][g] = [js["references"]["full"] for js in lst if delivered(js)]
     if ib.get("mentions") == "server":
@@ -1094,11 +1167,15 @@ def retire_catchall(root: Root, rep: Report, renames: dict, dry: bool, remotes: 
                 kept.append(L.path.name)
         where = old.key
         if kept:
-            rep.add(where, f"{path} is mirrored now as {mrepo.key}; kept {', '.join(sorted(kept))} here "
-                           "(local changes, or not found there): move what you need over, then delete this folder")
+            rep.add(
+                where,
+                f"{path} is mirrored now as {mrepo.key}; kept {', '.join(sorted(kept))} here "
+                "(local changes, or not found there): move what you need over, then delete this folder",
+            )
             continue
-        rep.add(where, f"{path} is mirrored now as {mrepo.key}; {'would move' if dry else 'moved'} "
-                       "its inbox copies there")
+        rep.add(
+            where, f"{path} is mirrored now as {mrepo.key}; {'would move' if dry else 'moved'} its inbox copies there"
+        )
         if not dry:
             shutil.rmtree(old.dir, ignore_errors=True)
             shutil.rmtree(root.base_dir(old), ignore_errors=True)
@@ -1106,15 +1183,19 @@ def retire_catchall(root: Root, rep: Report, renames: dict, dry: bool, remotes: 
             root.state["bubbles"] = [renames.get(k, k) for k in root.state["bubbles"]]
 
 
-def sync_issue(root, gl, repo, js, L: Local | None, B: dict | None, push, dry, rep, gate: LabelGate,
-               trig: Triggers | None = None):
+def sync_issue(
+    root, gl, repo, js, L: Local | None, B: dict | None, push, dry, rep, gate: LabelGate, trig: Triggers | None = None
+):
     ws = repo.ws
     R = from_remote(js, ws)
     iid = R["meta"]["iid"]
     where = repo.key
     # a new comment does not change updated_at on gitlab.com, so compare the count too
-    if (B and B["meta"].get("updated") == R["meta"]["updated"]
-            and B["meta"].get("notes_count") == R["meta"]["notes_count"]):
+    if (
+        B
+        and B["meta"].get("updated") == R["meta"]["updated"]
+        and B["meta"].get("notes_count") == R["meta"]["notes_count"]
+    ):
         notes = B.get("notes", [])
     else:
         notes = gl.notes(repo.path, iid)
@@ -1125,8 +1206,11 @@ def sync_issue(root, gl, repo, js, L: Local | None, B: dict | None, push, dry, r
     new_notes = f"{n_new} new comment{'s' if n_new != 1 else ''}" if n_new > 0 else ""
     several = [l for l in R["meta"]["labels_raw"] if l in ws.columns.labels]
     if len(several) > 1:
-        rep.add(where, f"#{iid}: has {len(several)} board labels ({', '.join(several)}); treated as "
-                       f"“{R['column']}”, the others go when you next change its column")
+        rep.add(
+            where,
+            f"#{iid}: has {len(several)} board labels ({', '.join(several)}); treated as "
+            f"“{R['column']}”, the others go when you next change its column",
+        )
 
     if L is None:
         if dry:
@@ -1180,7 +1264,10 @@ def sync_issue(root, gl, repo, js, L: Local | None, B: dict | None, push, dry, r
         save_base(root, repo, R, notes)
         rep.add(where, f"#{iid}: ↑ {what}")
         if remote_changed or new_notes:
-            rep.add(where, f"#{iid}: ↓ merged remote change in {', '.join(remote_changed + [new_notes] if new_notes else remote_changed)}")
+            rep.add(
+                where,
+                f"#{iid}: ↓ merged remote change in {', '.join(remote_changed + [new_notes] if new_notes else remote_changed)}",
+            )
         return
 
     down = remote_changed + ([new_notes] if new_notes else [])
@@ -1248,13 +1335,23 @@ def parse_line(s: str):
         struck, rest = True, rest[:-2]
     elif m.group(3) and "~~" in rest:
         i = rest.rindex("~~")
-        rest = rest[:i] + rest[i + 2:]
+        rest = rest[:i] + rest[i + 2 :]
     words = rest.split()
     meta = []
     while words and META_RE.match(words[-1]):
         meta.insert(0, words.pop())
-    out = {"indent": m.group(1), "mark": m.group(2), "link": m.group(5), "title": " ".join(words), "struck": struck,
-           "tags": [], "priority": 0, "due": None, "est": None, "bubble": bubble}
+    out = {
+        "indent": m.group(1),
+        "mark": m.group(2),
+        "link": m.group(5),
+        "title": " ".join(words),
+        "struck": struck,
+        "tags": [],
+        "priority": 0,
+        "due": None,
+        "est": None,
+        "bubble": bubble,
+    }
     for t in meta:
         if t.startswith("#"):
             out["tags"].append(t[1:])
@@ -1283,8 +1380,7 @@ def collect(root: Root, ws: Workspace) -> dict[str, Item]:
         by_iid, new, _ = load_locals(repo)
         for L in [*by_iid.values(), *new]:
             k = root.key(L.path)
-            items[k] = Item(k, L.path, repo, L.rec, L.meta,
-                            bool(L.conflict) or has_markers(L.rec["description"]))
+            items[k] = Item(k, L.path, repo, L.rec, L.meta, bool(L.conflict) or has_markers(L.rec["description"]))
     return items
 
 
@@ -1317,9 +1413,16 @@ def resolve_link(root: Root, base: Path, link: str, items: dict[str, Item]) -> t
 
 def line_attrs(it: Item) -> dict:
     r = it.rec
-    return {"title": r["title"], "column": r["column"], "closed": r["closed"], "tags": r["tags"],
-            "priority": r["priority"], "due": r["due"], "est": fmt_dur(r["estimate"]),
-            "mark": it.repo.ws.marks.mark_of(r["column"])}
+    return {
+        "title": r["title"],
+        "column": r["column"],
+        "closed": r["closed"],
+        "tags": r["tags"],
+        "priority": r["priority"],
+        "due": r["due"],
+        "est": fmt_dur(r["estimate"]),
+        "mark": it.repo.ws.marks.mark_of(r["column"]),
+    }
 
 
 def render_line(it: Item, start: Path, indent="") -> str:
@@ -1389,7 +1492,7 @@ def clear_bubbles(root: Root, items: dict):
 @dataclass
 class InboxEvent:
     remote: str
-    path: str   # GitLab project path
+    path: str  # GitLab project path
     iid: int
     reason: str  # "assigned to you", "new issue", "new comment", "mentioned you"
     first: bool  # found by a first run: goes under "## New import"
@@ -1424,8 +1527,10 @@ def apply_inbox(root: Root, events: list[InboxEvent], rep: Report, dry: bool):
     items = all_items(root)
     by_key: dict[str, list[InboxEvent]] = {}
     for ev in events:
-        repo = next((r for ws in root.workspaces.values() for r in ws.repos
-                     if r.remote == ev.remote and r.path == ev.path), None)
+        repo = next(
+            (r for ws in root.workspaces.values() for r in ws.repos if r.remote == ev.remote and r.path == ev.path),
+            None,
+        )
         f = next(repo.dir.glob(f"{ev.iid}-*.md"), None) if repo and repo.dir.exists() else None
         if f is None or root.key(f) not in items:
             continue  # not downloaded (dry run, or its repo wasn't synced)
@@ -1546,8 +1651,11 @@ def ingest(root: Root, rep: Report, write=True) -> set[str]:
         where, up, it = props[0]
         if len({json.dumps(u, sort_keys=True) for _, u, _ in props}) > 1:
             held.add(key)
-            rep.add(where, f"{key}: edited differently in {', '.join(sorted({w for w, _, _ in props}))}; "
-                           "nothing applied, make the copies agree")
+            rep.add(
+                where,
+                f"{key}: edited differently in {', '.join(sorted({w for w, _, _ in props}))}; "
+                "nothing applied, make the copies agree",
+            )
             continue
         if write:
             update_frontmatter(it.path, up)
@@ -1560,7 +1668,7 @@ def ingest(root: Root, rep: Report, write=True) -> set[str]:
 def regen(root: Root, ws: Workspace, renames: dict | None = None, held: frozenset = frozenset()):
     renames = renames or {}
     items = collect(root, ws)
-    cutoff = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=ws.closed_days)).isoformat()
+    cutoff = (dt.datetime.now(dt.UTC) - dt.timedelta(days=ws.closed_days)).isoformat()
 
     def recent(it):
         u = it.meta.get("updated")
@@ -1593,13 +1701,20 @@ def regen(root: Root, ws: Workspace, renames: dict | None = None, held: frozense
                 if k in held_here:
                     target = (rendered.get(k) or {}).get("column") or items[k].rec["column"]
                     entries.setdefault(target, []).append((k, ln))
-    out = [f"# {ws.name} board", "",
-           "<!-- Generated by iss. Edit lines in place: move a line under another heading or change [ ]/[x]/... to",
-           "     change its column, cross it out (~~...~~) to close it, edit #tags, !/!!/!!!, [YYYY-MM-DD], est:2h",
-           "     or the title. Order inside a column is kept. -->", ""]
+    out = [
+        f"# {ws.name} board",
+        "",
+        "<!-- Generated by iss. Edit lines in place: move a line under another heading or change [ ]/[x]/... to",
+        "     change its column, cross it out (~~...~~) to close it, edit #tags, !/!!/!!!, [YYYY-MM-DD], est:2h",
+        "     or the title. Order inside a column is kept. -->",
+        "",
+    ]
     for cname in ws.columns.names:
-        members = {k: it for k, it in items.items() if k not in held_here
-                   and it.rec["column"] == cname and (not it.rec["closed"] or recent(it))}
+        members = {
+            k: it
+            for k, it in items.items()
+            if k not in held_here and it.rec["column"] == cname and (not it.rec["closed"] or recent(it))
+        }
         lines, placed = [], set()
         for k, ln in entries.get(cname, []):
             if k in held_here:
@@ -1607,8 +1722,12 @@ def regen(root: Root, ws: Workspace, renames: dict | None = None, held: frozense
             elif k in members:
                 lines.append(render_line(items[k], ws.dir))
                 placed.add(k)
-        lines += [render_line(it, ws.dir) for it in sorted((it for k, it in members.items() if k not in placed),
-                                                          key=lambda it: (it.rec["closed"], *sort_key(it)))]
+        lines += [
+            render_line(it, ws.dir)
+            for it in sorted(
+                (it for k, it in members.items() if k not in placed), key=lambda it: (it.rec["closed"], *sort_key(it))
+            )
+        ]
         out.append(f"## {cname}")
         out.append("")
         out += lines
@@ -1625,8 +1744,9 @@ def regen(root: Root, ws: Workspace, renames: dict | None = None, held: frozense
             ri = [it for it in pitems if it.repo is repo]
             out += [f"## {repo.name} · `{repo.ref}`", ""]
             pos = {n: i for i, n in enumerate(ws.columns.names)}
-            open_ = sorted((it for it in ri if not it.rec["closed"]),
-                           key=lambda it: (pos[it.rec["column"]], *sort_key(it)))
+            open_ = sorted(
+                (it for it in ri if not it.rec["closed"]), key=lambda it: (pos[it.rec["column"]], *sort_key(it))
+            )
             out += [render_line(it, pdir) for it in open_] or ["_no open issues_"]
             closed = [it for it in ri if it.rec["closed"] and recent(it)]
             if closed:
@@ -1642,8 +1762,10 @@ def regen(root: Root, ws: Workspace, renames: dict | None = None, held: frozense
         if tags:
             out += ["## by tag", ""]
             for t in sorted(tags):
-                refs = ", ".join(f"[{it.repo.name}#{it.meta.get('iid') or 'new'}]({rel(it.path, pdir)})"
-                                 for it in sorted(tags[t], key=sort_key))
+                refs = ", ".join(
+                    f"[{it.repo.name}#{it.meta.get('iid') or 'new'}]({rel(it.path, pdir)})"
+                    for it in sorted(tags[t], key=sort_key)
+                )
                 out.append(f"- #{tagify(t)}: {refs}")
             out.append("")
         write_if_changed(pdir / "INDEX.md", "\n".join(out).rstrip() + "\n")
@@ -1660,9 +1782,11 @@ def regen(root: Root, ws: Workspace, renames: dict | None = None, held: frozense
 
 # --------------------------------------------------------------------------- git
 
-TODO_HEADER = ("# TODO\n\n<!-- Your list across all workspaces: headings, order and your own lines are yours. "
-               "Copy issue lines here from any BOARD.md or INDEX.md; iss keeps them up to date and syncs "
-               "edits to them. -->\n\n")
+TODO_HEADER = (
+    "# TODO\n\n<!-- Your list across all workspaces: headings, order and your own lines are yours. "
+    "Copy issue lines here from any BOARD.md or INDEX.md; iss keeps them up to date and syncs "
+    "edits to them. -->\n\n"
+)
 
 
 def regen_todo(root: Root, renames: dict | None = None, held: frozenset = frozenset()):
@@ -1701,8 +1825,10 @@ def warn_unknown_tags(root: Root, rep: Report, wss: list):
             for L in [*by_iid.values(), *new]:
                 for t in L.rec["tags"]:
                     if t not in cached:
-                        rep.add(repo.key, f"{root.key(L.path)}: #{tagify(t)} isn't a label in {repo.path} yet "
-                                          "(as of the last sync)")
+                        rep.add(
+                            repo.key,
+                            f"{root.key(L.path)}: #{tagify(t)} isn't a label in {repo.path} yet (as of the last sync)",
+                        )
 
 
 def refresh_lists(root: Root, renames: dict | None = None, held: frozenset = frozenset()):
@@ -1721,12 +1847,16 @@ def git_commit(root: Root, msg: str):
     git(root, "add", "-A")
     if git(root, "diff", "--cached", "--quiet", check=False).returncode == 0:
         return
-    ident = [] if git(root, "config", "user.name", check=False).stdout.strip() else \
-        ["-c", "user.name=iss", "-c", "user.email=iss@localhost"]
+    ident = (
+        []
+        if git(root, "config", "user.name", check=False).stdout.strip()
+        else ["-c", "user.name=iss", "-c", "user.email=iss@localhost"]
+    )
     git(root, *ident, "commit", "-q", "-m", msg)
 
 
 # --------------------------------------------------------------------------- commands
+
 
 def cmd_sync(args, push: bool):
     root = Root(find_root())
@@ -1744,8 +1874,7 @@ def cmd_sync(args, push: bool):
         for repo in ws.repos:
             if not repo.catchall:  # synced by inbox_server, finds only
                 by_remote.setdefault(repo.remote, []).append(repo)
-    server_inbox = {k for k, rc in root.remotes.items()
-                    if (rc or {}).get("inbox_workspace") in {w.name for w in wss}}
+    server_inbox = {k for k, rc in root.remotes.items() if (rc or {}).get("inbox_workspace") in {w.name for w in wss}}
     for k in sorted(server_inbox):
         by_remote.setdefault(k, [])
     for rname, repos in by_remote.items():
@@ -1765,8 +1894,18 @@ def cmd_sync(args, push: bool):
         for repo in repos:
             try:
                 policy = getattr(args, "new_labels", None) or root.remotes[rname].get("new_labels", "refuse")
-                sync_repo(root, gl, repo, push and not gl.readonly, args.dry_run, rep, renames, frozenset(held),
-                          policy, events)
+                sync_repo(
+                    root,
+                    gl,
+                    repo,
+                    push and not gl.readonly,
+                    args.dry_run,
+                    rep,
+                    renames,
+                    frozenset(held),
+                    policy,
+                    events,
+                )
                 synced.add(repo.path)
             except Unreachable as e:
                 rep.add(f"remote {rname}", f"✗ connection lost, stopping this remote: {e}")
@@ -1777,13 +1916,22 @@ def cmd_sync(args, push: bool):
             if rname in server_inbox:
                 policy = getattr(args, "new_labels", None) or root.remotes[rname].get("new_labels", "refuse")
                 try:
-                    inbox_server(root, gl, rname, push and not gl.readonly, args.dry_run, rep, renames,
-                                 frozenset(held), policy, events,
-                                 frozenset(r.path for r in repos if r.path in synced))
+                    inbox_server(
+                        root,
+                        gl,
+                        rname,
+                        push and not gl.readonly,
+                        args.dry_run,
+                        rep,
+                        renames,
+                        frozenset(held),
+                        policy,
+                        events,
+                        frozenset(r.path for r in repos if r.path in synced),
+                    )
                 except Unreachable as e:
                     rep.add(f"remote {rname}", f"✗ connection lost during inbox queries: {e}")
-    retire_catchall(root, rep, renames, args.dry_run,
-                    {k for k in by_remote if not args.remote or k in args.remote})
+    retire_catchall(root, rep, renames, args.dry_run, {k for k in by_remote if not args.remote or k in args.remote})
     if renames and not args.dry_run:
         regen_todo(root, renames, frozenset(held))  # so the inbox sees moved issues as listed
     apply_inbox(root, events, rep, args.dry_run)
@@ -1812,8 +1960,10 @@ def cmd_status(args):
                     continue
                 ch = changed_fields(L.rec, bases.get(iid))
                 if ch:
-                    detail = ", ".join(f"{f}: {bases.get(iid, {}).get(f)!r} → {L.rec[f]!r}"
-                                       if f != "description" else "description" for f in ch)
+                    detail = ", ".join(
+                        f"{f}: {bases.get(iid, {}).get(f)!r} → {L.rec[f]!r}" if f != "description" else "description"
+                        for f in ch
+                    )
                     rep.add(repo.key, f"#{iid}: modified ({detail})")
                 if L.new_comment:
                     rep.add(repo.key, f"#{iid}: comment waiting to be posted")
@@ -1869,8 +2019,16 @@ def cmd_new(args):
             est = parse_dur(w[4:])
         else:
             title.append(w)
-    rec = {"title": " ".join(title), "description": args.body or "", "column": column, "closed": False, "tags": sorted(tags),
-           "priority": pr, "due": due, "estimate": est or 0}
+    rec = {
+        "title": " ".join(title),
+        "description": args.body or "",
+        "column": column,
+        "closed": False,
+        "tags": sorted(tags),
+        "priority": pr,
+        "due": due,
+        "estimate": est or 0,
+    }
     path = repo.dir / f"new-{slug(rec['title'])}.md"
     n = 2
     while path.exists():
@@ -2068,23 +2226,37 @@ def main(argv=None):
     p.set_defaults(fn=cmd_labels)
     p = sub.add_parser("check", help="which GitLab servers are reachable right now")
     p.set_defaults(fn=cmd_check)
-    for name, fn, hlp in (("status", cmd_status, "offline: what changed locally, conflicts, pending comments"),
-                          ("board", cmd_board, "offline: apply list edits, refresh BOARD/TODO/INDEX for all workspaces")):
+    for name, fn, hlp in (
+        ("status", cmd_status, "offline: what changed locally, conflicts, pending comments"),
+        ("board", cmd_board, "offline: apply list edits, refresh BOARD/TODO/INDEX for all workspaces"),
+    ):
         p = sub.add_parser(name, help=hlp)
         p.add_argument("workspace", nargs="*")
         p.set_defaults(fn=fn)
-    for name, push, hlp in (("pull", False, "fetch and merge remote changes; never writes to GitLab"),
-                            ("sync", True, "pull, then push local changes, comments and new issues")):
+    for name, push, hlp in (
+        ("pull", False, "fetch and merge remote changes; never writes to GitLab"),
+        ("sync", True, "pull, then push local changes, comments and new issues"),
+    ):
         p = sub.add_parser(name, help=hlp)
         p.add_argument("workspace", nargs="*")
         p.add_argument("-r", "--remote", action="append", help="only this remote (repeatable)")
         p.add_argument("-n", "--dry-run", action="store_true", help="show what would happen, change nothing")
         if push:
             g = p.add_mutually_exclusive_group()
-            g.add_argument("--project-labels", dest="new_labels", action="store_const", const="project",
-                           help="let GitLab create unknown labels in the project")
-            g.add_argument("--group-labels", dest="new_labels", action="store_const", const="group",
-                           help="create unknown labels in the repo's group first")
+            g.add_argument(
+                "--project-labels",
+                dest="new_labels",
+                action="store_const",
+                const="project",
+                help="let GitLab create unknown labels in the project",
+            )
+            g.add_argument(
+                "--group-labels",
+                dest="new_labels",
+                action="store_const",
+                const="group",
+                help="create unknown labels in the repo's group first",
+            )
         p.set_defaults(fn=lambda a, push=push: cmd_sync(a, push), new_labels=None)
     p = sub.add_parser("new", help='new local issue: iss new work/proj/repo "Title #tag !! [2026-12-20] est:2h"')
     p.add_argument("where")

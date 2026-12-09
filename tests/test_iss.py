@@ -1,11 +1,7 @@
-import shutil
-import os
 import re
-import sys
-from pathlib import Path
+import shutil
 
 import pytest
-
 from fake_gitlab import FakeGitLab
 
 from iss import core as iss
@@ -58,7 +54,9 @@ def test_full_flow(env, capsys):
     text = f1.read_text()
     assert "column: doing" in text and "closed: false" in text and "tags: [backend]" in text
     board = (root / "work" / "BOARD.md").read_text()
-    assert re.search(r"## doing\n\n- \[/\] \[api#1\]\(example/api/1-fix-login-timeout\.md\) Fix login timeout #doing #backend", board)
+    assert re.search(
+        r"## doing\n\n- \[/\] \[api#1\]\(example/api/1-fix-login-timeout\.md\) Fix login timeout #doing #backend", board
+    )
     assert "[infra#1](example/infra/1-rotate-certs.md) Rotate certs #backlog !!! [2026-12-20] est:2h" in board
     assert "- [ ] ~~[api#2](example/api/2-old-thing.md) Old thing #todo~~" in board  # recently closed
     assert (root / "work" / "example" / "INDEX.md").exists()
@@ -140,9 +138,13 @@ def test_board_and_todo_edits(env, capsys):
     # TODO: tick off Three, rename it, keep it in my own section
     three = next(l for l in board.splitlines() if "Three" in l)
     (root / "TODO.md").write_text(
-        "# my list\n\n## this week\n" + three.replace("] [api#3]", "] ~~[api#3]").replace("Three", "Three renamed")
-        .replace("](example/", "](work/example/") + "~~" +
-        "\n- [ ] personal note, untouched\n")
+        "# my list\n\n## this week\n"
+        + three.replace("] [api#3]", "] ~~[api#3]")
+        .replace("Three", "Three renamed")
+        .replace("](example/", "](work/example/")
+        + "~~"
+        + "\n- [ ] personal note, untouched\n"
+    )
     run("sync", "-r", "a")
     i1, i2, i3 = (a.issue("group/api", n) for n in (1, 2, 3))
     assert "status::doing" in i1["labels"] and "status::todo" not in i1["labels"]
@@ -232,12 +234,21 @@ def test_boards_command_and_custom_labels(env, capsys):
     lst = lambda name, pos: {"id": pos, "label": {"name": name}, "position": pos}
     a.boards[("groups", "group")] = [
         {"id": 1, "name": "Development", "hide_backlog_list": False, "lists": [lst("In Progress", 1), lst("To Do", 0)]},
-        {"id": 2, "name": "QA", "hide_backlog_list": True, "labels": [{"name": "qa"}],
-         "lists": [lst("QA::Testing", 0), lst("QA::Tested", 1), {"id": 9, "assignee": {"username": "x"}, "position": 2}]},
+        {
+            "id": 2,
+            "name": "QA",
+            "hide_backlog_list": True,
+            "labels": [{"name": "qa"}],
+            "lists": [
+                lst("QA::Testing", 0),
+                lst("QA::Tested", 1),
+                {"id": 9, "assignee": {"username": "x"}, "position": 2},
+            ],
+        },
     ]
     run("boards", "group", "-r", "a")
     out = capsys.readouterr().out
-    assert 'board “Development”' in out and '  to_do: "To Do"' in out
+    assert "board “Development”" in out and '  to_do: "To Do"' in out
     assert out.index("to_do") < out.index("in_progress")  # board order
     assert "columns:\n  open: null" in out and "default_column: open" in out
     assert '  testing: "QA::Testing"' in out and "scope (premium): labels: qa" in out
@@ -249,7 +260,8 @@ def test_boards_command_and_custom_labels(env, capsys):
 
     # use the Development board as the flow (plain labels, Open = no label)
     (root / "work" / "workspace.yaml").write_text(
-        'columns: {open: null, to_do: "To Do", in_progress: "In Progress"}\ndefault_column: open\n')
+        'columns: {open: null, to_do: "To Do", in_progress: "In Progress"}\ndefault_column: open\n'
+    )
     cfg = root / "iss.yaml"
     cfg.write_text(cfg.read_text() + 'marks: {" ": [open, to_do], "/": [in_progress], "x": [done]}\n')
     a.add_issue("group/api", "Both lists", "", ["To Do", "In Progress"])  # free tier allows this
@@ -284,7 +296,7 @@ def test_readonly_remote_never_writes(env, capsys):
     assert "read-only" in out
     assert a.issue("group/api", 1)["title"] == "Thing"
     assert len(a.project("group/api")["issues"]) == 1
-    assert "Changed" in f.read_text()          # local edit kept, not lost
+    assert "Changed" in f.read_text()  # local edit kept, not lost
     with pytest.raises(iss.ApiError, match="read-only"):
         iss.GitLab("a", {"url": a.url, "token": "x", "readonly": True}).req("PUT", "/x")
 
@@ -345,7 +357,7 @@ def test_dry_run_leaves_files_untouched_but_shows_list_edits(env, capsys):
 def test_bad_token_is_not_called_unreachable(env, capsys):
     root, a, b = env
     cfg = root / "iss.yaml"
-    cfg.write_text(cfg.read_text().replace('token_env: TOK, timeout: 3}\n  b:', 'token: wrong, timeout: 3}\n  b:', 1))
+    cfg.write_text(cfg.read_text().replace("token_env: TOK, timeout: 3}\n  b:", "token: wrong, timeout: 3}\n  b:", 1))
     run("pull")
     out = capsys.readouterr().out
     assert "remote a\n  ✗ skipped, token or access problem" in out
@@ -398,12 +410,17 @@ def test_partial_strike_is_not_closed():
 def test_mark_without_column_is_refused_other_edits_apply(env, capsys):
     root, a, b = env
     (root / "work" / "workspace.yaml").write_text(
-        'columns: {backlog: "status::backlog", doing: "status::doing", done: "status::done"}\n')
+        'columns: {backlog: "status::backlog", doing: "status::doing", done: "status::done"}\n'
+    )
     a.add_issue("group/api", "Thing")
     run("pull", "-r", "a")
     board = root / "work" / "BOARD.md"
-    board.write_text(board.read_text().replace("- [ ] [api#1](example/api/1-thing.md) Thing #backlog",
-                                               "- [h] [api#1](example/api/1-thing.md) Thing #backlog !!"))
+    board.write_text(
+        board.read_text().replace(
+            "- [ ] [api#1](example/api/1-thing.md) Thing #backlog",
+            "- [h] [api#1](example/api/1-thing.md) Thing #backlog !!",
+        )
+    )
     run("sync", "-r", "a")
     out = capsys.readouterr().out
     assert "no column for [h]" in out
@@ -441,8 +458,11 @@ def test_strike_over_title_only_does_not_mangle_title(env, capsys):
     a.add_issue("group/api", "Thing", labels=["status::todo"])
     run("pull", "-r", "a")
     board = root / "work" / "BOARD.md"
-    board.write_text(board.read_text().replace("- [ ] [api#1](example/api/1-thing.md) Thing #todo",
-                                               "- [ ] ~~[api#1](example/api/1-thing.md) Thing~~ #todo"))
+    board.write_text(
+        board.read_text().replace(
+            "- [ ] [api#1](example/api/1-thing.md) Thing #todo", "- [ ] ~~[api#1](example/api/1-thing.md) Thing~~ #todo"
+        )
+    )
     run("sync", "-r", "a")
     i = a.issue("group/api", 1)
     assert i["title"] == "Thing" and i["state"] == "opened"
@@ -451,8 +471,14 @@ def test_strike_over_title_only_does_not_mangle_title(env, capsys):
 def test_boards_runs_even_with_old_flow_config(env, capsys):
     root, a, b = env
     (root / "work" / "workspace.yaml").write_text("flow:\n  - {name: open, label: null}\n")
-    a.boards[("groups", "group")] = [{"id": 1, "name": "Dev", "hide_backlog_list": False,
-                                      "lists": [{"id": 1, "label": {"name": "To Do"}, "position": 0}]}]
+    a.boards[("groups", "group")] = [
+        {
+            "id": 1,
+            "name": "Dev",
+            "hide_backlog_list": False,
+            "lists": [{"id": 1, "label": {"name": "To Do"}, "position": 0}],
+        }
+    ]
     run("boards", "group", "-r", "a")
     assert '  to_do: "To Do"' in capsys.readouterr().out
 
@@ -489,7 +515,8 @@ def test_global_todo_spans_workspaces(env, capsys):
     (root / "TODO.md").write_text(
         "# mine\n\n## today\n- [ ] send minutes ! [2026-12-09] #meeting\n"
         "- [x] [api#1](work/example/api/1-api-thing.md) Api thing #todo\n"
-        "  - [ ] ~~[cli#1](lab/tools/cli/1-cli-thing.md) Cli thing #todo~~\n")
+        "  - [ ] ~~[cli#1](lab/tools/cli/1-cli-thing.md) Cli thing #todo~~\n"
+    )
     run("sync")
     assert a.issue("group/api", 1)["labels"] == ["status::done"]
     assert b.issue("ops/cli", 1)["state"] == "closed"
@@ -515,8 +542,10 @@ def test_plain_local_tasks_untouched(env, capsys):
     root, a, b = env
     a.add_issue("group/api", "Thing")
     run("pull", "-r", "a")
-    text = ("# mine\n\n## today\n- [ ] send minutes ! [2026-12-09] #meeting\n- [x] ~~dropped idea~~\n"
-            "  - [/] nested thing\n\nfree text with a [link](https://example.com)\n")
+    text = (
+        "# mine\n\n## today\n- [ ] send minutes ! [2026-12-09] #meeting\n- [x] ~~dropped idea~~\n"
+        "  - [/] nested thing\n\nfree text with a [link](https://example.com)\n"
+    )
     (root / "TODO.md").write_text(text)
     run("board")
     run("sync", "-r", "a")
@@ -575,8 +604,7 @@ def test_missing_link_reported_and_plain_md_links_untouched(env, capsys):
     a.add_issue("group/api", "Thing")
     run("pull", "-r", "a")
     (root / "notes.md").write_text("my notes\n")
-    text = ("- [ ] [x#9](nope/9-x.md) Gone\n- [ ] see [notes](notes.md)\n"
-            "- [ ] [notes](notes.md) read these\n")
+    text = "- [ ] [x#9](nope/9-x.md) Gone\n- [ ] see [notes](notes.md)\n- [ ] [notes](notes.md) read these\n"
     (root / "TODO.md").write_text(text)
     capsys.readouterr()
     run("board")
@@ -950,6 +978,7 @@ def test_refused_then_label_created_next_sync_pushes(env, capsys):
 
 # ----------------------------------------------------------------- phase 3: inbox
 
+
 def set_remote(root, name, extra):
     """Add YAML flow-map entries to a remote, e.g. set_remote(root, "a", 'username: me')."""
     cfg = root / "iss.yaml"
@@ -963,21 +992,29 @@ def set_remote(root, name, extra):
 def test_inbox_config_validation(env, capsys):
     root, a, b = env
     orig = (root / "iss.yaml").read_text()
-    for extra in ("inbox: {assigned: server}", "inbox: {assigned: server}, inbox_workspace: nope",
-                  "inbox: {assigned: all}, inbox_workspace: work", "watch_groups: [group]"):
+    for extra in (
+        "inbox: {assigned: server}",
+        "inbox: {assigned: server}, inbox_workspace: nope",
+        "inbox: {assigned: all}, inbox_workspace: work",
+        "watch_groups: [group]",
+    ):
         (root / "iss.yaml").write_text(orig)
         set_remote(root, "a", extra)
         assert iss.main(["status"]) == 2, extra
     (root / "iss.yaml").write_text(orig)
-    set_remote(root, "a", "inbox: {assigned: server, mentions: server}, inbox_workspace: work, "
-                          "watch_groups: [group], username: me")
+    set_remote(
+        root,
+        "a",
+        "inbox: {assigned: server, mentions: server}, inbox_workspace: work, watch_groups: [group], username: me",
+    )
     run("status")
 
 
 def test_watch_flags_parsed(env, capsys):
     root, a, b = env
     (root / "work" / "example" / "project.yaml").write_text(
-        "repos:\n  api: {remote: a, path: group/api, watch: true}\n  infra: b:ops/infra\n")
+        "repos:\n  api: {remote: a, path: group/api, watch: true}\n  infra: b:ops/infra\n"
+    )
     add_lab(root)
     (root / "lab" / "tools" / "project.yaml").write_text("watch: true\nrepos:\n  cli: b:ops/cli\n")
     r = iss.Root(root)
@@ -1048,8 +1085,12 @@ def test_inbox_appends_to_existing_section_end(env, capsys):
     (root / "TODO.md").write_text("# mine\n\n## inbox\n- [ ] old thing\n\n## later\n- [ ] x\n")
     inbox(root, ("a", "group/api", 1, "new issue", False), ("a", "group/api", 2, "new issue", False))
     t = todo_lines(root)
-    assert t[2:6] == ["## inbox", "- [ ] old thing", "- [ ] [api#1](work/example/api/1-one.md) One #backlog",
-                      "- [ ] [api#2](work/example/api/2-two.md) Two #backlog"]
+    assert t[2:6] == [
+        "## inbox",
+        "- [ ] old thing",
+        "- [ ] [api#1](work/example/api/1-one.md) One #backlog",
+        "- [ ] [api#2](work/example/api/2-two.md) Two #backlog",
+    ]
     assert t[6] == ""
 
 
@@ -1057,8 +1098,10 @@ def test_issue_in_todo_gets_bubble_not_second_line(env, capsys):
     root, a, b = env
     a.add_issue("group/api", "Thing")
     run("pull", "-r", "a")
-    (root / "TODO.md").write_text("# mine\n\n## a\n- [ ] [api#1](work/example/api/1-thing.md) Thing #backlog\n"
-                                  "## b\n- [ ] [api#1](work/example/api/1-thing.md) Thing #backlog\n")
+    (root / "TODO.md").write_text(
+        "# mine\n\n## a\n- [ ] [api#1](work/example/api/1-thing.md) Thing #backlog\n"
+        "## b\n- [ ] [api#1](work/example/api/1-thing.md) Thing #backlog\n"
+    )
     out = inbox(root, ("a", "group/api", 1, "new comment", False), ("a", "group/api", 1, "mentioned you", False))
     assert "💬 api#1" in out and "new comment, mentioned you" in out
     t = todo_lines(root)
@@ -1088,8 +1131,12 @@ def test_struck_line_with_bubble_still_closed_and_title_clean(env, capsys):
     (root / "TODO.md").write_text("- [ ] [api#1](work/example/api/1-thing.md) Thing #backlog\n")
     inbox(root, ("a", "group/api", 1, "new comment", False))
     todo = root / "TODO.md"
-    todo.write_text(todo.read_text().replace("- [ ] [api#1](work/example/api/1-thing.md) Thing #backlog",
-                                             "- [ ] ~~[api#1](work/example/api/1-thing.md) Thing #backlog~~"))
+    todo.write_text(
+        todo.read_text().replace(
+            "- [ ] [api#1](work/example/api/1-thing.md) Thing #backlog",
+            "- [ ] ~~[api#1](work/example/api/1-thing.md) Thing #backlog~~",
+        )
+    )
     run("sync", "-r", "a")
     i = a.issue("group/api", 1)
     assert i["state"] == "closed" and i["title"] == "Thing"
@@ -1111,7 +1158,8 @@ def test_first_run_goes_to_new_import(env, capsys):
 
 def watch_api(root):
     (root / "work" / "example" / "project.yaml").write_text(
-        "repos:\n  api: {remote: a, path: group/api, watch: true}\n  infra: b:ops/infra\n")
+        "repos:\n  api: {remote: a, path: group/api, watch: true}\n  infra: b:ops/infra\n"
+    )
 
 
 def section(root, heading):
@@ -1119,7 +1167,7 @@ def section(root, heading):
     if heading not in t:
         return []
     out = []
-    for l in t[t.index(heading) + 1:]:
+    for l in t[t.index(heading) + 1 :]:
         if l.startswith("## "):
             break
         if l.strip():
@@ -1258,7 +1306,9 @@ def test_assigned_server_downloads_unmirrored_to_catchall(env, capsys):
     out = capsys.readouterr().out
     f = next(catchall(root, "other/x").glob("1-*.md"))
     assert "Elsewhere" in f.read_text() and "+ x#1 (assigned to you)" in out
-    assert section(root, "## New import") == ["- [ ] [x#1](work/_assigned/a/other/x/1-elsewhere.md) Elsewhere #backlog #bug"]
+    assert section(root, "## New import") == [
+        "- [ ] [x#1](work/_assigned/a/other/x/1-elsewhere.md) Elsewhere #backlog #bug"
+    ]
     assert "Elsewhere" in (root / "work" / "BOARD.md").read_text()
     a.add_issue("other/x", "Second")
     a.assign("other/x", 2, "me")
@@ -1362,7 +1412,6 @@ def test_first_run_never_flags_listed_issues(env, capsys):
     assert "💬" not in (root / "TODO.md").read_text()
 
 
-
 def test_title_containing_bubble_is_not_changed(env, capsys):
     root, a, b = env
     a.add_issue("group/api", "Add 💬 reactions")
@@ -1378,7 +1427,8 @@ def test_catchall_repo_that_becomes_mirrored_leaves_one_copy(env, capsys):
     a.assign("other/x", 1, "me")
     run("sync", "-r", "a")
     (root / "work" / "example" / "project.yaml").write_text(
-        "repos:\n  api: a:group/api\n  infra: b:ops/infra\n  x: a:other/x\n")
+        "repos:\n  api: a:group/api\n  infra: b:ops/infra\n  x: a:other/x\n"
+    )
     run("sync", "-r", "a")
     files = sorted(str(p.relative_to(root)) for p in root.rglob("1-elsewhere.md"))
     assert len(files) == 1
@@ -1397,6 +1447,7 @@ def test_failed_sync_does_not_reflag_cleared_bubble(env, capsys, monkeypatch):
 
     def boom(self, *a_, **k):
         raise iss.ApiError("-> 403 forbidden", 403)
+
     monkeypatch.setattr(iss.GitLab, "update", boom)
     a.comment("group/api", 1, "hi")
     todo.write_text(todo.read_text().replace("Thing #backlog", "Thing changed #backlog"))
@@ -1420,6 +1471,7 @@ def test_first_run_failing_partway_does_not_reimport(env, capsys, monkeypatch):
             calls["n"] += 1
             raise iss.ApiError("-> 500", 500)
         return orig(self, proj, iid)
+
     monkeypatch.setattr(iss.GitLab, "notes", flaky)
     run("sync", "-r", "a")
     todo = root / "TODO.md"
