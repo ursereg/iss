@@ -238,7 +238,18 @@ class WorkspaceConfig(ConfigModel):
         return self
 
 
+def _or_short_form(schema: dict[str, Any]) -> None:
+    """JSON Schema of RepoSpec: the object, or the `<remote>:<group/path>` string."""
+    obj = dict(schema)
+    schema.clear()
+    schema["anyOf"] = [{"type": "string", "pattern": "^[^:]+:.+$"}, obj]
+
+
 class RepoSpec(ConfigModel):
+    """A repo in project.yaml, long form. Short form: `<remote>:<group/path>`."""
+
+    model_config = ConfigDict(json_schema_extra=lambda schema: _or_short_form(schema))
+
     remote: str = Field(description="Name of a remote in iss.yaml.")
     path: str = Field(description="Project path on that server, e.g. group/api.")
     query: dict[str, str | int | bool] = Field(

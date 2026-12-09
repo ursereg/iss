@@ -11,7 +11,7 @@ Layout (the root is the folder that holds iss.yaml):
     <workspace>/<project>/<repo>/<iid>-slug.md   one file per issue
     .sync/                         last-synced snapshots and sync state (don't edit)
 
-Commands: init, check, status, board, new, pull, sync.  Run `iss <cmd> -h`.
+Commands: init, check, status, board, new, pull, sync, schema.  Run `iss <cmd> -h`.
 """
 
 from __future__ import annotations
@@ -33,6 +33,7 @@ from iss.issuefile import IssueRecord, load_base, load_locals, render_issue
 from iss.lists import ingest, label_names, refresh_lists, regen_todo, tag_label, warn_unknown_tags
 from iss.merge import changed_fields, has_markers
 from iss.report import Report
+from iss.schema import SCHEMA_DIR, write_schemas
 from iss.state import RepoState
 from iss.sync import inbox_server, retire_catchall, sync_repo
 from iss.util import parse_dur, rel, slug
@@ -332,6 +333,7 @@ def cmd_check(args):
 
 
 INIT_CONFIG = """\
+# yaml-language-server: $schema=.schema/iss.schema.json
 # GitLab servers. Each workspace's projects point at repos as  <remote>:<group/path>.
 # Token: token_env (env var), or token_cmd (e.g. "pass show gitlab/work"). Needs `api` scope.
 remotes:
@@ -352,6 +354,7 @@ defaults:
 
 
 INIT_WORKSPACE = """\
+# yaml-language-server: $schema=../.schema/workspace.schema.json
 # Board columns, in board order: column name -> GitLab label (null = no label, like GitLab's Open list).
 # Every column needs a mark in iss.yaml `marks:`. Closed/open is separate: cross a line out to close it.
 # `iss boards <group-or-repo>` prints this block for an existing GitLab board.
@@ -370,12 +373,22 @@ priority:                 # ! !! !!!  <->  these labels
 
 
 INIT_PROJECT = """\
+# yaml-language-server: $schema=../../.schema/project.schema.json
 # Repos in this project:  <folder name>: <remote>:<group/path>
 # Long form allows a filter passed to the GitLab issues API, e.g. only yours:
 #   web: {remote: work, path: group/web, query: {scope: assigned_to_me}}
 repos:
   api: work:group/api
 """
+
+
+def cmd_schema(args):
+    root = find_root()
+    changed = write_schemas(root)
+    for p in changed:
+        print(f"wrote {rel(p, root)}")
+    if not changed:
+        print(f"{SCHEMA_DIR}/ is up to date")
 
 
 def cmd_init(args):
@@ -386,6 +399,7 @@ def cmd_init(args):
     (d / CONFIG).write_text(INIT_CONFIG)
     (d / "work" / "workspace.yaml").write_text(INIT_WORKSPACE)
     (d / "work" / "example" / "project.yaml").write_text(INIT_PROJECT)
+    write_schemas(d)
     if not (d / ".git").exists() and shutil.which("git"):
         subprocess.run(["git", "init", "-q", str(d)], check=False)
     print(f"initialised {d}\nedit {d / CONFIG} and work/example/project.yaml, then: iss check && iss pull")
@@ -407,6 +421,10 @@ def main(argv=None):
     p.add_argument("-r", "--remote", action="append", help="only this remote (repeatable)")
     p.add_argument("--create-group", action="store_true", help="create missing ones in each repo's group")
     p.set_defaults(fn=cmd_labels)
+    p = sub.add_parser(
+        "schema", help=f"write JSON Schema for the config files to {SCHEMA_DIR}/ (editor autocompletion)"
+    )
+    p.set_defaults(fn=cmd_schema)
     p = sub.add_parser("check", help="which GitLab servers are reachable right now")
     p.set_defaults(fn=cmd_check)
     for name, fn, hlp in (

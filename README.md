@@ -32,10 +32,16 @@ environment variable named in `iss.yaml` (or use `token_cmd: "pass show gitlab/w
       INDEX.md                     generated: open issues per repo, tag index
       api/12-fix-login.md          one file per issue
   .sync/                           snapshots of the last sync (don't edit)
+  .schema/                         JSON Schema of the YAML files, for your editor
 ```
 
 A workspace can mix repos from several GitLab servers. Each server is checked
 on its own: if one is behind a VPN that's down, it's skipped and the rest still sync.
+
+Every key of the YAML files is described in [docs/config.md](docs/config.md). Editors that
+use yaml-language-server (e.g. VS Code's YAML extension) complete and check them against
+`.schema/`: the files `iss init` writes start with a `# yaml-language-server: $schema=…` line
+pointing there; add the same line to older files. Unknown keys are errors.
 
 ## Commands
 
@@ -48,6 +54,7 @@ on its own: if one is behind a VPN that's down, it's skipped and the rest still 
 | `iss boards <group-or-repo> [-r remote]` | yes | print existing GitLab boards as `columns:` config |
 | `iss pull [workspace] [-r remote]` | yes | fetch and merge; never writes to GitLab |
 | `iss sync [workspace] [-r remote] [-n]` | yes | pull, then push your changes, comments and new issues. `-n` = dry run: reports what would happen, writes no file. `--project-labels` / `--group-labels`: see Labels |
+| `iss schema` | no | rewrite `.schema/` (after upgrading iss) |
 | `iss labels [workspace] [-r remote] [--create-group]` | yes | which column/priority labels each repo is missing, or has only at project level; `--create-group` creates them in the repo's group |
 
 `pull` and `sync` commit to git before and after, so `git log` / `git diff HEAD~1`
@@ -254,8 +261,11 @@ Your files are never overwritten with remote changes that clash with yours.
   `sync` acts as `pull` for it. Pair it with a `read_api` token for a second lock.
 - YAML reads `on`, `off`, `yes` and `no` as booleans, so don't use them as remote names.
 
-## Tests
+## Development
 
 ```sh
-uv run pytest -q    # runs against a fake in-memory GitLab
+uv sync                          # creates .venv with the dev tools
+uv run pre-commit install        # ruff, ruff format and ty on every commit
+uv run pytest -q                 # tests, against a fake in-memory GitLab (run by hand)
+uv run python -m iss.schema > docs/config.md   # after changing a config model
 ```
