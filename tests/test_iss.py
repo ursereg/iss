@@ -1559,3 +1559,14 @@ def test_init_inside_repo_does_not_nest(tmp_path, capsys):
     run("init", str(tmp_path / "issues"))
     assert not (tmp_path / "issues" / ".git").exists()
     assert "inside the git repo at" in capsys.readouterr().out
+
+
+def test_all_closed_fetches_old_closed_but_board_hides_them(env):
+    root, a, b = env
+    a.add_issue("group/api", "Ancient", state="closed")
+    a.issue("group/api", 1)["updated_at"] = "2024-01-01T00:00:00.000Z"
+    run("pull")
+    assert not list((root / "work" / "example" / "api").glob("1-*.md"))
+    run("pull", "--all-closed")
+    assert issue_file(root, "api", 1).exists()
+    assert "Ancient" not in (root / "work" / "BOARD.md").read_text()

@@ -87,6 +87,7 @@ def cmd_sync(args, push: bool):
                     frozenset(held),
                     policy,
                     events,
+                    all_closed=args.all_closed,
                 )
                 synced.add(repo.path)
             except Unreachable as e:
@@ -446,6 +447,9 @@ def main(argv=None):
         p.add_argument("workspace", nargs="*")
         p.add_argument("-r", "--remote", action="append", help="only this remote (repeatable)")
         p.add_argument("-n", "--dry-run", action="store_true", help="show what would happen, change nothing")
+        p.add_argument(
+            "--all-closed", action="store_true", help="fetch every closed issue, not only the closed_days window"
+        )
         if push:
             g = p.add_mutually_exclusive_group()
             g.add_argument(

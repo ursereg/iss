@@ -30,6 +30,7 @@ def sync_repo(
     policy: LabelPolicy = "refuse",
     events: list | None = None,
     listing: dict | None = None,
+    all_closed: bool = False,
 ):
     ws = repo.ws
     gate = LabelGate(gl, repo, policy, rep, dry, push)
@@ -69,7 +70,8 @@ def sync_repo(
         since = (dt.datetime.now(dt.UTC) - dt.timedelta(days=ws.closed_days)).isoformat()
         if last and last < since:
             since = last
-        for js in gl.issues(repo.path, state="closed", updated_after=since, **repo.query):
+        window = {} if all_closed else {"updated_after": since}
+        for js in gl.issues(repo.path, state="closed", **window, **repo.query):
             fetched[js["iid"]] = js
     max_upd = max([js["updated_at"] for js in fetched.values()] + ([last] if last else []), default=None)
 
