@@ -424,7 +424,6 @@ class Root:
                     ws.groups.append(GroupRef(pfile.parent.name, spec, str(pfile)))
             self.apply_groups(ws)
             self.workspaces[ws.name] = ws
-        self.retired: list[tuple[Workspace, str, str]] = []  # catch-all paths that are mirrored now
         for k, rc in self.remotes.items():
             iw = rc.inbox_workspace
             if iw is not None and iw not in self.workspaces:
@@ -435,9 +434,7 @@ class Root:
             if iw is not None:
                 mirrored = {r.path for w in self.workspaces.values() for r in w.repos if r.remote == k}
                 for ppath in self.state.catchall.get(k, []):
-                    if ppath in mirrored:  # mirrored now: its inbox copies are moved over by the next sync
-                        self.retired.append((self.workspaces[iw], k, ppath))
-                    else:
+                    if ppath not in mirrored:  # mirrored ones: retire_catchall moves their copies over
                         add_catchall(self.workspaces[iw], k, ppath)
 
     def apply_groups(self, ws: Workspace) -> None:

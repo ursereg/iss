@@ -1690,3 +1690,75 @@ def test_fresh_checkout_rebuilt_by_pull(env, capsys):
     run("pull")
     assert issue_file(root, "api", 1).exists()
     assert "↓ new “Open one”" in capsys.readouterr().out
+
+
+# --------------------------------------------------------------------------- final review fixes
+
+
+def test_group_takes_over_catchall_then_archived_no_crash(env, capsys):
+    root, a, b = env
+    set_remote(root, "a", "username: me, inbox: {assigned: server}, inbox_workspace: work")
+    a.add_issue("other/x", "Elsewhere")
+    a.assign("other/x", 1, "me")
+    run("sync", "-r", "a")
+    use_groups(root, "repos:\n  api: a:group/api\ngroups:\n  - a:other\n")
+    run("sync", "-r", "a")
+    files = sorted(str(p.relative_to(root)) for p in root.rglob("1-elsewhere.md"))
+    assert files == ["work/example/x/1-elsewhere.md"]
+    assert any("(work/example/x/1-elsewhere.md)" in l for l in todo_lines(root))
+    run("sync", "-r", "a")  # still assigned, still in the group: stays put
+    assert sorted(str(p.relative_to(root)) for p in root.rglob("1-elsewhere.md")) == files
+    a.archive("other/x")
+    a.assign("other/x", 1)
+    run("sync", "-r", "a")
+    run("sync", "-r", "a")
+
+
+def parent_repo(env, tmp_path):
+    root, a, b = env
+    shutil.rmtree(root / ".git")
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    return root
+
+
+def test_parent_repo_ignoring_the_folder_still_syncs(env, tmp_path, capsys):
+    root = parent_repo(env, tmp_path)
+    (tmp_path / ".gitignore").write_text("issues/\n")
+    env[1].add_issue("group/api", "Fix login")
+    run("pull")
+    assert issue_file(root, "api", 1).exists()
+    assert "git commit skipped: the issues folder is ignored by the enclosing repo" in capsys.readouterr().out
+
+
+def test_failing_commit_is_reported_not_a_crash(env, tmp_path, capsys):
+    # a merge in progress in the enclosing repo refuses partial commits (like a failing hook would)
+    root = parent_repo(env, tmp_path)
+    (tmp_path / "note.md").write_text("x\n")
+    git_out(tmp_path, "add", "note.md")
+    git_out(tmp_path, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "first")
+    (tmp_path / ".git" / "MERGE_HEAD").write_text(git_out(tmp_path, "rev-parse", "HEAD"))
+    env[1].add_issue("group/api", "Fix login")
+    run("pull")
+    assert issue_file(root, "api", 1).exists()
+    out = capsys.readouterr().out
+    assert "git commit skipped:" in out and "merge" in out
+
+
+def test_ignore_synced_keeps_unmapped_folder_out_of_git(env):
+    root, a, b = env
+    (root / "iss.yaml").write_text((root / "iss.yaml").read_text() + "ignore_synced: true\n")
+    use_groups(root, "groups:\n  - a:grp\n")
+    a.add_issue("grp/api", "Top")
+    run("pull")
+    a.archive("grp/api")
+    run("pull")
+    assert "/work/example/api/\n" in (root / ".gitignore").read_text()
+    assert "work/example/api/" not in git_out(root, "ls-files")
+
+
+def test_gitignore_untouched_when_option_off(env):
+    root, a, b = env
+    gi = root / ".gitignore"
+    gi.write_bytes(b"a\r\nb")
+    run("board")
+    assert gi.read_bytes() == b"a\r\nb"

@@ -45,8 +45,8 @@ def cmd_sync(args, push: bool):
     root = Root(find_root())
     wss = root.select(args.workspace)
     rep, renames = Report(), {}
-    if not args.dry_run:
-        git_commit(root, f"iss: snapshot before {'sync' if push else 'pull'}")
+    if not args.dry_run and (problem := git_commit(root, f"iss: snapshot before {'sync' if push else 'pull'}")):
+        rep.add("git", f"git commit skipped: {problem}")
     held = ingest(root, rep, write=not args.dry_run)
     if not args.dry_run:
         refresh_lists(root, held=frozenset(held))
@@ -133,7 +133,8 @@ def cmd_sync(args, push: bool):
         refresh_lists(root, renames, frozenset(held))
         root.save_state()
         write_gitignore(root)
-        git_commit(root, f"iss: {'sync' if push else 'pull'}")
+        if problem := git_commit(root, f"iss: {'sync' if push else 'pull'}"):
+            rep.add("git", f"git commit skipped: {problem}")
     rep.show()
 
 

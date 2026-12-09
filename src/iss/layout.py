@@ -32,8 +32,9 @@ END = "# <<< iss"
 
 
 def ignore_lines(root: Root) -> list[str]:
-    """What `iss pull` rebuilds: issue folders, INDEX.md, .schema/, .sync/base/. Not catch-all
-    folders: their issues aren't always fetched again."""
+    """What `iss pull` rebuilds: issue folders, INDEX.md, .schema/, .sync/base/. Folders no repo maps
+    to any more stay listed, so their issues don't enter git. Not catch-all folders: their issues
+    aren't always fetched again."""
     lines = {"/.schema/", "/.sync/base/"}
     for ws in root.workspaces.values():
         for p in ws.projects:
@@ -42,25 +43,33 @@ def ignore_lines(root: Root) -> list[str]:
         for r in ws.repos:
             if not r.catchall:
                 lines.add(f"/{rel(r.dir, root.dir)}/")
+        for d in unmapped_dirs(ws):
+            lines.add(f"/{rel(d, root.dir)}/")
     return sorted(lines)
 
 
 def write_gitignore(root: Root) -> bool:
     """Keep the marked block of the root .gitignore in step with `ignore_synced` (removed when off).
-    Lines outside the markers are never touched. True if the file changed."""
+    Text outside the markers is kept byte for byte. True if the file changed."""
     path = root.dir / ".gitignore"
-    old = path.read_text() if path.exists() else ""
-    lines = old.splitlines()
-    if BEGIN in lines and END in lines[lines.index(BEGIN) :]:
-        i = lines.index(BEGIN)
-        j = lines.index(END, i)
+    on = root.cfg.ignore_synced
+    old = path.read_bytes().decode() if path.exists() else ""
+    lines = old.splitlines(keepends=True)
+    bare = [l.rstrip("\r\n") for l in lines]
+    if BEGIN in bare and END in bare[bare.index(BEGIN) :]:
+        i = bare.index(BEGIN)
+        j = bare.index(END, i)
         before, after = lines[:i], lines[j + 1 :]
+    elif not on:
+        return False
     else:
         before, after = lines, []
-    block = [BEGIN, *ignore_lines(root), END] if root.cfg.ignore_synced else []
-    new = "\n".join(before + block + after)
-    new = new + "\n" if new else ""
+    nl = "\r\n" if "\r\n" in old else "\n"
+    if before and not before[-1].endswith("\n"):
+        before[-1] += nl
+    block = [f"{l}{nl}" for l in (BEGIN, *ignore_lines(root), END)] if on else []
+    new = "".join(before + block + after)
     if new == old:
         return False
-    path.write_text(new)
+    path.write_bytes(new.encode())
     return True

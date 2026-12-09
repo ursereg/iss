@@ -253,11 +253,25 @@ def inbox_server(
 def retire_catchall(root: Root, rep: Report, renames: dict, dry: bool, remotes: set):
     """A project whose inbox finds were kept in the catch-all folder is mirrored now: point
     TODO.md at the mirrored files and delete the old copies (only those without local changes)."""
-    for ws, rname, path in root.retired:
-        if rname not in remotes:
-            continue
+    retired = [
+        (root.workspaces[rc.inbox_workspace], rname, path, mrepo)
+        for rname, rc in root.remotes.items()
+        if rname in remotes and rc.inbox_workspace is not None
+        for path in list(root.state.catchall.get(rname, []))
+        if (
+            mrepo := next(
+                (
+                    r
+                    for w in root.workspaces.values()
+                    for r in w.repos
+                    if not r.catchall and r.remote == rname and r.path == path
+                ),
+                None,
+            )
+        )
+    ]
+    for ws, rname, path, mrepo in retired:
         old = Repo(ws, CATCHALL, path.rpartition("/")[2], rname, path, {}, catchall=True)
-        mrepo = next(r for w in root.workspaces.values() for r in w.repos if r.remote == rname and r.path == path)
         locals_, _, errors = load_locals(old)
         bases = load_base(root, old)
         kept = [Path(e.split(":")[0]).name for e in errors]
