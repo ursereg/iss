@@ -425,6 +425,11 @@ def cmd_init(args):
     if top is None:
         if shutil.which("git"):
             subprocess.run(["git", "init", "-q", str(d)], check=False)
+    elif (
+        subprocess.run(["git", "-C", str(top), "check-ignore", "-q", str(d.resolve())], capture_output=True).returncode
+        == 0
+    ):
+        print(f"inside the git repo at {top}, which ignores this folder: iss won't commit")
     else:
         print(f"inside the git repo at {top}; iss commits its own folder there")
     print(f"initialised {d}\nedit {d / CONFIG} and work/example/project.yaml, then: iss check && iss pull")

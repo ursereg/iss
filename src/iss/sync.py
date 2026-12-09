@@ -29,7 +29,8 @@ def refresh_groups(root: Root, gl: GitLab, remote: str, wss: list[Workspace], re
             try:
                 paths = gl.group_projects(g.spec.path)
             except ApiError as e:
-                rep.add(where, f"✗ can't list group {g.ref} ({e}); using its last listing")
+                kept = "using its last listing" if g.ref in root.state.groups else "not mirrored until it can be listed"
+                rep.add(where, f"✗ can't list group {g.ref} ({e}); {kept}")
                 continue
             before = {r.path: r.name for r in ws.repos if r.group == g.ref}
             root.state.groups[g.ref] = paths

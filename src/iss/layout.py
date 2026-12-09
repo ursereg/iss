@@ -22,7 +22,10 @@ def unmapped_dirs(ws: Workspace) -> list[Path]:
 
 
 def report_unmapped(root: Root, wss: list[Workspace], rep: Report) -> None:
+    """Folders no repo maps to, and group repos skipped because their folder is taken."""
     for ws in wss:
+        for c in ws.clashes:
+            rep.add(ws.name, c)
         for d in unmapped_dirs(ws):
             rep.add(ws.name, f"{rel(d, ws.dir)}/: not mapped to any repo; not synced (move or delete it)")
 
@@ -56,10 +59,11 @@ def write_gitignore(root: Root) -> bool:
     old = path.read_bytes().decode() if path.exists() else ""
     lines = old.splitlines(keepends=True)
     bare = [l.rstrip("\r\n") for l in lines]
-    if BEGIN in bare and END in bare[bare.index(BEGIN) :]:
-        i = bare.index(BEGIN)
-        j = bare.index(END, i)
+    if bare.count(BEGIN) == 1 and bare.count(END) == 1 and bare.index(BEGIN) < bare.index(END):
+        i, j = bare.index(BEGIN), bare.index(END)
         before, after = lines[:i], lines[j + 1 :]
+    elif BEGIN in bare or END in bare:  # a marker lost or doubled: drop only the markers, keep every other line
+        before, after = [l for l, b in zip(lines, bare, strict=True) if b not in (BEGIN, END)], []
     elif not on:
         return False
     else:

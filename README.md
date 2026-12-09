@@ -42,7 +42,9 @@ A project can mirror a whole GitLab group: `groups: [work:group]` in `project.ya
 Every repo in it is synced, subgroups included and archived repos left out, in a folder
 named by its path below the group (`group/sub/web` → `platform/sub/web/`). The list of
 repos is refreshed on each pull and kept in `.sync/state.json`, so offline commands
-know it. A repo also listed under `repos:` keeps that entry (and its folder name).
+know it. A repo also listed under `repos:` keeps that entry (and its folder name). If two
+repos would get the same folder, the later one is skipped and reported; give one of them
+another name under `repos:`.
 A folder that no repo maps to any more (removed from the config, or archived or moved
 out of a group) is left as it is and reported by `status`, `pull` and `sync`.
 
@@ -74,13 +76,13 @@ inside another repo, those commits go there and contain only the issues folder.
 
 Put the folder inside your notes repo (`iss init ~/notes/issues` doesn't create a
 second repo there) and set `ignore_synced: true` in `iss.yaml`. iss then keeps a
-marked block in the folder's `.gitignore` listing what `iss pull` can rebuild:
+marked block in the folder's `.gitignore` listing what iss can rebuild:
 
-| committed | ignored, rebuilt by `iss pull` |
+| committed | ignored, rebuilt by iss |
 |---|---|
-| `iss.yaml`, `workspace.yaml`, `project.yaml` | issue folders |
-| `TODO.md`, `BOARD.md` (your order) | `INDEX.md` |
-| `.sync/state.json` (inbox memory, list edits) | `.schema/` (or `iss schema`), `.sync/base/` |
+| `iss.yaml`, `workspace.yaml`, `project.yaml` | issue folders (`iss pull`) |
+| `TODO.md`, `BOARD.md` (your order) | `INDEX.md`, `.sync/base/` (`iss pull`) |
+| `.sync/state.json` (inbox memory, list edits) | `.schema/` (`iss schema`) |
 | inbox finds from repos you don't mirror (`_assigned/`) | |
 
 After a fresh checkout, `iss pull` downloads every open issue again;

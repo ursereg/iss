@@ -227,7 +227,7 @@ class Handler(BaseHTTPRequestHandler):
                 chunk, nxt = gl.listing(items, q)
                 return self.send(200, chunk, {"X-Next-Page": nxt})
             if len(parts) == 3 and parts[0] == "groups" and parts[2] == "projects" and method == "GET":
-                g = unquote(parts[1])
+                g = unquote(parts[1]).lower()  # GitLab finds groups whatever the case
                 sub = q.get("include_subgroups") == "true"
                 found = [
                     {"path_with_namespace": path, "archived": pr["archived"]}

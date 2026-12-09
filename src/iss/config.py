@@ -122,8 +122,8 @@ class RootConfig(ConfigModel):
     defaults: Defaults = Field(default_factory=Defaults, description="Defaults for every workspace.")
     ignore_synced: bool = Field(
         False,
-        description="Keep a block in .gitignore listing what `iss pull` rebuilds (issue folders, INDEX.md, "
-        ".schema/, .sync/base/), for an issues folder kept inside a notes repo.",
+        description="Keep a block in .gitignore listing what iss can rebuild (issue folders, INDEX.md and "
+        ".sync/base/ by `iss pull`, .schema/ by `iss schema`), for an issues folder kept inside a notes repo.",
     )
     marks: dict[str, list[str]] = Field(
         default_factory=lambda: {k: list(v) for k, v in DEFAULT_MARKS.items()},
@@ -360,6 +360,7 @@ class Workspace:
     repos: list[Repo] = field(default_factory=list)
     projects: list[str] = field(default_factory=list)
     groups: list[GroupRef] = field(default_factory=list)
+    clashes: list[str] = field(default_factory=list)  # group repos skipped: their folder is taken
     # dry run: list edits held in memory instead of written to the issue files
     pending: dict[Path, dict] = field(default_factory=dict)
 
@@ -441,19 +442,22 @@ class Root:
         """Rebuild the repos found in ws's groups from the stored listings (state `groups`).
         Explicit repos first, then groups in the order listed; a path already mapped is skipped."""
         ws.repos = [r for r in ws.repos if r.group is None]
+        ws.clashes = []
         taken = {(r.remote, r.path) for r in ws.repos if not r.catchall}
         names = {(r.project, r.name): r.path for r in ws.repos if not r.catchall}
         for g in ws.groups:
+            prefix = g.spec.path.lower() + "/"  # GitLab finds a group whatever the case
             for path in self.state.groups.get(g.ref, []):
-                if (g.spec.remote, path) in taken or not path.startswith(g.spec.path + "/"):
+                if (g.spec.remote, path) in taken or not path.lower().startswith(prefix):
                     continue
-                name = path[len(g.spec.path) + 1 :]
+                name = path[len(prefix) :]
                 other = names.get((g.project, name))
                 if other is not None:
-                    raise UserError(
-                        f"{g.source}: group {g.ref}: {path} and {other} would both use the folder "
-                        f"{g.project}/{name}; list one of them under repos: with another name"
+                    ws.clashes.append(
+                        f"{path} skipped: {other} already uses the folder {g.project}/{name}; "
+                        "list one of them under repos: with another name"
                     )
+                    continue
                 taken.add((g.spec.remote, path))
                 names[(g.project, name)] = path
                 ws.repos.append(

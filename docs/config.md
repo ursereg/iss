@@ -12,7 +12,7 @@ iss.yaml, at the top of the issues folder.
 |---|---|---|---|
 | `remotes` | mapping string → [Remote](#remote) | `{}` | GitLab servers, by a name you choose. |
 | `defaults` | [Defaults](#defaults) | (defaults) | Defaults for every workspace. |
-| `ignore_synced` | boolean | `false` | Keep a block in .gitignore listing what `iss pull` rebuilds (issue folders, INDEX.md, .schema/, .sync/base/), for an issues folder kept inside a notes repo. |
+| `ignore_synced` | boolean | `false` | Keep a block in .gitignore listing what iss can rebuild (issue folders, INDEX.md and .sync/base/ by `iss pull`, .schema/ by `iss schema`), for an issues folder kept inside a notes repo. |
 | `marks` | mapping string → list of string | `{" ": ["backlog", "todo"], "/": ["doing"], "h": ["on_hold"], "x": ["done"]}` | Checkbox mark -> board columns. When you change a line's mark, the first column listed for it that the workspace has is used. |
 
 ### Remote

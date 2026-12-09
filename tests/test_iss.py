@@ -1599,7 +1599,7 @@ def test_group_mirrors_subgroups_skips_archived(env, capsys):
     assert (proj / "sub" / "web" / "new-offline-new.md").exists()
 
 
-def test_group_explicit_repo_wins_and_name_clash_is_an_error(env, capsys):
+def test_group_explicit_repo_wins_and_name_clash_is_reported(env, capsys):
     root, a, b = env
     use_groups(root, "repos:\n  api: a:grp/api\ngroups:\n  - a:grp\n")
     a.add_issue("grp/api", "One")
@@ -1607,9 +1607,18 @@ def test_group_explicit_repo_wins_and_name_clash_is_an_error(env, capsys):
     assert "new in group" not in capsys.readouterr().out  # grp/api is the explicit repo, not a group one
     use_groups(root, "repos:\n  api: a:grp/api\ngroups:\n  - a:grp\n  - a:other\n")
     a.add_issue("other/api", "Two")
-    assert main(["pull"]) == 2
-    err = capsys.readouterr().err
-    assert "other/api" in err and "grp/api" in err
+    b.add_issue("ops/infra", "Elsewhere")
+    use_groups(root, "repos:\n  api: a:grp/api\n  infra: b:ops/infra\ngroups:\n  - a:grp\n  - a:other\n")
+    run("pull")
+    out = capsys.readouterr().out
+    assert (
+        "other/api skipped: grp/api already uses the folder example/api; "
+        "list one of them under repos: with another name"
+    ) in out
+    assert "Two" not in issue_file(root, "api", 1).read_text()  # the folder still holds grp/api
+    assert issue_file(root, "infra", 1).exists()  # the rest of the pull went ahead
+    run("status")
+    assert "other/api skipped" in capsys.readouterr().out
 
 
 def test_group_not_listed_yet_and_dry_run_stores_nothing(env, capsys):
@@ -1762,3 +1771,50 @@ def test_gitignore_untouched_when_option_off(env):
     gi.write_bytes(b"a\r\nb")
     run("board")
     assert gi.read_bytes() == b"a\r\nb"
+
+
+# --------------------------------------------------------------------------- deferred minors
+
+
+def test_gitignore_lost_end_marker_keeps_user_lines(env):
+    root, a, b = env
+    (root / "iss.yaml").write_text((root / "iss.yaml").read_text() + "ignore_synced: true\n")
+    gi = root / ".gitignore"
+    gi.write_text("top\n# >>> iss: generated, edits here are overwritten\n/.schema/\nmine\n")
+    run("board")
+    run("board")
+    text = gi.read_text()
+    assert text.startswith("top\n") and "\nmine\n" in text
+    assert text.count("# >>> iss") == 1 and text.count("# <<< iss") == 1
+    assert text.index("mine") < text.index("# >>> iss")
+
+
+def test_group_path_case_differs_from_gitlab(env, capsys):
+    root, a, b = env
+    use_groups(root, "groups:\n  - a:GRP\n")
+    a.add_issue("grp/api", "Top")
+    run("pull")
+    assert list((root / "work" / "example" / "api").glob("1-*.md"))
+
+
+def test_group_never_listed_error_message(env, capsys, monkeypatch):
+    root, a, b = env
+    use_groups(root, "groups:\n  - a:grp\n")
+
+    def boom(self, group):
+        raise ApiError("-> 404 Group Not Found", 404)
+
+    monkeypatch.setattr(GitLab, "group_projects", boom)
+    run("pull")
+    out = capsys.readouterr().out
+    assert "can't list group a:grp" in out and "not mirrored until it can be listed" in out
+    assert "last listing" not in out
+
+
+def test_init_in_repo_that_ignores_the_folder_says_so(tmp_path, capsys):
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    (tmp_path / ".gitignore").write_text("issues/\n")
+    run("init", str(tmp_path / "issues"))
+    out = capsys.readouterr().out
+    assert "which ignores this folder: iss won't commit" in out
+    assert "iss commits its own folder there" not in out
