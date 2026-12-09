@@ -45,7 +45,7 @@ on its own: if one is behind a VPN that's down, it's skipped and the rest still 
 | `iss status` | no | local changes, conflicts, comments waiting to be posted |
 | `iss board` | no | apply edits made on BOARD/TODO lines, refresh BOARD/TODO/INDEX (all workspaces) |
 | `iss new work/platform/api "Title #tag !! [2026-12-20] est:2h"` | no | new local issue, created in GitLab on next sync |
-| `iss check` | yes | which servers are reachable right now |
+| `iss check` | yes | which servers are reachable right now (and which have no `username:`) |
 | `iss boards <group-or-repo> [-r remote]` | yes | print existing GitLab boards as `columns:` config |
 | `iss pull [workspace] [-r remote]` | yes | fetch and merge; never writes to GitLab |
 | `iss sync [workspace] [-r remote] [-n]` | yes | pull, then push your changes, comments and new issues. `-n` = dry run: reports what would happen, writes no file. `--project-labels` / `--group-labels`: see Labels |
@@ -180,6 +180,49 @@ can't read labels, iss says so and doesn't check. `iss status` / `iss board` war
 about tags that weren't labels at the last sync. Priority and column labels typed as tags
 (`#priority::high`, `#status::doing`) are not applied: use `!`s and the mark instead.
 `iss labels` checks that the column and priority labels exist at group level.
+
+## Inbox: what needs your attention
+
+After a sync, iss adds lines to `TODO.md` for things you should look at, and marks lines
+already there with 💬:
+
+| Trigger | Result |
+|---|---|
+| issue newly **assigned to you** | new line |
+| **new issue** in a watched repo or group | new line |
+| you're **@mentioned** in a new comment or the description | new line, or 💬 if already listed |
+| **new comment** on an issue in `TODO.md` | 💬 |
+
+New lines go at the end of `## inbox` (created above your first `##` heading if missing).
+The first time a trigger runs (a newly watched repo, a username just set), everything that
+matches right now goes under `## New import` instead, so you can triage or delete it as a
+block. Each thing fires once: deleting a line or a 💬 is remembered. Your own comments never
+trigger anything. A `sync -n` reports what it would add.
+
+```yaml
+# iss.yaml
+remotes:
+  work:
+    username: jdoe                  # needed for "assigned" and "mentioned"; tokens can't read /user
+    inbox: {assigned: server, mentions: server}   # each: mirrored (default) | server
+    watch_groups: [team]            # every new issue in this group, mirrored or not
+    inbox_workspace: work           # where server-wide finds are stored
+```
+
+```yaml
+# project.yaml: watch all repos of this project, or one repo
+watch: true
+repos:
+  api: {remote: work, path: group/api, watch: true}
+```
+
+By default (`mirrored`) triggers cover only the repos you mirror. `server` and
+`watch_groups` also find issues elsewhere on the server; those are downloaded into
+`<inbox_workspace>/_assigned/<remote>/<group/path>/` and synced like any issue while they're
+assigned to you, open in a watched group, or linked from `TODO.md`. Only the found issues
+are downloaded, never their whole project. Token permissions (fine-grained tokens):
+`assigned: server` needs *Work Item: Read* at **user** level, `mentions: server` needs
+*Todo: Read*; if refused, iss says so and uses the mirrored repos.
 
 ## Conflicts
 
