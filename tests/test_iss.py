@@ -1353,3 +1353,13 @@ def test_labels_command_skips_catchall(env, capsys):
     capsys.readouterr()
     run("labels", "-r", "a")
     assert "_assigned" not in capsys.readouterr().out
+
+
+def test_first_run_never_flags_listed_issues(env, capsys):
+    root, a, b = env
+    a.add_issue("group/api", "Thing")
+    run("pull", "-r", "a")
+    (root / "TODO.md").write_text("- [ ] [api#1](work/example/api/1-thing.md) Thing #backlog\n")
+    watch_api(root)
+    run("sync", "-r", "a")
+    assert "💬" not in (root / "TODO.md").read_text()

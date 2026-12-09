@@ -1371,6 +1371,8 @@ def apply_inbox(root: Root, events: list[InboxEvent], rep: Report, dry: bool):
         line = render_line(items[k], root.dir, "")
         ref = LINE_RE.match(line).group(4)
         if k in listed:
+            if all(e.first for e in evs):
+                continue  # a first run reports what matches now; you already have these listed
             if k not in root.state["bubbles"]:
                 rep.add("TODO.md", f"{'would flag' if dry else BUBBLE} {ref} ({reasons})")
                 if not dry:
