@@ -27,6 +27,7 @@ import sys
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import quote
 
 import requests
 import yaml
@@ -444,7 +445,7 @@ class GitLab:
 
     @staticmethod
     def pid(path):
-        return requests.utils.quote(path, safe="")
+        return quote(path, safe="")
 
     def check(self):
         """Reachable and token accepted. A 403 still proves both: fine-grained tokens
@@ -590,12 +591,12 @@ def split_file(text: str):
 
 
 def parse_body(body: str):
-    desc, comments, new = body, "", ""
+    desc, new = body, ""
     if MARK_NEW in desc:
         desc, new = desc.split(MARK_NEW, 1)
         new = re.sub(r"^\s*## New comment[ \t]*\n?", "", new, count=1)
     if MARK_COMMENTS in desc:
-        desc, comments = desc.split(MARK_COMMENTS, 1)
+        desc = desc.split(MARK_COMMENTS, 1)[0]
     return norm_text(desc), norm_text(new)
 
 
@@ -706,7 +707,7 @@ def has_markers(text: str) -> bool:
 
 
 def merge3(b, l, r):
-    if l == r or l == b:
+    if l in (r, b):
         return r, False
     if r == b:
         return l, False
@@ -715,7 +716,7 @@ def merge3(b, l, r):
 
 def merge_text(b, l, r):
     b, l, r = b or "", l or "", r or ""
-    if l == r or l == b:
+    if l in (r, b):
         return r, False
     if r == b:
         return l, False
@@ -1224,14 +1225,16 @@ def sync_issue(
             rep.add(where, f"#{iid}: ↓ {new_notes}")
         return
 
-    if L.conflict or has_markers(L.rec["description"]):
+    lrec = L.rec
+    assert lrec is not None  # load_locals only hands over files that parsed
+    if L.conflict or has_markers(lrec["description"]):
         rep.add(where, f"#{iid}: ⚠ unresolved conflict in {path.name}; fix it and remove the `conflict:` key")
         return
 
     base = B or {}
-    merged, conflicts = merge(base, L.rec, R)
+    merged, conflicts = merge(base, lrec, R)
     remote_changed = [f for f in changed_fields(R, base)] if B else []
-    local_changed = changed_fields(L.rec, B) if B else changed_fields(L.rec, R)
+    local_changed = changed_fields(lrec, B) if B else changed_fields(lrec, R)
 
     if conflicts:
         rep.add(where, f"#{iid}: ⚠ conflict in {', '.join(conflicts)}, edited on both sides; see {path.name}")
@@ -1264,10 +1267,8 @@ def sync_issue(
         save_base(root, repo, R, notes)
         rep.add(where, f"#{iid}: ↑ {what}")
         if remote_changed or new_notes:
-            rep.add(
-                where,
-                f"#{iid}: ↓ merged remote change in {', '.join(remote_changed + [new_notes] if new_notes else remote_changed)}",
-            )
+            changed = [*remote_changed, new_notes] if new_notes else remote_changed
+            rep.add(where, f"#{iid}: ↓ merged remote change in {', '.join(changed)}")
         return
 
     down = remote_changed + ([new_notes] if new_notes else [])
@@ -1286,6 +1287,7 @@ def sync_issue(
 
 def create_issue(root, gl, repo, L: Local, rep, renames):
     ws, rec = repo.ws, L.rec
+    assert rec is not None  # load_locals only hands over files that parsed
     labels = new_issue_labels(ws, rec)
     data = {"title": rec["title"], "description": rec["description"], "labels": ",".join(labels)}
     if rec["due"]:
@@ -1398,7 +1400,7 @@ def resolve_link(root: Root, base: Path, link: str, items: dict[str, Item]) -> t
     key = root.key(base / link)
     if key in items:
         return key, None
-    found = set()
+    found: set[str] = set()
     for ws in root.workspaces.values():
         for d in [ws.dir] + [ws.dir / proj for proj in ws.projects]:
             k = root.key(d / link)
@@ -1509,9 +1511,9 @@ def insert_under(lines: list[str], heading: str, new: list[str]) -> list[str]:
         at = next((i for i, l in enumerate(lines) if l.startswith("## ")), None)
         if at is None:
             if lines and lines[-1].strip():
-                lines = lines + [""]
-            return lines + [heading] + new
-        return lines[:at] + [heading] + new + [""] + lines[at:]
+                lines = [*lines, ""]
+            return [*lines, heading, *new]
+        return [*lines[:at], heading, *new, "", *lines[at:]]
     i = lines.index(heading) + 1
     while i < len(lines) and not lines[i].startswith("## "):
         i += 1
@@ -1537,12 +1539,15 @@ def apply_inbox(root: Root, events: list[InboxEvent], rep: Report, dry: bool):
         by_key.setdefault(root.key(f), []).append(ev)
     listed = {k for k, _ in todo_keys(root, items)}
     todo = root.dir / "TODO.md"
-    lines = todo.read_text(encoding="utf-8").splitlines() if todo.exists() else TODO_HEADER.splitlines()
+    text = todo.read_text(encoding="utf-8") if todo.exists() else TODO_HEADER
+    lines = text.splitlines()
     add: dict[str, list[str]] = {INBOX_HEADING: [], IMPORT_HEADING: []}
     for k, evs in by_key.items():
         reasons = ", ".join(dict.fromkeys(e.reason for e in evs))
         line = render_line(items[k], root.dir, "")
-        ref = LINE_RE.match(line).group(4)
+        m = LINE_RE.match(line)
+        assert m  # render_line always writes a link line
+        ref = m.group(4)
         if k in listed:
             if all(e.first for e in evs):
                 continue  # a first run reports what matches now; you already have these listed
@@ -1599,7 +1604,7 @@ def ingest(root: Root, rep: Report, write=True) -> set[str]:
                 key = root.key(doc.parent / p["link"])
             else:
                 key, problem = resolve_link(root, doc.parent, p["link"], items)
-                if problem:
+                if key is None:
                     rep.add(where, f"{p['link']}: {problem}")
                     continue
             prev, it = rendered.get(key), items.get(key)
@@ -2053,7 +2058,7 @@ def cmd_boards(args):
     cfg = load_yaml(find_root() / CONFIG)
     remotes, marks = cfg.get("remotes") or {}, Marks(cfg.get("marks"))
     remote = args.remote or (next(iter(remotes)) if len(remotes) == 1 else None)
-    if remote not in remotes:
+    if remote is None or remote not in remotes:
         raise UserError(f"pick a remote with -r ({', '.join(map(str, remotes))})")
     kind, boards = GitLab(remote, remotes[remote]).boards(args.path)
     if not boards:

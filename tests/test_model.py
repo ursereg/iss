@@ -1,4 +1,3 @@
-
 import pytest
 
 from iss import core as iss
@@ -33,7 +32,7 @@ def test_columns_for_mark():
 
 
 def test_columns_reject_old_flow_and_two_nulls_and_bad_default():
-    with pytest.raises(iss.UserError, match="old `flow:` format.*iss boards"):
+    with pytest.raises(iss.UserError, match=r"old `flow:` format.*iss boards"):
         iss.Columns({"flow": []}, "w")
     with pytest.raises(iss.UserError):
         iss.Columns({"columns": {"a": None, "b": None}}, "w")
@@ -42,7 +41,7 @@ def test_columns_reject_old_flow_and_two_nulls_and_bad_default():
 
 
 def test_check_marks_requires_every_column():
-    with pytest.raises(iss.UserError, match="open.*marks"):
+    with pytest.raises(iss.UserError, match=r"open.*marks"):
         iss.check_marks(iss.Columns({"columns": {"open": None}}, "test"), iss.Marks(None), "test")
 
 

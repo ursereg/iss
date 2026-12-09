@@ -141,7 +141,7 @@ class FakeGitLab:
 class Handler(BaseHTTPRequestHandler):
     gl: FakeGitLab
 
-    def log_message(self, *a):
+    def log_message(self, format, *args):
         pass
 
     def send(self, code, obj, headers=None):
@@ -284,7 +284,7 @@ class Handler(BaseHTTPRequestHandler):
                 d = self.body().get("duration") or q.get("duration")
                 secs = sum(
                     int(n) * {"h": 3600, "m": 60, "d": 28800, "w": 144000}[u]
-                    for n, u in re.findall(r"(\d+)([wdhm])", d)
+                    for n, u in re.findall(r"(\d+)([wdhm])", str(d))
                 )
                 i["time_stats"]["time_estimate"] = secs
                 i["updated_at"] = gl.tick()

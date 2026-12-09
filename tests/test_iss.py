@@ -231,7 +231,10 @@ def test_durations():
 
 def test_boards_command_and_custom_labels(env, capsys):
     root, a, b = env
-    lst = lambda name, pos: {"id": pos, "label": {"name": name}, "position": pos}
+
+    def lst(name, pos):
+        return {"id": pos, "label": {"name": name}, "position": pos}
+
     a.boards[("groups", "group")] = [
         {"id": 1, "name": "Development", "hide_backlog_list": False, "lists": [lst("In Progress", 1), lst("To Do", 0)]},
         {
