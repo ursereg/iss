@@ -793,3 +793,40 @@ def test_bad_new_labels_value_is_an_error(env, capsys):
     root, a, b = env
     set_policy(root, "sometimes")
     assert iss.main(["sync"]) == 2
+
+
+def test_priority_label_typed_as_tag_is_not_applied(env, capsys):
+    root, a, b = env
+    a.add_issue("group/api", "Thing")
+    run("pull", "-r", "a")
+    board = root / "work" / "BOARD.md"
+    board.write_text(board.read_text().replace("Thing #backlog", "Thing #backlog #priority::high"))
+    capsys.readouterr()
+    run("board")
+    assert "use !, !! or !!!" in capsys.readouterr().out
+    t = issue_file(root, "api", 1).read_text()
+    assert "priority: 0" in t and "tags: []" in t
+    run("sync", "-r", "a")
+    assert a.issue("group/api", 1)["labels"] == []
+
+
+def test_column_label_typed_as_tag_is_not_applied(env, capsys):
+    root, a, b = env
+    a.add_issue("group/api", "Thing")
+    run("pull", "-r", "a")
+    board = root / "work" / "BOARD.md"
+    board.write_text(board.read_text().replace("Thing #backlog", "Thing #backlog #status::doing"))
+    capsys.readouterr()
+    run("board")
+    assert "use the mark or #" in capsys.readouterr().out
+    assert "column: backlog" in issue_file(root, "api", 1).read_text()
+
+
+def test_offline_warning_for_unknown_tag(env, capsys):
+    root, a, b = env
+    a.add_issue("group/api", "Thing")
+    run("pull", "-r", "a")
+    fm_edit(issue_file(root, "api", 1), tags=["typo"])
+    capsys.readouterr()
+    run("status")
+    assert "#typo isn't a label in group/api yet" in capsys.readouterr().out

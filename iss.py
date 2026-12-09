@@ -1100,7 +1100,19 @@ def ingest(root: Root, rep: Report, write=True) -> set[str]:
                 rep.add(where, f"{name}: ~~ doesn't wrap the whole line; open/closed left as is")
             elif p["struck"] != prev["closed"]:
                 up["closed"] = p["struck"]
-            tags = sorted({known.get(t, t) for t in p["tags"] if t not in ws.columns.label})
+            tags = set()
+            for t in p["tags"]:
+                lab = known.get(t, t)
+                if t in ws.columns.label:
+                    continue
+                if lab in ws.prio.rev:
+                    rep.add(where, f"{name}: #{t} is a priority label; use !, !! or !!! for priority")
+                elif lab in ws.columns.labels:
+                    rep.add(where, f"{name}: #{t} is a column label; use the mark or "
+                                   f"#{ws.columns.by_label[lab]} for the column")
+                else:
+                    tags.add(lab)
+            tags = sorted(tags)
             if tags != sorted(prev["tags"]):
                 up["tags"] = tags
             if p["priority"] != prev["priority"]:
@@ -1259,6 +1271,21 @@ def regen_todo(root: Root, renames: dict | None = None, held: frozenset = frozen
     write_if_changed(todo, "\n".join(lines) + "\n")
 
 
+def warn_unknown_tags(root: Root, rep: Report):
+    """Offline: tags in issue files that weren't labels of their project at the last sync."""
+    for ws in root.workspaces.values():
+        for repo in ws.repos:
+            cached = root.state["labels"].get(repo.key)
+            if cached is None:
+                continue
+            by_iid, new, _ = load_locals(repo)
+            for L in [*by_iid.values(), *new]:
+                for t in L.rec["tags"]:
+                    if t not in cached:
+                        rep.add(repo.key, f"{root.key(L.path)}: #{tagify(t)} isn't a label in {repo.path} yet "
+                                          "(as of the last sync)")
+
+
 def refresh_lists(root: Root, renames: dict | None = None, held: frozenset = frozenset()):
     for ws in root.workspaces.values():
         regen(root, ws, renames, held)
@@ -1331,6 +1358,7 @@ def cmd_status(args):
     rep = Report()
     held = ingest(root, rep)
     refresh_lists(root, held=frozenset(held))
+    warn_unknown_tags(root, rep)
     for ws in root.select(args.workspace):
         for repo in ws.repos:
             by_iid, new, errors = load_locals(repo)
@@ -1363,6 +1391,7 @@ def cmd_board(args):
     root.select(args.workspace)  # still validates the names
     held = ingest(root, rep)
     refresh_lists(root, held=frozenset(held))
+    warn_unknown_tags(root, rep)
     root.save_state()
     rep.show()
 
