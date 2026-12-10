@@ -5,7 +5,7 @@ import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 from pydantic_core import InitErrorDetails
@@ -13,6 +13,10 @@ from pydantic_core import InitErrorDetails
 from iss.errors import UserError
 from iss.state import SyncState
 from iss.util import load_yaml, rel
+
+if TYPE_CHECKING:
+    from iss.address import Resolved
+    from iss.lists import Item
 
 CONFIG = "iss.yaml"
 SYNC_DIR = ".sync"
@@ -534,6 +538,24 @@ class Root:
 
     def save_state(self):
         self.state.save(self.state_file)
+
+    # addresses (design 1.2): delegate to iss.address, imported here as config must not import lists
+
+    def mapped_more_than_once(self) -> dict[str, list[Repo]]:
+        from iss.address import mapped_more_than_once
+
+        return mapped_more_than_once(self)
+
+    def address_of(self, it: Item) -> str:
+        from iss.address import item_address
+
+        return item_address(self, it)
+
+    def resolve(self, text: str, cwd: Path | None = None) -> Resolved:
+        from iss.address import resolve
+        from iss.lists import all_items
+
+        return resolve(self, text, all_items(self), cwd)
 
 
 def find_root() -> Path:
