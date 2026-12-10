@@ -12,6 +12,7 @@ when the VPN is up.
 
 ```sh
 uv tool install .                    # or: pip install .   (Python 3.12+; git is used if present)
+uv tool install '.[web]'             # instead, for the web app (`iss serve`): adds FastAPI, uvicorn, watchfiles
 iss init ~/issues                    # starter config + example workspace, git init
 ```
 
@@ -68,6 +69,7 @@ pointing there; add the same line to older files. Unknown keys are errors.
 | `iss pull --all-closed` | yes | also fetch closed issues older than `closed_days` (once, e.g. after a fresh checkout); BOARD.md still shows only recent ones |
 | `iss schema` | no | rewrite `.schema/` (after upgrading iss) |
 | `iss labels [workspace] [-r remote] [--create-group]` | yes | which column/priority labels each repo is missing, or has only at project level; `--create-group` creates them in the repo's group |
+| `iss serve [--port N] [--open] [--allow-origin URL]` | when asked | run the local [web app](#web-app) on 127.0.0.1 (needs `iss[web]`) |
 
 `pull` and `sync` commit to git before and after, so `git log` / `git diff HEAD~1`
 show what each sync did, and `git revert` undoes it locally. If the issues folder is
@@ -89,6 +91,44 @@ add their report, plus a line per conflict and per skipped remote or refused iss
 you typed on BOARD/TODO lines, comments filed and files numbered in local repos are
 logged as `external` by whichever command applied them. Only the last 5000 entries are
 kept. The CLI doesn't read the log; it's there for the web app's history and undo.
+
+## Web app
+
+```sh
+iss serve                            # http://127.0.0.1:8765 for the issues folder you're in
+iss serve --port 8800 --open         # another port; open the browser once it runs
+```
+
+`iss serve` needs the `web` extra (see [Install](#install)); without it, it says how to
+install it and exits. It serves the app and a JSON API (`/api/...`, described at
+`/openapi.json`) from one process until Ctrl+C.
+
+- It binds `127.0.0.1` only; there is no option to listen elsewhere. Every request
+  (API, events, files) must carry `Host: 127.0.0.1:<port>` or `localhost:<port>`, and an
+  `Origin`, if sent, must be the server's own; anything else gets 403. That keeps other
+  web pages and DNS rebinding away from the local API.
+- One server per issues folder: a second `iss serve` there stops and names the first one's
+  URL and pid (held in `.sync/serve/lock`). A port already in use is refused before start.
+- At start it reads every issue, TODO.md and the log into memory, then follows changes
+  through a file watcher: edits made in your editor, by the CLI or by git show up in the
+  app within a moment, over one event stream (`/api/events`).
+- It only reads files it didn't write. A change on disk never makes it write anything;
+  it writes only when you do something in the app, through the same operations as the
+  CLI, under the same `.sync/lock` (logged with origin `app`). An app action waits for a
+  running CLI command or sync instead of giving up after 5 seconds.
+- Lines you edit on BOARD.md or TODO.md are not applied when you save them: the app
+  shows them as pending until you press "Apply list edits" (or until the next command
+  or app action that writes, which applies them first, as the CLI always has).
+- Network only when you ask: sync (one at a time; Ctrl+C waits for a running one to
+  finish), check, labels and boards. At start it also checks which servers are reachable,
+  for the top bar.
+- Config files are shown, not edited, with every `token:` value replaced by `***`;
+  tokens never leave the server. A config broken by hand doesn't stop it: the app shows
+  the error and recovers when you fix the file.
+- The frontend is built into the package (`src/iss/static/`, not in git). If it is
+  missing, `iss serve` says so and still serves the API.
+- `--allow-origin http://localhost:5173` (repeatable, loopback origins only) also accepts
+  requests from a frontend dev server.
 
 ## Local issues
 
@@ -364,6 +404,7 @@ Your files are never overwritten with remote changes that clash with yours.
 ```sh
 uv sync                          # creates .venv with the dev tools
 uv run pre-commit install        # ruff, ruff format and ty on every commit
-uv run pytest -q                 # tests, against a fake in-memory GitLab (run by hand)
+uv run pytest -q                 # tests, against a fake in-memory GitLab (run by hand); includes
+                                 # the server tests (the dev group has the web packages)
 uv run python -m iss.schema > docs/config.md   # after changing a config model
 ```

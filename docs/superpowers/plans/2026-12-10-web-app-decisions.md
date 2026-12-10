@@ -109,3 +109,84 @@ Stage 1 review (fresh reviewer against the design; all seven findings fixed in `
 - The JSON schema says `url` is required unless `local: true` (if/else); docs/config.md regenerated.
 
 Left as found: the log may grow to 5500 lines before it is trimmed back to 5000 (trim slack).
+
+## Stage 2: server
+
+Plan: `docs/superpowers/plans/2026-12-10-web-app-stage2-server.md`. Its "Decisions" section has
+the full text and reasons of 1–23; in short:
+
+- **Layout:** subpackage `iss.server`, the only code that imports FastAPI, uvicorn or watchfiles;
+  the CLI works without the `web` extra (1). The dev group repeats the web packages, so
+  `uv run pytest -q` runs the server tests (20).
+- **API shape:** reads are `GET`, writes `POST /api/<thing>/<verb>` with a JSON body; addresses go
+  in query strings or bodies, never in a path (2). Pydantic models for every request and
+  response, so `/openapi.json` is the contract for the frontend-only stages 3–4 (3).
+- **Index:** every watcher batch and every finished operation runs one scan that stats all issue
+  files and reparses changed ones; config or `.sync/state.json` changes reload `Root`. Events only
+  for real differences (4). One full issue is read from disk on request, so its revision matches
+  what an edit is checked against (22). `recent` is computed with BOARD.md's rule (23).
+- **Events:** one `issues` event per scan with all changed summaries, plus `hello` on connect
+  (the client refetches; no replay) and `remotes` (5).
+- **Flags:** `bubble` (new comments from others) and `comment_waiting` (text under
+  `## New comment`) (6).
+- **Pending list edits** found by a dry-run `apply_external` on a separate `Root` (7).
+- **Conflict resolution** per field in new Python, `ops.resolve_conflict`; "theirs" is the base
+  snapshot; logged as `conflict`, which undo refuses (8). **`undo.undo_status`** checks a log page
+  at once (9).
+- **Stale edit → 409 with the current issue** (10).
+- **Remote states** `local`, `ok`, `down`, `unknown` from the start-up check, each sync and
+  `POST /api/check`; the design's "skipped" shows as `down` (11).
+- **Config files** read-only text with `token:` values redacted; the structured view has no token
+  keys (12).
+- **Frontend** in `src/iss/static/` (gitignored); missing → `iss serve` says so and still starts,
+  `/` answers 503 (13). `--allow-origin` for a loopback dev server (14).
+- **One server per folder** via flock on `.sync/serve/lock` (15). **Stopping waits for a running
+  sync** (16). **Default port 8765** (17).
+- **No `status` endpoint** (it takes the lock and rewrites lists; the summaries carry the same) (18).
+  **Labels check is a `GET`** though it calls GitLab; group label creation is a `POST` (19).
+- **Server tests** in `tests/server/` on a folder built once per session and copied per test (21).
+
+Notes from the build:
+
+- Test seed: only `iss.yaml`'s GitLab URLs are rewritten to a refused port; the `url:` fields in
+  issue files keep the stopped fakes' addresses (rewriting them would change revisions).
+- Server tests pass `port=8777` to `create_app` (`tests/server/srv_seed.py`,
+  `test_server_security.py`): the port the in-process `TestClient` apps believe they serve on,
+  for the Host and Origin checks. Nothing binds it; the live uvicorn tests
+  (`test_server_live.py`) pick a free port.
+- A client that falls 1000 events behind has its event stream ended; it reconnects, gets `hello`
+  and refetches.
+- Host and Origin guard: a `Host` without the port gets 403; WebSocket connections are closed with
+  code 1008 (none are served).
+- Static files: a path with `..` gets 404; with `index.html` missing, files that exist are still
+  served and every other path answers 503 with the "frontend not built" page.
+- The watcher has a `ready` event, set once watchfiles polls its stop event (its watches are
+  registered by then) or the watcher failed. Start-up waits for it (up to 10 s, then logs a
+  warning) before the first full scan, so a change made during start-up is seen by the scan or
+  reported by the watcher. (Found during the build: `start()` alone returns before watching
+  begins.)
+- `cli.py` imports `DEFAULT_PORT` from `iss.server` at the top, for the `--port` default and help.
+  `iss/server/__init__.py` imports nothing from the web stack, so the CLI still loads no web code;
+  `run.py` (uvicorn, FastAPI) is imported inside `cmd_serve`. The plan's constraint said the
+  import of `iss.server` itself would be inside `cmd_serve`.
+- `server_lock` creates `.sync/.gitignore` (pattern `lock`) if it is missing, so `serve/lock`
+  stays out of git also in a folder where no CLI writer has run yet.
+- An edit refused for a stale revision gets 409 with `issue`; refused for any other reason, it
+  gets 409 without `issue` (the general `Refused` handler).
+- Errors are `ErrorBody` JSON (`error`, `config_error`, `issue`): `NotFound` 404, `ConfigBroken`
+  503 with `config_error: true`, `Refused` 409, `UserError` 400, request validation 422, other
+  HTTP errors with their status, any uncaught exception 500. Two answers outside the handlers have
+  only `{"error": ...}`: the Host/Origin guard's 403 and the frontend route's 404 for unknown
+  `/api/...` paths and `..`.
+- `config_files` (`GET /api/config/files`) serves `iss.yaml`, each `workspace.yaml` and its
+  `project.yaml` files, redacting `token:` values (block and flow style, multi-line values) in
+  all three; `token_env:` and `token_cmd:` are left. It reads the files directly without loading
+  the config, so a broken config can still be shown.
+- Wheel check (Task 18): with a placeholder `src/iss/static/index.html`, `uv build --wheel`
+  packages it as `iss/static/index.html` with no build-backend change (uv_build includes the
+  gitignored file).
+- Starlette's `TestClient` warns about a deprecation in its httpx use: third-party, left.
+
+Existing tests changed: none. `tests/test_undo.py` gained `undo_status` in its import line and new
+tests; `tests/test_issuefile.py` gained new tests. `tests/test_conflicts.py`,
+`tests/test_cli_serve.py` and `tests/server/` are new.
