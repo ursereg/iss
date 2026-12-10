@@ -22,6 +22,42 @@ def has_markers(text: str) -> bool:
     return bool(re.search(r"^(<{7}|>{7})( |$)", text, re.M))
 
 
+_OPEN, _BASE, _SEP, _CLOSE = (re.compile(rf"^{re.escape(c * 7)}( |$)") for c in "<|=>")
+
+
+def split_markers(text: str) -> tuple[str, str] | None:
+    """(local side, remote side) of a text with `<<<<<<<` / `=======` / `>>>>>>>` blocks; a
+    `|||||||` base part is dropped and text outside blocks goes to both (there a `=======` line
+    is text, e.g. a heading underline). None when there are no markers or they don't balance."""
+    mine: list[str] = []
+    theirs: list[str] = []
+    state = "out"  # out, mine, base, theirs
+    seen = False
+    for line in text.split("\n"):
+        if _OPEN.match(line):
+            if state != "out":
+                return None
+            state, seen = "mine", True
+        elif _BASE.match(line) and state in ("mine", "base"):
+            state = "base"
+        elif _SEP.match(line) and state in ("mine", "base"):
+            state = "theirs"
+        elif _CLOSE.match(line):
+            if state != "theirs":
+                return None
+            state = "out"
+        elif state == "out":
+            mine.append(line)
+            theirs.append(line)
+        elif state == "mine":
+            mine.append(line)
+        elif state == "theirs":
+            theirs.append(line)
+    if not seen or state != "out":
+        return None
+    return "\n".join(mine), "\n".join(theirs)
+
+
 def merge3(b, l, r):
     if l in (r, b):
         return r, False

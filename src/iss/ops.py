@@ -8,7 +8,7 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from iss import oplog
 from iss.address import all_repos, repo_address
@@ -41,7 +41,7 @@ from iss.lists import (
     tag_label,
     warn_unknown_tags,
 )
-from iss.merge import changed_fields
+from iss.merge import changed_fields, has_markers, split_markers
 from iss.oplog import Target
 from iss.report import Report
 from iss.session import Origin, next_local_iid, session, utc_now
@@ -587,3 +587,117 @@ def bulk_edit(
         if targets:
             s.entry = oplog.new_entry(origin, "bulk", targets=targets)
     return BulkResult(rep, s.entry.id if s.entry is not None else None, results)
+
+
+@dataclass
+class ConflictField:
+    field: str
+    mine: Any
+    theirs: Any  # GitLab's value: the base snapshot's (sync saves it there with the conflict)
+    note: str | None  # the `conflict:` map's text for this field
+
+
+@dataclass
+class ConflictInfo:
+    address: str
+    key: str
+    revision: str
+    fields: list[ConflictField]
+
+
+def conflict_info(root: Root, it: Item) -> ConflictInfo:
+    """One field per key of the file's `conflict:` map, plus `description` when it holds
+    conflict markers (never on a local repo, where markers are just text)."""
+    cmap = read_local(it.path, it.repo.ws).conflict or {}
+    iid = it.meta.get("iid")
+    base = None if it.repo.local or iid in (None, "") else load_base_one(root, it.repo, int(iid))
+    fields = []
+    for k, note in cmap.items():
+        k = str(k)
+        if k == "description":
+            continue
+        mine = it.rec.get(k)
+        theirs = base.get(k) if base is not None and k in FIELDS else None
+        fields.append(ConflictField(k, mine, theirs, None if note is None else str(note)))
+    desc = it.rec["description"]
+    markers = not it.repo.local and has_markers(desc)
+    if "description" in cmap or markers:
+        sides = split_markers(desc) if markers else None
+        mine = sides[0] if sides else desc
+        theirs = base["description"] if base is not None else sides[1] if sides else None
+        note = cmap.get("description")
+        fields.append(ConflictField("description", mine, theirs, None if note is None else str(note)))
+    return ConflictInfo(root.address_of(it), it.key, revision(it.path), fields)
+
+
+def conflicts(root_dir: Path) -> list[ConflictInfo]:
+    """Every issue with a conflict to resolve. Read-only, takes no lock."""
+    root = Root(root_dir)
+    return [conflict_info(root, it) for it in all_items(root).values() if it.conflict]
+
+
+def resolve_conflict(
+    root_dir: Path,
+    address: str,
+    field: str,
+    take: Literal["mine", "theirs", "value"],
+    value: Any = None,
+    *,
+    revision: str | None = None,
+    origin: Origin = "cli",
+    wait: float | None = None,
+) -> EditResult:
+    """Settle one field of an issue's conflict, as the README says to by hand: write the chosen
+    value (`mine`, GitLab's `theirs`, or `value`) and drop the field from the `conflict:` map
+    (the map goes when empty). With `revision`, refused if the file changed since. Logged as kind
+    `conflict`, which undo refuses."""
+    rev_given = revision
+
+    def check_revision(root: Root) -> None:
+        if rev_given is not None and _file_revision(_resolve_item(root, address).path) != rev_given:
+            raise Refused(f"{address} changed since revision {rev_given}; reload it")
+
+    if take not in ("mine", "theirs", "value"):
+        raise Refused(f"take must be mine, theirs or value, not {take!r}")
+    with session(root_dir, origin, "conflict", wait=wait, before_external=check_revision) as s:
+        root, rep = s.root, s.rep
+        it = _resolve_item(root, address)
+        addr = root.address_of(it)
+        if rev_given is not None and _file_revision(it.path) != rev_given:  # a list edit just applied
+            raise Refused(f"{address} changed outside the app; reload it")
+        cf = next((f for f in conflict_info(root, it).fields if f.field == field), None)
+        if cf is None:
+            raise Refused(f"{address}: no conflict in {field}")
+        cmap = dict(read_local(it.path, it.repo.ws).conflict or {})
+        rest = {k: v for k, v in cmap.items() if str(k) != field}
+        fm: dict[str, Any] = {"conflict": rest} if rest else {}
+        remove = [] if rest or not cmap else ["conflict"]
+        fields: dict[str, dict[str, Any]] = {}
+        if field not in FIELDS:  # a hand-written key: nothing to write, the entry just goes
+            if take != "mine":
+                raise Refused(f"{address}: {field} is not an issue field; only mine can be taken")
+            fields[field] = {"old": cf.note, "new": None}
+        else:
+            iid = it.meta.get("iid")
+            snapshot = (
+                not it.repo.local and iid not in (None, "") and load_base_one(root, it.repo, int(iid)) is not None
+            )
+            if take == "theirs" and cf.theirs is None and not snapshot:
+                raise Refused(f"{address}: GitLab's {field} is not known (no snapshot); take mine or a value")
+            chosen = cf.mine if take == "mine" else cf.theirs if take == "theirs" else value
+            ws = it.repo.ws
+            new = _tags(ws, chosen, label_names(root)) if field == "tags" else _norm_field(ws, field, chosen)
+            old = it.rec[field]
+            if field == "description":
+                assert isinstance(new, str)
+                set_description(it.path, new)
+                fields[field] = {"diff": make_patch(old, new), "old_hash": _text_hash(old), "new_hash": _text_hash(new)}
+            else:
+                fm[field] = fmt_dur(new) if field == "estimate" else new
+                fields[field] = {"old": old, "new": new}
+        if fm or remove:
+            update_frontmatter(it.path, fm, remove=remove)
+        rep.add(it.repo.key, f"{addr}: conflict in {field} resolved ({take})", address=addr)
+        target = Target(address=addr, key=it.key, repo=it.repo.key, fields=fields)
+        s.entry = oplog.new_entry(origin, "conflict", targets=[target])
+    return EditResult(rep, s.entry.id, item_at(root, it.path), addr, _file_revision(it.path))
