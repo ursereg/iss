@@ -13,3 +13,7 @@ class ApiError(Exception):
 
 class UserError(Exception):
     pass
+
+
+class Refused(UserError):
+    """An operation refused for a reason people can read (`iss: <reason>`, exit 2)."""

@@ -24,18 +24,16 @@ import subprocess
 import sys
 from pathlib import Path
 
-from iss import __version__
+from iss import __version__, ops
 from iss.config import CONFIG, Marks, Repo, Root, RootConfig, find_root, load_model
 from iss.errors import ApiError, Unreachable, UserError
 from iss.gitlab import GitLab
 from iss.inbox import InboxEvent, apply_inbox
-from iss.issuefile import IssueRecord, load_base, load_locals, render_issue
+from iss.issuefile import IssueRecord, render_issue
 from iss.layout import report_unmapped, write_gitignore
-from iss.lists import ingest, label_names, refresh_lists, regen_todo, tag_label, warn_unknown_tags
-from iss.merge import changed_fields, has_markers
+from iss.lists import ingest, label_names, refresh_lists, regen_todo, tag_label
 from iss.report import Report
 from iss.schema import SCHEMA_DIR, write_schemas
-from iss.state import RepoState
 from iss.sync import inbox_server, refresh_groups, retire_catchall, sync_repo
 from iss.util import parse_dur, rel, slug
 from iss.vcs import git_commit, git_top
@@ -139,55 +137,11 @@ def cmd_sync(args, push: bool):
 
 
 def cmd_status(args):
-    root = Root(find_root())
-    rep = Report()
-    held = ingest(root, rep)
-    refresh_lists(root, held=frozenset(held))
-    warn_unknown_tags(root, rep, root.select(args.workspace))
-    for ws in root.select(args.workspace):
-        for g in ws.groups:
-            if g.ref not in root.state.groups:
-                rep.add(f"{ws.name}/{g.project}", f"group {g.ref} not listed yet; run iss pull")
-    report_unmapped(root, root.select(args.workspace), rep)
-    write_gitignore(root)
-    for ws in root.select(args.workspace):
-        for repo in ws.repos:
-            by_iid, new, errors = load_locals(repo)
-            bases = load_base(root, repo)
-            for e in errors:
-                rep.add(repo.key, f"✗ {e}")
-            for iid, L in sorted(by_iid.items()):
-                if L.conflict or has_markers(L.rec["description"]):
-                    rep.add(repo.key, f"#{iid}: ⚠ conflict to resolve ({L.path.name})")
-                    continue
-                ch = changed_fields(L.rec, bases.get(iid))
-                if ch:
-                    detail = ", ".join(
-                        f"{f}: {bases.get(iid, {}).get(f)!r} → {L.rec[f]!r}" if f != "description" else "description"
-                        for f in ch
-                    )
-                    rep.add(repo.key, f"#{iid}: modified ({detail})")
-                if L.new_comment:
-                    rep.add(repo.key, f"#{iid}: comment waiting to be posted")
-            for L in new:
-                rep.add(repo.key, f"{L.path.name}: new issue “{L.rec['title']}”")
-            last = (root.state.repos.get(repo.key) or RepoState()).last_sync
-            if not last:
-                rep.add(repo.key, "never synced")
-    root.save_state()
-    rep.show()
+    ops.status(find_root(), args.workspace).report.show()
 
 
 def cmd_board(args):
-    root = Root(find_root())
-    rep = Report()
-    root.select(args.workspace)  # still validates the names
-    held = ingest(root, rep)
-    refresh_lists(root, held=frozenset(held))
-    warn_unknown_tags(root, rep, root.select(args.workspace))
-    write_gitignore(root)
-    root.save_state()
-    rep.show()
+    ops.refresh(find_root(), args.workspace).report.show()
 
 
 def cmd_new(args):

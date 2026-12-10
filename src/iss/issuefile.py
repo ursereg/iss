@@ -271,6 +271,12 @@ def load_base(root: Root, repo: Repo) -> dict[int, dict[str, Any]]:
     return {int(p.stem): json.loads(p.read_text()) for p in d.glob("*.json")} if d.exists() else {}
 
 
+def load_base_one(root: Root, repo: Repo, iid: int) -> dict[str, Any] | None:
+    """One issue's last-synced snapshot, or None if it was never synced."""
+    p = root.base_dir(repo) / f"{iid}.json"
+    return json.loads(p.read_text()) if p.exists() else None
+
+
 def save_base(root: Root, repo: Repo, rec: RemoteRecord, notes: list[Note]):
     d = root.base_dir(repo)
     d.mkdir(parents=True, exist_ok=True)

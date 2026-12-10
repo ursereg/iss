@@ -5,14 +5,15 @@ import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from iss.address import repo_address
 from iss.config import Repo, Root, Workspace
-from iss.issuefile import load_locals, update_frontmatter
+from iss.issuefile import load_locals, read_local, update_frontmatter
 from iss.merge import has_markers
 from iss.report import Report
 from iss.state import LineAttrs
-from iss.util import fmt_dur, rel, tagify, write_if_changed
+from iss.util import fmt_dur, parse_dur, rel, tagify, write_if_changed
 
 LINE_RE = re.compile(r"^(\s*)- \[(.)\] (~~)?\[([^\]]*)\]\(([^)\s]+\.md)\)(.*)$")
 
@@ -89,6 +90,24 @@ def collect(root: Root, ws: Workspace) -> dict[str, Item]:
             k = root.key(L.path)
             items[k] = Item(k, L.path, repo, L.rec, L.meta, bool(L.conflict) or has_markers(L.rec["description"]))
     return items
+
+
+def repo_of(root: Root, path: Path) -> Repo | None:
+    """The repo whose folder holds the file at `path`."""
+    folder = path.resolve().parent
+    return next((r for ws in root.workspaces.values() for r in ws.repos if r.dir.resolve() == folder), None)
+
+
+def item_at(root: Root, path: Path) -> Item | None:
+    """The issue in the file at `path`, or None (not in a repo folder, missing or unreadable)."""
+    repo = repo_of(root, path)
+    if repo is None or not path.is_file():
+        return None
+    L = read_local(path, repo.ws)
+    if L.rec is None:
+        return None
+    conflict = bool(L.conflict) or has_markers(L.rec["description"])
+    return Item(root.key(path), path, repo, dict(L.rec), dict(L.meta), conflict)
 
 
 def all_items(root: Root) -> dict[str, Item]:
@@ -188,12 +207,16 @@ def clear_bubbles(root: Root, items: dict):
     root.state.bubbles = [k for k in root.state.bubbles if k not in gone]
 
 
-def ingest(root: Root, rep: Report, write=True) -> set[str]:
+def ingest(
+    root: Root, rep: Report, write=True, applied: dict[str, dict[str, tuple[Any, Any]]] | None = None
+) -> set[str]:
     """Apply edits made to issue lines in every workspace's BOARD.md and the root TODO.md back
     to the issue files. Always covers all workspaces, whatever a command was asked to sync:
     a list line that isn't read here would be overwritten by the next refresh.
     write=False (dry run): keep them in ws.pending, which read_local applies in memory.
-    Returns the keys of issues held back (copies edited differently); empty for now."""
+    Returns the keys of issues held back (copies edited differently); empty for now.
+    applied: filled with {key: {field: (value in the file before, new value)}} for every
+    proposal written (estimate in seconds)."""
     rendered = root.state.rendered
     items = all_items(root)
     clear_bubbles(root, items)
@@ -286,6 +309,8 @@ def ingest(root: Root, rep: Report, write=True) -> set[str]:
             continue
         if write:
             update_frontmatter(it.path, up)
+            if applied is not None:
+                applied[key] = {f: (it.rec[f], parse_dur(v) if f == "estimate" else v) for f, v in up.items()}
         else:
             it.repo.ws.pending.setdefault(it.path.resolve(), {}).update(up)
         rep.add(where, f"{key}: {', '.join(up)} edited on the list", address=root.address_of(it))
@@ -439,8 +464,10 @@ def regen_todo(root: Root, renames: dict | None = None, held: frozenset = frozen
     write_if_changed(todo, "\n".join(lines) + "\n")
 
 
-def warn_unknown_tags(root: Root, rep: Report, wss: list):
-    """Offline: tags in issue files that weren't labels of their project at the last sync."""
+def warn_unknown_tags(root: Root, rep: Report, wss: list) -> list[tuple[str, str]]:
+    """Offline: tags in issue files that weren't labels of their project at the last sync.
+    Returns them as (address, tag)."""
+    found: list[tuple[str, str]] = []
     for ws in wss:
         for repo in ws.repos:
             cached = root.state.labels.get(repo.key)
@@ -452,12 +479,15 @@ def warn_unknown_tags(root: Root, rep: Report, wss: list):
                 ident = int(iid) if iid not in (None, "") else "new-" + L.path.stem.removeprefix("new-")
                 for t in L.rec["tags"]:
                     if t not in cached:
+                        addr = repo_address(root, repo, ident)
+                        found.append((addr, t))
                         rep.add(
                             repo.key,
                             f"{root.key(L.path)}: #{tagify(t)} isn't a label in {repo.path} yet (as of the last sync)",
                             "warning",
-                            repo_address(root, repo, ident),
+                            addr,
                         )
+    return found
 
 
 def refresh_lists(root: Root, renames: dict | None = None, held: frozenset = frozenset()):
