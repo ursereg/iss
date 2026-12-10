@@ -7,16 +7,18 @@ import "./quick.css";
 
 const CHOICES = [0, 1, 2, 3];
 
-export function PriorityCell(props: { value: number; open?: boolean; onClose?(): void; onPick(p: number): void }) {
+export function PriorityCell(props: { value: number; open?: boolean; onOpen?(): void; onClose?(): void; onPick(p: number): void }) {
   const [local, setLocal] = createSignal(false);
   const setOpen = (o: boolean) => {
     setLocal(o);
-    if (!o) props.onClose?.();
+    if (o) props.onOpen?.();
+    else props.onClose?.();
   };
   return (
     <DropdownMenu open={local() || !!props.open} onOpenChange={setOpen} placement="bottom-start" gutter={2} modal={false}>
-      <DropdownMenu.Trigger class="quick-prio prio" title="priority">
-        {priorityText(props.value)}
+      {/* data-p: a narrow card shows the level as one glyph (CSS) */}
+      <DropdownMenu.Trigger class="quick-prio prio" title="priority" data-p={props.value}>
+        <span class="prio-text">{priorityText(props.value)}</span>
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content

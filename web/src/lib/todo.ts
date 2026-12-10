@@ -93,6 +93,35 @@ export function findLine(lines: TodoLineView[], ref: LineRef): number | null {
   return best;
 }
 
+/** A key per line that survives lines being added or removed elsewhere in the file: an issue line
+ * by its address, any other line by its kind and text (with a count among identical lines). A line
+ * whose text changes gets a new key. */
+export function rowKeys(lines: TodoLineView[]): string[] {
+  const seen = new Map<string, number>();
+  return lines.map((l) => {
+    if (l.kind === "issue" && l.address) return `a:${l.address}`;
+    const base = `${l.kind}:${l.text}`;
+    const n = seen.get(base) ?? 0;
+    seen.set(base, n + 1);
+    return `${base}#${n}`;
+  });
+}
+
+/** Where a line seen earlier is now, only when that is certain: the same kind and text at its old
+ * index, else the one line in the file with that kind and text. Null when it changed, went away or
+ * can't be told from an identical line, so a write never lands on another line. */
+export function relocate(lines: TodoLineView[], seen: Pick<TodoLineView, "index" | "kind" | "text">): number | null {
+  const same = (l: TodoLineView | undefined) => !!l && l.kind === seen.kind && l.text === seen.text;
+  if (same(lines[seen.index])) return seen.index;
+  let found: number | null = null;
+  for (let i = 0; i < lines.length; i++) {
+    if (!same(lines[i])) continue;
+    if (found !== null) return null;
+    found = i;
+  }
+  return found;
+}
+
 /** The column a mark sets in this workspace: the first of `marks[mark]` the workspace has (as iss does). */
 export function columnForMark(ws: WorkspaceView, marks: Record<string, string[]>, mark: string): string | null {
   const key = !(mark in marks) && mark === "X" ? "x" : mark;

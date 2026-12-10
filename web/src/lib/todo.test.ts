@@ -9,6 +9,8 @@ import {
   markOfColumn,
   moveTarget,
   priorityText,
+  relocate,
+  rowKeys,
   sections,
   visibleRows,
 } from "./todo";
@@ -147,5 +149,40 @@ describe("marks", () => {
 
   test("priority text", () => {
     expect([null, undefined, 0, 1, 2, 3].map(priorityText)).toEqual(["", "", "", "!", "!!", "!!!"]);
+  });
+});
+
+describe("rowKeys and relocate", () => {
+  const a = build([
+    ["heading", "## Now"],
+    ["issue", "- [ ] [api#1](x.md) A", { address: "me:api#1" }],
+    ["task", "- [ ] b"],
+    ["task", "- [ ] b"],
+    ["task", "- [ ] c"],
+  ]);
+  // The same file after an outside write inserted a line above.
+  const b = build([
+    ["heading", "## Now"],
+    ["task", "- [ ] new"],
+    ["issue", "- [ ] [api#1](x.md) A", { address: "me:api#1" }],
+    ["task", "- [ ] b"],
+    ["task", "- [ ] b"],
+    ["task", "- [ ] c changed"],
+  ]);
+
+  test("keys survive an insertion above and change with the line's text", () => {
+    const ka = rowKeys(a);
+    const kb = rowKeys(b);
+    expect(new Set(ka).size).toBe(ka.length);
+    expect(kb.slice(2, 5)).toEqual(ka.slice(1, 4));
+    expect(kb).not.toContain(ka[4]);
+  });
+
+  test("relocate finds a moved line only when certain", () => {
+    expect(relocate(a, a[2])).toBe(2); // unchanged
+    expect(relocate(b, a[1])).toBe(2); // moved down, unique
+    expect(relocate(b, a[4])).toBeNull(); // its text changed
+    expect(relocate(b, a[2])).toBeNull(); // moved, and an identical line exists: can't tell
+    expect(relocate(b.slice(0, 1), a[2])).toBeNull(); // gone
   });
 });

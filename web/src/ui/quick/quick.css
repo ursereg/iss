@@ -38,7 +38,15 @@ button.quick-prio {
   border: none;
   min-width: 12px;
   height: var(--ctl-h);
+  /* The row's line height would stick out of the 20 px button and overflow the row. */
+  line-height: var(--ctl-h);
   text-align: left;
+  /* An empty inline-block sits on its bottom edge and would stretch the row's line box. */
+  vertical-align: top;
+}
+
+button.mark {
+  vertical-align: middle;
 }
 
 .quick-anchor {
@@ -104,4 +112,65 @@ button.quick-prio {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* Board cards: the title wins. It keeps a minimum share; the meta after it shrinks first (tags
+ * most), and as the card narrows whole fields go: tags, then estimate, then due; priority collapses
+ * to one glyph. */
+.board-item {
+  container: card / inline-size;
+}
+
+.issue-row > .ref,
+.issue-row > button.mark {
+  flex: none;
+}
+
+.issue-row > .issue-title {
+  min-width: min(12ch, 100%);
+}
+
+.issue-row > .quick-cell:not(.issue-title) {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.issue-row > .quick-tags {
+  flex-shrink: 50;
+}
+
+@container card (max-width: 340px) {
+  .issue-row > .quick-cell.quick-tags {
+    display: none;
+  }
+}
+
+@container card (max-width: 260px) {
+  .issue-row > .quick-cell.quick-est {
+    display: none;
+  }
+}
+
+@container card (max-width: 210px) {
+  .issue-row {
+    gap: 4px;
+  }
+
+  .issue-row > .quick-cell.quick-due {
+    display: none;
+  }
+
+  .issue-row .quick-prio {
+    min-width: 0;
+  }
+
+  .issue-row .quick-prio .prio-text {
+    display: none;
+  }
+
+  .issue-row .quick-prio:not([data-p="0"])::after {
+    content: "!";
+  }
 }

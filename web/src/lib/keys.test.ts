@@ -30,7 +30,7 @@ describe("resolveKey", () => {
       [k("#", { shift: true }), "tags"],
       [k("h"), "toHeading"],
       [k("a"), "addTask"], [k("A", { shift: true }), "addHeading"],
-      [k("Delete"), "remove"], [k("Backspace"), "remove"],
+      [k("Delete"), "remove"],
       [k("i"), "toIssue"],
       [k("ArrowUp", { alt: true }), "lineUp"], [k("ArrowDown", { alt: true }), "lineDown"],
       [k("Escape"), "escape"],
@@ -39,7 +39,7 @@ describe("resolveKey", () => {
   });
 
   test("unmapped keys and combos are null", () => {
-    for (const input of [k("q"), k("F5"), k("4"), k("k", { ctrl: true }), k("4", { alt: true }), k("ArrowDown", { shift: true }), k("z", { ctrl: true, shift: true })])
+    for (const input of [k("q"), k("F5"), k("4"), k("k", { ctrl: true }), k("4", { alt: true }), k("Backspace"), k("ArrowDown", { shift: true }), k("z", { ctrl: true, shift: true })])
       expect(resolveKey(input)).toBeNull();
   });
 
@@ -90,6 +90,14 @@ describe("hints", () => {
     }
     expect(hints("todo")).toContainEqual(["Alt+↑↓", "reorder"]);
     expect(hints("board")).toContainEqual(["t/T", "to TODO"]);
+  });
+
+  test("todo hints name c, and groups are Ctrl+1..3 (design 2.8)", () => {
+    expect(hints("todo").map(([k]) => k)).toContain("c");
+    for (const v of ["todo", "board", "list", "issue", "none"] as HintView[]) {
+      expect(hints(v)).toContainEqual(["Ctrl+1..3", "group"]);
+      expect(hints(v).some(([k]) => k.startsWith("Alt+1"))).toBe(false);
+    }
   });
 
   test("returned hints are copies", () => {

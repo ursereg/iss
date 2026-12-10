@@ -7,14 +7,16 @@ import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount }
 import type { IssueSummary, RepoView, TodoLineView, TodoView as TodoData } from "../../api/types";
 import {
   applyIssueCloseToggle,
-  applyIssueField,
   applyTaskCloseToggle,
-  applyTaskField,
+  issueEditRequest,
   sendToTodo,
+  taskEditRequest,
   type QuickField,
 } from "../../data/actions";
 import {
+  editIssue,
   todoAddHeading,
+  todoEditTask,
   todoAddTask,
   todoMove,
   todoRemove,
@@ -28,7 +30,7 @@ import { matches, parseFilter, subjectOfTodoLine } from "../../lib/filter";
 import type { Command } from "../../lib/keys";
 import { openView, type Tab } from "../../lib/layout";
 import { range, toggle } from "../../lib/selection";
-import { findLine, headings, isItem, lineRef, moveTarget, sections, visibleRows, type LineRef } from "../../lib/todo";
+import { findLine, headings, isItem, lineRef, moveTarget, relocate, rowKeys, sections, visibleRows, type LineRef } from "../../lib/todo";
 import type { DragData } from "../../shell/dnd";
 import { registerCommands } from "../../state/commands";
 import { layoutStore } from "../../state/layoutStore";
@@ -39,7 +41,32 @@ import { RepoPicker } from "../../ui/quick/RepoPicker";
 import { TodoRow, type DropWhere } from "./TodoRow";
 import "./todo.css";
 
-type Adding = { kind: "task" | "heading"; after: number | null; heading: string | null; before: string | null };
+/** Where the inline add row sits: after the row with this key (null: at the top). */
+type Adding = { kind: "task" | "heading"; after: string | null; heading: string | null; before: string | null };
+
+/** What an edit acts on, as it was when the edit started. The write goes to that line (and, on an
+ * issue line, that issue at that revision) or nowhere: never to whatever line is at its old index. */
+type EditTarget = {
+  key: string;
+  line: TodoLineView;
+  /** Issue lines: the issue as seen then (its address and revision). */
+  summary?: IssueSummary;
+};
+
+type Editing = {
+  key: string;
+  field: QuickField;
+  target: EditTarget;
+  /** Text the field opened with (re-applying a kept draft). */
+  draft?: string;
+  /** The text typed so far (text fields), so it outlives the field. */
+  text: string | null;
+};
+
+/** An edit that could not be written because its line changed; kept until the user acts on it. */
+type Kept = { field: QuickField; text: string; label: string; why: string };
+
+const TEXT_FIELDS: ReadonlySet<QuickField> = new Set<QuickField>(["title", "tags", "due", "estimate"]);
 
 function refOfId(id: string): LineRef | null {
   if (!id.startsWith("line:")) return { address: id };
@@ -69,6 +96,11 @@ export function TodoView(props: { tab: Tab; focused: boolean }) {
     const keep = f.terms.length ? (l: TodoLineView) => matches(f, subjectOfTodoLine(l, summaryOf(l))) : undefined;
     return visibleRows(lines(), keep);
   });
+  // Rows are keyed by line (not index), so a row and its open editor stay put when TODO.md changes
+  // above them.
+  const keys = createMemo(() => rowKeys(lines()));
+  const keyIndex = createMemo(() => new Map(keys().map((k, i) => [k, i])));
+  const visibleKeys = createMemo(() => rows().map((i) => keys()[i]));
   const itemCount = createMemo(() => rows().filter((i) => isItem(lines()[i])).length);
   const pendingSet = createMemo(() => new Set(pendingQ.data?.addresses ?? []));
   const sectionOf = (i: number) => secs().find((s) => s.headingIndex === i || s.items.includes(i)) ?? null;
@@ -145,8 +177,9 @@ export function TodoView(props: { tab: Tab; focused: boolean }) {
 
   // ---- edits -------------------------------------------------------------------------------
 
-  const [edit, setEdit] = createSignal<QuickField | null>(null);
-  const [picker, setPicker] = createSignal<"heading" | "repo" | null>(null);
+  const [editing, setEditing] = createSignal<Editing | null>(null);
+  const [kept, setKept] = createSignal<Kept | null>(null);
+  const [picker, setPicker] = createSignal<{ kind: "heading" | "repo"; target: EditTarget } | null>(null);
   const [adding, setAdding] = createSignal<Adding | null>(null);
 
   const localRepos = createMemo(() => {
@@ -156,17 +189,120 @@ export function TodoView(props: { tab: Tab; focused: boolean }) {
     return [...out.values()];
   });
 
-  const applyField = (i: number, field: QuickField, value: string | number) => {
-    const t = todoQ.data;
-    const l = t?.lines[i];
-    if (!t || !l || !config.data) return;
-    if (l.kind === "task") {
-      void applyTaskField(qc, l, t.revision, field, value).then((ok) => ok && followIndex(i));
-    } else if (l.kind === "issue") {
-      const s = summaryOf(l);
+  const capture = (i: number): EditTarget | null => {
+    const l = lines()[i];
+    return l ? { key: keys()[i], line: l, summary: summaryOf(l) } : null;
+  };
+  /** Where the target is in the TODO now, or null when it changed or went away. */
+  const locate = (tg: EditTarget): number | null =>
+    tg.line.kind === "issue" && tg.line.address
+      ? findLine(lines(), { address: tg.line.address })
+      : relocate(lines(), tg.line);
+
+  const startEdit = (i: number, field: QuickField, draft?: string) => {
+    const tg = capture(i);
+    if (!tg) return;
+    const e = editing();
+    if (e && e.key === tg.key && e.field === field) return; // already open (a key opened it)
+    ended = null;
+    setEditing({ key: tg.key, field, target: tg, draft, text: draft ?? null });
+  };
+  const startEditKey = (key: string, field: QuickField) => {
+    const i = keyIndex().get(key);
+    if (i !== undefined) startEdit(i, field);
+  };
+  const onDraft = (text: string) => setEditing((e) => (e ? { ...e, text } : e));
+  // A field ends (onEditEnd) just before or after it commits (onApply); the commit still needs the
+  // target the edit started with.
+  let ended: Editing | null = null;
+  const endEdit = () => {
+    ended = editing();
+    setEditing(null);
+    setTimeout(() => (ended = null), 0);
+  };
+
+  const keep = (tg: EditTarget, field: QuickField, value: string | number, why: string) =>
+    setKept({ field, text: String(value), label: tg.line.title ?? tg.line.heading ?? tg.line.text, why });
+
+  // The target vanished while its field was open (TODO.md changed underneath): keep what was typed.
+  createEffect(() => {
+    const e = editing();
+    if (!e || visibleKeys().includes(e.key)) return;
+    setEditing(null);
+    if (e.text !== null) keep(e.target, e.field, e.text, "the line changed");
+    else notify("The line changed while its menu was open; nothing was written.", "error");
+  });
+
+  const write = async (tg: EditTarget, field: QuickField, value: string | number) => {
+    const l = tg.line;
+    if (l.kind === "issue") {
+      const s = tg.summary;
       if (!s) return notify(`${l.key ?? l.address} is not in the issue list; edit it in its file`, "error");
-      void applyIssueField(qc, s, field, value, config.data);
+      if (!config.data) return;
+      if (!issueMap().has(s.address)) return keep(tg, field, value, "the issue went away");
+      // The issue's revision as seen when the edit started: a change since is a 409, not an overwrite.
+      const req = issueEditRequest(s, field, value, { config: config.data });
+      if ("error" in req) return notify(req.error, "error");
+      const r = await editIssue(qc, req);
+      if (!r.ok && r.error.status === 409) keep(tg, field, value, "the issue changed");
+      return;
     }
+    const t = todoQ.data;
+    if (!t) return;
+    const j = locate(tg);
+    if (j === null) return keep(tg, field, value, "the line changed");
+    if (l.kind === "heading") {
+      const old = l.heading;
+      const n = String(value).trim();
+      if (old == null || n === "" || n === old) return;
+      const r = await todoRenameHeading(qc, { name: old, new: n, revision: t.revision });
+      if (r.ok) {
+        const h = r.value.todo.lines.find((x) => x.kind === "heading" && x.heading === n);
+        if (h) followIndex(h.index, r.value.todo);
+      } else if (r.error.status === 409) keep(tg, field, value, "TODO.md changed");
+      return;
+    }
+    if (l.kind !== "task") return;
+    // The line is verified to be the one the edit started on (same text, same or only place).
+    const req = taskEditRequest(t.lines[j], t.revision, field, value);
+    if ("error" in req) return notify(req.error, "error");
+    const r = await todoEditTask(qc, req);
+    if (r.ok) followIndex(j, r.value.todo);
+    else if (r.error.status === 409) keep(tg, field, value, "TODO.md changed");
+  };
+
+  /** A row's field committed: write it against the target its edit started with. */
+  const commit = (key: string, field: QuickField, value: string | number) => {
+    const e = editing()?.key === key ? editing() : ended?.key === key ? ended : null;
+    ended = null;
+    if (e && e === editing()) setEditing(null); // a commit ends the edit
+    const i = keyIndex().get(key);
+    const tg = e?.target ?? (i === undefined ? null : capture(i));
+    if (tg) void write(tg, field, value);
+  };
+
+  const applyNow = (i: number, field: QuickField, value: string | number) => {
+    const tg = capture(i);
+    if (tg) void write(tg, field, value);
+  };
+
+  const reapply = () => {
+    const k = kept();
+    const i = cursorIndex();
+    if (!k) return;
+    const l = i === null ? undefined : lines()[i];
+    if (i === null || !l || !(isItem(l) || (l.kind === "heading" && k.field === "title")))
+      return notify("Put the cursor on the line to apply it to, then Re-apply.");
+    setKept(null);
+    startEdit(i, k.field, TEXT_FIELDS.has(k.field) ? k.text : undefined);
+  };
+  const copyKept = () => {
+    const k = kept();
+    if (!k) return;
+    navigator.clipboard
+      .writeText(k.text)
+      .then(() => notify("Copied."))
+      .catch(() => notify("Couldn't copy; select the text in the notice instead.", "error"));
   };
 
   const crossOut = (i: number) => {
@@ -179,14 +315,6 @@ export function TodoView(props: { tab: Tab; focused: boolean }) {
       if (!s) return notify(`${l.key ?? l.address} is not in the issue list`, "error");
       void applyIssueCloseToggle(qc, s);
     }
-  };
-
-  const rename = (i: number, name: string) => {
-    const t = todoQ.data;
-    const old = t?.lines[i]?.heading;
-    const n = name.trim();
-    if (!t || old == null || n === "" || n === old) return;
-    void todoRenameHeading(qc, { name: old, new: n, revision: t.revision }).then((r) => r.ok && followIndex(i, r.value.todo));
   };
 
   const remove = (i: number) => {
@@ -206,7 +334,7 @@ export function TodoView(props: { tab: Tab; focused: boolean }) {
 
   const reorder = (dir: "up" | "down") => {
     const i = cursorIndex();
-    if (i === null || edit() || adding()) return;
+    if (i === null || editing() || adding()) return;
     const target = moveTarget(lines(), i, dir);
     if (target) move(i, target);
   };
@@ -230,6 +358,8 @@ export function TodoView(props: { tab: Tab; focused: boolean }) {
     }
   };
 
+  const keyOf = (i: number | undefined) => (i === undefined ? null : keys()[i]);
+
   /** Where `a`/`A` put their inline row: the end of the cursor's section (the end of the file without a cursor). */
   const startAdding = (kind: "task" | "heading") => {
     const r = rows();
@@ -241,12 +371,12 @@ export function TodoView(props: { tab: Tab; focused: boolean }) {
       // A task without a heading goes to the end of the file (stage 2 rule), so its row does too.
       const heading = sec?.heading ?? null;
       const shown = heading === null ? r : r.filter((x) => x === sec?.headingIndex || sec?.items.includes(x));
-      setAdding({ kind, heading, before: null, after: shown.at(-1) ?? null });
+      setAdding({ kind, heading, before: null, after: keyOf(shown.at(-1)) });
     } else {
       const sec = si >= 0 ? all[si] : null;
       const shown = sec ? r.filter((x) => x === sec.headingIndex || sec.items.includes(x)) : r;
       const next = sec ? (all.slice(si + 1).find((s) => s.heading !== null)?.heading ?? null) : null;
-      setAdding({ kind, heading: null, before: next, after: shown.at(-1) ?? r.at(-1) ?? null });
+      setAdding({ kind, heading: null, before: next, after: keyOf(shown.at(-1) ?? r.at(-1)) });
     }
   };
 
@@ -280,7 +410,12 @@ export function TodoView(props: { tab: Tab; focused: boolean }) {
     if (i !== null) fn(i, lines()[i]);
   };
   const onItem = (fn: (i: number, l: TodoLineView) => void) => onCursor((i, l) => isItem(l) && fn(i, l));
-  const openField = (f: QuickField) => onItem(() => setEdit(f));
+  const openField = (f: QuickField) => onItem((i) => startEdit(i, f));
+  const openPicker = (kind: "heading" | "repo") => {
+    const i = cursorIndex();
+    const tg = i === null ? null : capture(i);
+    if (tg) setPicker({ kind, target: tg });
+  };
 
   const handlers: Partial<Record<Command, () => void>> = {
     down: () => step(1),
@@ -300,18 +435,18 @@ export function TodoView(props: { tab: Tab; focused: boolean }) {
     todo: () => notify("already on the TODO"),
     todoPick: () => notify("already on the TODO"),
     move: openField("mark"),
-    editTitle: onCursor((_, l) => (l.kind === "heading" || isItem(l)) && setEdit("title")),
+    editTitle: onCursor((i, l) => (l.kind === "heading" || isItem(l)) && startEdit(i, "title")),
     close: onItem((i) => crossOut(i)),
-    prio0: onItem((i) => applyField(i, "priority", 0)),
-    prio1: onItem((i) => applyField(i, "priority", 1)),
-    prio2: onItem((i) => applyField(i, "priority", 2)),
-    prio3: onItem((i) => applyField(i, "priority", 3)),
+    prio0: onItem((i) => applyNow(i, "priority", 0)),
+    prio1: onItem((i) => applyNow(i, "priority", 1)),
+    prio2: onItem((i) => applyNow(i, "priority", 2)),
+    prio3: onItem((i) => applyNow(i, "priority", 3)),
     due: openField("due"),
     estimate: openField("estimate"),
     tags: openField("tags"),
     toHeading: onItem(() => {
       if (headings(lines()).length === 0) return notify("TODO.md has no heading yet; add one with A");
-      setPicker("heading");
+      openPicker("heading");
     }),
     addTask: () => startAdding("task"),
     addHeading: () => startAdding("heading"),
@@ -319,7 +454,7 @@ export function TodoView(props: { tab: Tab; focused: boolean }) {
     toIssue: onCursor((_, l) => {
       if (l.kind !== "task") return notify("only a plain task line becomes an issue");
       if (localRepos().length === 0) return notify("no local repo to put the issue in", "error");
-      setPicker("repo");
+      openPicker("repo");
     }),
     lineUp: () => reorder("up"),
     lineDown: () => reorder("down"),
@@ -346,28 +481,39 @@ export function TodoView(props: { tab: Tab; focused: boolean }) {
     );
   };
 
-  const pickerFor = (i: number, l: TodoLineView) => (
+  /** The line a picker opened on, where it is now; null (with a notice) when it changed meanwhile. */
+  const pickerLine = (tg: EditTarget): number | null => {
+    const j = locate(tg);
+    if (j === null) notify("The line changed while the picker was open; nothing was written.", "error");
+    return j;
+  };
+
+  const pickerFor = (l: TodoLineView) => (
     <>
-      <Show when={picker() === "heading"}>
+      <Show when={picker()?.kind === "heading"}>
         <HeadingPicker
           headings={headings(lines())}
           current={l.heading ?? undefined}
           open
           onPick={(h) => {
+            const p = picker();
             setPicker(null);
-            move(i, { heading: h });
+            const j = p && pickerLine(p.target);
+            if (j != null) move(j, { heading: h });
           }}
           onClose={() => setPicker(null)}
         />
       </Show>
-      <Show when={picker() === "repo"}>
+      <Show when={picker()?.kind === "repo"}>
         <RepoPicker
           repos={localRepos()}
           open
           onPick={(repo) => {
+            const p = picker();
             setPicker(null);
+            const j = p && pickerLine(p.target);
             const t = todoQ.data;
-            if (t) void todoTaskToIssue(qc, { line: i, repo, revision: t.revision });
+            if (j != null && t) void todoTaskToIssue(qc, { line: j, repo, revision: t.revision });
           }}
           onClose={() => setPicker(null)}
         />
@@ -386,11 +532,29 @@ export function TodoView(props: { tab: Tab; focused: boolean }) {
           {itemCount()} {itemCount() === 1 ? "item" : "items"}
         </span>
       </div>
+      <Show when={kept()}>
+        {(k) => (
+          <div class="row todo-kept" role="alert">
+            <span class="todo-kept-text" title={k().text}>
+              Not written ({k().why} while you edited “{k().label}”). Your {k().field}: <b>{k().text}</b>
+            </span>
+            <button class="ctl" title="Open the field on the cursor line with this text" onClick={reapply}>
+              Re-apply
+            </button>
+            <button class="ctl" onClick={copyKept}>
+              Copy
+            </button>
+            <button class="ctl" onClick={() => setKept(null)}>
+              Dismiss
+            </button>
+          </div>
+        )}
+      </Show>
       <div class="view-body">
         <Show when={todoQ.data && config.data} fallback={<div class="view-empty dim">{todoQ.isError ? String(todoQ.error) : "Loading…"}</div>}>
           <Show when={adding() && adding()?.after === null}>{addRow()}</Show>
           <For
-            each={rows()}
+            each={visibleKeys()}
             fallback={
               <Show when={!adding()}>
                 <div class="view-empty dim">
@@ -399,29 +563,38 @@ export function TodoView(props: { tab: Tab; focused: boolean }) {
               </Show>
             }
           >
-            {(i) => {
-              const l = () => lines()[i];
-              const isCursor = () => cursorIndex() === i;
+            {(key) => {
+              const i = () => keyIndex().get(key) ?? -1;
+              // The last line seen: a row whose line just went is disposed after its props are read.
+              const l = createMemo<TodoLineView>((prev) => lines()[i()] ?? prev, lines()[i()]);
+              const isCursor = () => cursorIndex() === i();
+              const ed = () => {
+                const e = editing();
+                return e && e.key === key ? e : null;
+              };
               return (
                 <Show when={l()}>
                   <TodoRow
                     line={l()}
                     summary={summaryOf(l())}
                     config={config.data!}
-                    count={sectionOf(i)?.items.length}
+                    count={sectionOf(i())?.items.length}
                     cursor={isCursor()}
-                    selected={selected(tabId()).has(idOf(i))}
+                    selected={selected(tabId()).has(idOf(i()))}
                     pending={!!l().address && pendingSet().has(l().address as string)}
-                    edit={isCursor() ? edit() : null}
-                    onEditEnd={() => setEdit(null)}
-                    onApply={(f, v) => applyField(i, f, v)}
-                    onRename={(n) => rename(i, n)}
-                    onClick={(e) => onRowClick(i, e)}
-                    onDrop={(d, w) => onDrop(i, d, w)}
+                    edit={ed()?.field ?? null}
+                    draft={ed()?.draft}
+                    onEditStart={(f) => startEditKey(key, f)}
+                    onDraft={onDraft}
+                    onEditEnd={endEdit}
+                    onApply={(f, v) => commit(key, f, v)}
+                    onRename={(n) => commit(key, "title", n)}
+                    onClick={(e) => onRowClick(i(), e)}
+                    onDrop={(d, w) => onDrop(i(), d, w)}
                   >
-                    <Show when={isCursor() && picker()}>{pickerFor(i, l())}</Show>
+                    <Show when={isCursor() && picker()}>{pickerFor(l())}</Show>
                   </TodoRow>
-                  <Show when={adding() && adding()?.after === i}>{addRow()}</Show>
+                  <Show when={adding() && adding()?.after === key}>{addRow()}</Show>
                 </Show>
               );
             }}

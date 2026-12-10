@@ -460,7 +460,7 @@ function ListRow(props: {
           onClose={end}
         />
       </span>
-      <span>
+      <span class="list-prio">
         <PriorityCell value={props.s.priority} open={opened("priority")} onClose={end} onPick={(p) => apply("priority", p)} />
       </span>
       <span class="list-clip">

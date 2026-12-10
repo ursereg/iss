@@ -1,16 +1,17 @@
 // The panel model in a Solid signal, remembered in localStorage (design 2.4).
 import { createSignal, type Accessor } from "solid-js";
 import type { ConfigView } from "../api/types";
-import { LAYOUT_KEY, closeTab, defaultLayout, normalize, type Layout } from "../lib/layout";
-import { scopeExists } from "../lib/views";
+import { LAYOUT_KEY, defaultLayout, normalize, type Layout } from "../lib/layout";
 
 type Storage2 = Pick<Storage, "getItem" | "setItem">;
 
 export interface LayoutStore {
   layout: Accessor<Layout>;
   update(fn: (l: Layout) => Layout): void;
-  /** Closes project tabs whose scope is gone from the config (run on each config load). */
-  pruneScopes(config: ConfigView): void;
+  /** Run on each config load: completes the first-start layout. Project tabs whose scope the config
+   * lacks stay open (the gap may be transient, e.g. a file mid-save); the view says so and the user
+   * closes the tab. */
+  applyConfig(config: ConfigView): void;
 }
 
 const SAVE_DELAY_MS = 200;
@@ -53,19 +54,11 @@ export function createLayoutStore(storage: Storage2, firstWorkspace: () => strin
     update(fn) {
       set(fn(layout()));
     },
-    pruneScopes(config) {
-      if (config.error) return; // a broken config lists nothing; don't close tabs for it
-      let l = layout();
-      if (fresh) {
-        fresh = false;
-        const ws = config.workspaces[0]?.name ?? null;
-        if (ws !== null && JSON.stringify(l) === JSON.stringify(defaultLayout(null))) l = defaultLayout(ws);
-      }
-      for (const t of Object.values(l.tabs)) {
-        if (t.view.kind === "project" && !scopeExists(t.view.scope, config)) l = closeTab(l, t.id);
-      }
-      if (Object.keys(l.tabs).length === 0) l = defaultLayout(config.workspaces[0]?.name ?? null);
-      set(l);
+    applyConfig(config) {
+      if (config.error || !fresh) return; // a broken config lists nothing
+      fresh = false;
+      const ws = config.workspaces[0]?.name ?? null;
+      if (ws !== null && JSON.stringify(layout()) === JSON.stringify(defaultLayout(null))) set(defaultLayout(ws));
     },
   };
 }
@@ -84,6 +77,6 @@ function browserStorage(): Storage2 {
   return memoryStorage();
 }
 
-// The first workspace isn't known before the config loads; pruneScopes completes the first-start
+// The first workspace isn't known before the config loads; applyConfig completes the first-start
 // layout when it arrives.
 export const layoutStore: LayoutStore = createLayoutStore(browserStorage(), () => null);

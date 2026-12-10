@@ -8,7 +8,7 @@ function today(): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
 
-export function DueCell(props: { value: string | null; open?: boolean; onClose?(): void; onCommit(v: string): void }) {
+export function DueCell(props: { value: string | null; open?: boolean; draft?: string; onOpen?(): void; onDraft?(v: string): void; onClose?(): void; onCommit(v: string): void }) {
   const [local, setLocal] = createSignal(false);
   const end = () => {
     setLocal(false);
@@ -17,12 +17,18 @@ export function DueCell(props: { value: string | null; open?: boolean; onClose?(
   const past = () => !!props.value && props.value < today();
   return (
     <InlineEdit
+      class="quick-due"
       value={props.value ?? ""}
       display={props.value ? `[${props.value}]` : undefined}
       textClass={past() ? "prio" : "dim"}
       placeholder="YYYY-MM-DD"
       editing={local() || !!props.open}
-      onStart={() => setLocal(true)}
+      initial={props.draft}
+      onStart={() => {
+        setLocal(true);
+        props.onOpen?.();
+      }}
+      onInput={props.onDraft}
       onCommit={(v) => {
         end();
         props.onCommit(v);

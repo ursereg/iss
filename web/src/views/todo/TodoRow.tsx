@@ -30,8 +30,14 @@ export function TodoRow(props: {
   cursor: boolean;
   selected: boolean;
   pending: boolean;
-  /** A field the view opens from a key; cleared through `onEditEnd`. `title` on a heading renames it. */
+  /** The field open in this row (the view owns it: a key or a click opens it through
+   * `onEditStart`, and it stays open across TODO refetches); cleared through `onEditEnd`. `title`
+   * on a heading renames it. */
   edit: QuickField | null;
+  /** Text the open field starts with (a draft being re-applied). */
+  draft?: string;
+  onEditStart(field: QuickField): void;
+  onDraft(text: string): void;
   onEditEnd(): void;
   onApply(field: QuickField, value: string | number): void;
   onRename(name: string): void;
@@ -41,7 +47,6 @@ export function TodoRow(props: {
   children?: JSX.Element;
 }) {
   let el!: HTMLDivElement;
-  const [titleEdit, setTitleEdit] = createSignal(false);
   const [drop, setDrop] = createSignal<DropWhere | null>(null);
 
   const heading = () => props.line.kind === "heading";
@@ -83,14 +88,12 @@ export function TodoRow(props: {
     return e === "top" || e === "bottom" ? e : null;
   };
 
-  const opened = (f: QuickField) => props.cursor && props.edit === f;
-  const end = () => {
-    setTitleEdit(false);
-    props.onEditEnd();
-  };
+  const opened = (f: QuickField) => props.edit === f;
+  const end = () => props.onEditEnd();
+  const draftFor = (f: QuickField) => (opened(f) ? props.draft : undefined);
   // A click on the text of the row under the cursor edits it; the first click only moves the cursor.
   const startTitle = (e: MouseEvent) => {
-    if (props.cursor && !e.shiftKey && !e.ctrlKey && !e.metaKey) setTitleEdit(true);
+    if (props.cursor && !e.shiftKey && !e.ctrlKey && !e.metaKey) props.onEditStart("title");
   };
 
   const marks = createMemo(() => {
@@ -133,9 +136,11 @@ export function TodoRow(props: {
           <>
             <InlineEdit
               value={props.line.heading ?? ""}
-              editing={titleEdit() || opened("title")}
+              editing={opened("title")}
               class="todo-heading-name"
+              initial={draftFor("title")}
               onStart={startTitle}
+              onInput={props.onDraft}
               onCommit={(v) => {
                 end();
                 props.onRename(v);
@@ -151,6 +156,7 @@ export function TodoRow(props: {
           mark={props.line.mark ?? " "}
           marks={marks()}
           open={opened("mark")}
+          onOpen={() => props.onEditStart("mark")}
           onClose={end}
           onPick={(m) => props.onApply("mark", m)}
         />
@@ -166,31 +172,67 @@ export function TodoRow(props: {
         </Show>
         <InlineEdit
           value={props.line.title ?? ""}
-          editing={titleEdit() || opened("title")}
+          editing={opened("title")}
           grow
           class="todo-title"
           textClass={props.line.struck ? "struck" : ""}
+          initial={draftFor("title")}
           onStart={startTitle}
+          onInput={props.onDraft}
           onCommit={(v) => {
             end();
             props.onApply("title", v);
           }}
           onCancel={end}
         />
-        <TagsCell tags={tags()} open={opened("tags")} onClose={end} onCommit={(v) => props.onApply("tags", v)} />
         <Show when={props.summary?.bubble}>
           <span class="bubble" title="new comment">
             ◆
           </span>
         </Show>
-        <PriorityCell
-          value={props.line.priority ?? 0}
-          open={opened("priority")}
-          onClose={end}
-          onPick={(p) => props.onApply("priority", p)}
-        />
-        <DueCell value={props.line.due ?? null} open={opened("due")} onClose={end} onCommit={(v) => props.onApply("due", v)} />
-        <EstCell value={props.line.est ?? null} open={opened("estimate")} onClose={end} onCommit={(v) => props.onApply("estimate", v)} />
+        {/* Fixed-width, right-aligned slots, so the fields line up down the TODO (tags truncate). */}
+        <span class="todo-slot todo-tags">
+          <TagsCell
+            tags={tags()}
+            open={opened("tags")}
+            draft={draftFor("tags")}
+            onOpen={() => props.onEditStart("tags")}
+            onDraft={props.onDraft}
+            onClose={end}
+            onCommit={(v) => props.onApply("tags", v)}
+          />
+        </span>
+        <span class="todo-slot todo-prio">
+          <PriorityCell
+            value={props.line.priority ?? 0}
+            open={opened("priority")}
+            onOpen={() => props.onEditStart("priority")}
+            onClose={end}
+            onPick={(p) => props.onApply("priority", p)}
+          />
+        </span>
+        <span class="todo-slot todo-due">
+          <DueCell
+            value={props.line.due ?? null}
+            open={opened("due")}
+            draft={draftFor("due")}
+            onOpen={() => props.onEditStart("due")}
+            onDraft={props.onDraft}
+            onClose={end}
+            onCommit={(v) => props.onApply("due", v)}
+          />
+        </span>
+        <span class="todo-slot todo-est">
+          <EstCell
+            value={props.line.est ?? null}
+            open={opened("estimate")}
+            draft={draftFor("estimate")}
+            onOpen={() => props.onEditStart("estimate")}
+            onDraft={props.onDraft}
+            onClose={end}
+            onCommit={(v) => props.onApply("estimate", v)}
+          />
+        </span>
         {props.children}
       </Show>
     </div>

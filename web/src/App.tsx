@@ -16,7 +16,7 @@ export default function App() {
     on(
       () => config.data,
       (c) => {
-        if (c) layoutStore.pruneScopes(c);
+        if (c) layoutStore.applyConfig(c);
       },
     ),
   );

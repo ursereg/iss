@@ -38,7 +38,8 @@ const PLAIN: Record<string, Command> = {
   "#": "tags",
   h: "toHeading",
   a: "addTask", A: "addHeading",
-  Delete: "remove", Backspace: "remove",
+  // Delete only: Backspace is too easy to hit, and a removed line has no undo yet.
+  Delete: "remove",
   i: "toIssue",
 };
 
@@ -81,7 +82,7 @@ export type HintView = "todo" | "board" | "list" | "issue" | "none";
 const GLOBAL: [string, string][] = [
   ["/", "filter"],
   ["g", "go to"],
-  ["Alt+1..3", "group"],
+  ["Ctrl+1..3", "group"],
   ["Ctrl+J", "dock"],
 ];
 
@@ -100,6 +101,7 @@ const HINTS: Record<HintView, [string, string][]> = {
     ["Enter", "open"],
     ["m", "mark"],
     ["e", "edit"],
+    ["c", "cross out"],
     ...ISSUE_FIELDS,
     ["h", "to heading"],
     ["a/A", "add task/heading"],

@@ -268,6 +268,182 @@ test("outside edits appear live", async ({ page }) => {
   await expect(boardRow(view, "api#2")).toContainText("Export CSV with headers", { timeout: 5000 });
 });
 
+/** Rewrites TODO.md as an outside editor would; returns the new text. */
+function outsideEdit(change: (todo: string) => string): string {
+  const before = read("TODO.md");
+  const after = change(before);
+  expect(after, "the outside edit changed something").not.toBe(before);
+  fs.writeFileSync(file("TODO.md"), after);
+  return after;
+}
+
+test("an edit lands on its own line when TODO.md changes above it", async ({ page }) => {
+  await start(page);
+  const row = todoRow(page, "pick up parcel");
+  // A click opens the tags field (the row's own editor, not a key on the cursor).
+  await row.locator(".quick-tags").click();
+  const input = row.locator("input");
+  await expect(input).toBeFocused();
+  await input.fill("errand urgent");
+
+  const outside = outsideEdit((t) => t.replace("- [h] reply from legal", "- [ ] inserted from outside\n- [h] reply from legal"));
+  await expect(todoRow(page, "inserted from outside")).toBeVisible({ timeout: 5000 });
+  // The field stays open on its line, with what was typed.
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue("errand urgent");
+  await input.press("Enter");
+
+  await expect.poll(() => read("TODO.md")).toMatch(/^- \[ \] pick up parcel #errand #urgent$/m);
+  const after = read("TODO.md");
+  expect(under(after, "Waiting")).toEqual([
+    "- [ ] inserted from outside",
+    "- [h] reply from legal about the contract",
+    "- [ ] pick up parcel #errand #urgent",
+  ]);
+  // (api#2's line also catches up with the title "outside edits appear live" gave the issue.)
+  sameOutside(outside, after, (l) => l.startsWith("- [ ] pick up parcel") || l.includes("[api#2]"));
+  await expect(page.locator(".todo-kept")).toHaveCount(0);
+});
+
+test("typing is kept when its line changes underneath, and can be re-applied", async ({ page }) => {
+  await start(page);
+  const row = todoRow(page, "learn to sharpen knives");
+  await row.locator(".todo-title").click();
+  await page.keyboard.press("e");
+  const input = todoView(page).locator("input");
+  await expect(input).toBeFocused();
+  await input.fill("learn to sharpen chisels");
+
+  // The edited line itself changes: nothing may be written to it (or any other line).
+  const outside = outsideEdit((t) => t.replace("- [ ] learn to sharpen knives\n", "- [ ] learn to sharpen knives #skill\n"));
+  const kept = page.locator(".todo-kept");
+  await expect(kept).toContainText("learn to sharpen chisels", { timeout: 5000 });
+  await expect(todoRow(page, "learn to sharpen knives")).toContainText("#skill");
+  await page.waitForTimeout(300);
+  expect(read("TODO.md")).toBe(outside);
+
+  // Re-apply opens the field on the cursor line (the changed line) with the kept text.
+  await kept.getByRole("button", { name: "Re-apply" }).click();
+  await expect(kept).toHaveCount(0);
+  const again = todoView(page).locator("input");
+  await expect(again).toHaveValue("learn to sharpen chisels");
+  await again.press("Enter");
+  await expect.poll(() => read("TODO.md")).toContain("- [ ] learn to sharpen chisels #skill\n");
+  sameOutside(outside, read("TODO.md"), (l) => l.startsWith("- [ ] learn to sharpen") || l.includes("[api#2]"));
+});
+
+test("Enter opens the issue under the cursor in a tab", async ({ page }) => {
+  await start(page);
+  await todoRow(page, "mgmt#1").locator(".ref").click();
+  await page.keyboard.press("Enter");
+  await expect(tab(page, "mgmt#1")).toBeVisible();
+  await expect(page.locator(".pv-issue.full .pv-title")).toHaveText("Plan offsite");
+  await expect(page).toHaveURL(/\/issue\?address=me%3Amgmt%231$/);
+
+  const board = await openWorkBoard(page);
+  await boardRow(board, "web#1").locator(".ref").click();
+  await page.keyboard.press("Enter");
+  await expect(tab(page, "web#1")).toBeVisible();
+  await expect(page.locator(".pv-issue.full .pv-title", { hasText: "Navbar overflow" })).toBeVisible();
+});
+
+/** Titles in `view` narrower than their first 10 characters (or their whole text, if shorter). */
+function squeezedTitles(view: Locator): Promise<string[]> {
+  return view.evaluate((el) => {
+    const out: string[] = [];
+    for (const t of el.querySelectorAll<HTMLElement>(".issue-row > .issue-title")) {
+      const text = t.textContent ?? "";
+      const probe = document.createElement("span");
+      probe.style.cssText = "position:absolute;visibility:hidden;white-space:pre";
+      probe.textContent = text.slice(0, 10);
+      t.appendChild(probe);
+      const need = probe.getBoundingClientRect().width;
+      probe.remove();
+      if (t.getBoundingClientRect().width + 0.5 < need) out.push(`${text}: ${t.getBoundingClientRect().width} < ${need}`);
+    }
+    return out;
+  });
+}
+
+test("board cards keep ten characters of title at the first-start layout", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await start(page);
+  const g2 = page.locator(".group").nth(1);
+  await expect(g2.locator(".board-col")).toHaveCount(5);
+  await expect(g2.locator(".issue-row").first()).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  expect(await squeezedTitles(g2)).toEqual([]);
+
+  // The work board has the long titles, tags, dates and estimates.
+  const work = await openWorkBoard(page);
+  await expect(work.locator(".board-col")).toHaveCount(5);
+  expect(await work.locator(".issue-row").count()).toBeGreaterThan(20);
+  expect(await squeezedTitles(work)).toEqual([]);
+  // Priority stays visible on a narrow card, as one glyph.
+  const prio = boardRow(work, "api#1").locator(".quick-prio");
+  await expect(prio).toBeVisible();
+  expect((await prio.boundingBox())?.width ?? 99).toBeLessThan(8);
+});
+
+test("list rows are exactly one row high, with or without priority", async ({ page }) => {
+  await start(page);
+  await page.locator(".group").nth(1).getByRole("button", { name: "Open a view" }).click();
+  await page.getByRole("menuitem", { name: "home list", exact: true }).click();
+  const list = await viewOf(page, "home list");
+  await expect(list.locator(".list-row").first()).toBeVisible();
+  const rows = await list.evaluate((el) =>
+    [...el.querySelectorAll<HTMLElement>(".list-row")].map((r) => ({
+      prio: r.querySelector(".list-prio")?.textContent ?? "",
+      height: r.getBoundingClientRect().height,
+      overflow: r.scrollHeight - r.clientHeight,
+      cells: Math.max(...[...r.children].map((c) => c.getBoundingClientRect().height)),
+    })),
+  );
+  expect(rows.some((r) => r.prio !== "")).toBe(true);
+  expect(rows.some((r) => r.prio === "")).toBe(true);
+  for (const r of rows) expect(r).toEqual({ ...r, height: 22, overflow: 0, cells: Math.min(r.cells, 22) });
+});
+
+test("TODO fields line up in columns", async ({ page }) => {
+  await start(page);
+  const edges = await todoView(page).evaluate((el) => {
+    const out: Record<string, number[]> = {};
+    for (const r of el.querySelectorAll(".todo-row:not(.todo-heading)"))
+      for (const c of ["todo-tags", "todo-prio", "todo-due", "todo-est"]) {
+        const b = r.querySelector(`.${c}`)?.getBoundingClientRect();
+        if (b) (out[c] ??= []).push(Math.round(b.left), Math.round(b.right));
+      }
+    return out;
+  });
+  for (const c of ["todo-tags", "todo-prio", "todo-due", "todo-est"]) {
+    expect(edges[c]?.length, c).toBeGreaterThan(4);
+    // Every row has the slot at the same left and right edges.
+    expect(new Set(edges[c].filter((_, i) => i % 2 === 0)).size, `${c} left`).toBe(1);
+    expect(new Set(edges[c].filter((_, i) => i % 2 === 1)).size, `${c} right`).toBe(1);
+  }
+});
+
+test("a project tab whose scope is missing from the config stays, says so, and closes", async ({ page }) => {
+  await start(page);
+  await openWorkBoard(page);
+  await page.waitForTimeout(300); // the layout is saved 200 ms after a change
+  await page.evaluate(() => {
+    const k = "iss.layout.v1";
+    localStorage.setItem(k, (localStorage.getItem(k) ?? "").replaceAll('"ws":"work"', '"ws":"gone"'));
+  });
+  await page.reload();
+  await expect(todoRow(page, "api#1")).toBeVisible();
+  const t = tab(page, "gone board");
+  await expect(t).toBeVisible();
+  await t.click();
+  const msg = page.getByText("scope not found in config");
+  await expect(msg).toBeVisible();
+  await page.waitForTimeout(300);
+  expect(await page.evaluate(() => localStorage.getItem("iss.layout.v1"))).toContain('"ws":"gone"');
+  await page.getByRole("button", { name: "Close tab" }).click();
+  await expect(t).toHaveCount(0);
+});
+
 // Screenshots of the main views in both themes, for review: only when E2E_SCREENS names a folder.
 test("screenshots", async ({ page }) => {
   const dir = process.env.E2E_SCREENS;

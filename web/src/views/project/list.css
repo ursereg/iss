@@ -70,6 +70,13 @@
 
 .list-row > span {
   min-width: 0;
+  max-height: var(--row);
+}
+
+.list-prio {
+  display: flex;
+  align-items: center;
+  height: var(--row);
 }
 
 .list-check {

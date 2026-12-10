@@ -13,7 +13,11 @@ export function InlineEdit(props: {
   /** What is shown when not editing (default: the value, or the placeholder dim). */
   display?: string;
   grow?: boolean;
+  /** Text the field opens with instead of the value (a draft being re-applied). */
+  initial?: string;
   onStart?(e: MouseEvent): void;
+  /** Every keystroke's text, so a draft can outlive the field. */
+  onInput?(v: string): void;
   onCommit(v: string): void;
   onCancel(): void;
 }) {
@@ -40,10 +44,12 @@ function Field(props: {
   placeholder?: string;
   class?: string;
   grow?: boolean;
+  initial?: string;
+  onInput?(v: string): void;
   onCommit(v: string): void;
   onCancel(): void;
 }) {
-  const [text, setText] = createSignal(props.value);
+  const [text, setText] = createSignal(props.initial ?? props.value);
   let done = false;
   let el: HTMLInputElement | undefined;
 
@@ -68,7 +74,10 @@ function Field(props: {
       value={text()}
       placeholder={props.placeholder}
       size={Math.max(4, text().length + 1)}
-      onInput={(e) => setText(e.currentTarget.value)}
+      onInput={(e) => {
+        setText(e.currentTarget.value);
+        props.onInput?.(e.currentTarget.value);
+      }}
       onClick={(e) => e.stopPropagation()}
       onKeyDown={(e) => {
         if (e.isComposing) return;

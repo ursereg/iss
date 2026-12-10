@@ -67,30 +67,29 @@ describe("layoutStore", () => {
     expect(s.layout()).toEqual(defaultLayout(null));
   });
 
-  it("prunes project tabs whose scope vanished", () => {
+  it("keeps project tabs whose scope is missing from the config (a gap may be transient)", () => {
     let l = defaultLayout("work");
     l = openView(l, { kind: "project", scope: { kind: "workspace", ws: "old" }, mode: "list", closed: "recent" });
     const storage = memoryStorage({ [LAYOUT_KEY]: JSON.stringify(l) });
     const s = createLayoutStore(storage, () => "work");
     expect(Object.keys(s.layout().tabs)).toHaveLength(3);
-    s.pruneScopes(config(["work"]));
-    const views = Object.values(s.layout().tabs).map((t) => t.view);
-    expect(views).toHaveLength(2);
-    expect(views.some((v) => v.kind === "project" && v.scope.kind === "workspace" && v.scope.ws === "old")).toBe(false);
+    s.applyConfig(config(["work"]));
+    s.applyConfig(config([]));
+    expect(s.layout()).toEqual(l);
     vi.advanceTimersByTime(200);
-    expect(storage.setItem).toHaveBeenCalledTimes(1);
+    expect(storage.setItem).not.toHaveBeenCalled();
   });
 
-  it("does not prune while the config has an error", () => {
+  it("ignores a config with an error", () => {
     const s = createLayoutStore(memoryStorage({ [LAYOUT_KEY]: JSON.stringify(defaultLayout("work")) }), () => null);
-    s.pruneScopes({ ...config([]), error: "bad toml" });
+    s.applyConfig({ ...config([]), error: "bad toml" });
     expect(Object.keys(s.layout().tabs)).toHaveLength(2);
   });
 
   it("first start before the config arrives gains the first workspace's board", () => {
     const s = createLayoutStore(memoryStorage(), () => null);
     expect(s.layout()).toEqual(defaultLayout(null));
-    s.pruneScopes(config(["home", "work"]));
+    s.applyConfig(config(["home", "work"]));
     expect(s.layout()).toEqual(defaultLayout("home"));
   });
 });

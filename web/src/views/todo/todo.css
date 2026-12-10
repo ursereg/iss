@@ -30,3 +30,64 @@
 .todo-add .quick-input {
   flex: 1 1 auto;
 }
+
+/* Fields in fixed-width, right-aligned slots so they line up down the file; tags truncate. */
+.todo-slot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  height: var(--row);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.todo-slot > .quick-cell {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.todo-tags {
+  width: 12em;
+}
+
+.todo-prio {
+  width: 2em;
+}
+
+.todo-due {
+  width: 6.5em;
+}
+
+.todo-est {
+  width: 4em;
+}
+
+/* An open editor may need more room than its slot. */
+.todo-slot:has(.quick-input) {
+  width: auto;
+  overflow: visible;
+}
+
+.todo-kept {
+  flex: none;
+  background: var(--raised);
+  border-bottom: var(--line-w) solid var(--line);
+  color: var(--warn);
+}
+
+.todo-kept-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.todo-kept b {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.todo-prio button.quick-prio {
+  text-align: right;
+}

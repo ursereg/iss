@@ -3,8 +3,8 @@
 import { createMemo, Show } from "solid-js";
 import { useConfig, useIssueMap, useIssues } from "../../data/queries";
 import { parseFilter, matches, subjectOfSummary } from "../../lib/filter";
-import { replaceView, type Tab } from "../../lib/layout";
-import { boardColumns, inScope, viewTitle, type View } from "../../lib/views";
+import { closeTab, replaceView, type Tab } from "../../lib/layout";
+import { boardColumns, inScope, scopeExists, viewTitle, type View } from "../../lib/views";
 import { layoutStore } from "../../state/layoutStore";
 import { BoardMode } from "./BoardMode";
 import { ListMode } from "./ListMode";
@@ -41,7 +41,24 @@ export function ProjectView(props: { tab: Tab; focused: boolean }) {
   const set = (patch: Partial<ProjectViewT>) =>
     layoutStore.update((l) => replaceView(l, props.tab.id, { ...view(), ...patch }));
 
+  // A scope the config lacks may be a transient gap (a file mid-save): the tab stays, says so, and
+  // the user closes it.
+  const missing = () => !!config.data && !config.data.error && !scopeExists(view().scope, config.data);
+
   return (
+    <Show
+      when={!missing()}
+      fallback={
+        <div class="view project-view">
+          <div class="view-empty dim scope-missing">
+            {title() || "This view"}: scope not found in config.{" "}
+            <button class="ctl" onClick={() => layoutStore.update((l) => closeTab(l, props.tab.id))}>
+              Close tab
+            </button>
+          </div>
+        </div>
+      }
+    >
     <div class="view project-view">
       <div class="view-head">
         <span class="view-title">{title()}</span>
@@ -79,5 +96,6 @@ export function ProjectView(props: { tab: Tab; focused: boolean }) {
         </Show>
       </div>
     </div>
+    </Show>
   );
 }

@@ -8,13 +8,15 @@ export function MarkCell(props: {
   mark: string;
   marks: { mark: string; label: string }[];
   open?: boolean;
+  onOpen?(): void;
   onClose?(): void;
   onPick(mark: string): void;
 }) {
   const [local, setLocal] = createSignal(false);
   const setOpen = (o: boolean) => {
     setLocal(o);
-    if (!o) props.onClose?.();
+    if (o) props.onOpen?.();
+    else props.onClose?.();
   };
   return (
     <DropdownMenu open={local() || !!props.open} onOpenChange={setOpen} placement="bottom-start" gutter={2} modal={false}>
