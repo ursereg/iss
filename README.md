@@ -12,6 +12,7 @@ when the VPN is up.
 
 ```sh
 uv tool install .                    # or: pip install .   (Python 3.12+; git is used if present)
+(cd web && npm ci && npm run build)   # the web app, into src/iss/static/ (Node 22.12+); before installing with [web]
 uv tool install '.[web]'             # instead, for the web app (`iss serve`): adds FastAPI, uvicorn, watchfiles
 iss init ~/issues                    # starter config + example workspace, git init
 ```
@@ -102,6 +103,8 @@ iss serve --port 8800 --open         # another port; open the browser once it ru
 `iss serve` needs the `web` extra (see [Install](#install)); without it, it says how to
 install it and exits. It serves the app and a JSON API (`/api/...`, described at
 `/openapi.json`) from one process until Ctrl+C.
+
+The app itself needs the `npm run build` line of [Install](#install); `iss serve` says so when it is missing.
 
 - It binds `127.0.0.1` only; there is no option to listen elsewhere. Every request
   (API, events, files) must carry `Host: 127.0.0.1:<port>` or `localhost:<port>`, and an
@@ -407,4 +410,16 @@ uv run pre-commit install        # ruff, ruff format and ty on every commit
 uv run pytest -q                 # tests, against a fake in-memory GitLab (run by hand); includes
                                  # the server tests (the dev group has the web packages)
 uv run python -m iss.schema > docs/config.md   # after changing a config model
+```
+
+The web app (`web/`, Vite + SolidJS + TypeScript; Node 22.12+):
+
+```sh
+cd web && npm run dev            # http://localhost:5173; Vite proxies /api to port 8765, so run
+                                 # `iss serve --allow-origin http://localhost:5173` in the issues folder
+npm run typecheck                # tsc
+npm test                         # vitest unit tests
+npm run e2e                      # build, then the browser test; needs the cached Playwright Chromium
+                                 # headless shell (build 1255, for @playwright/test 1.65.2), no download
+npm run gen:api                  # after changing src/iss/server/models.py: regenerate the API types
 ```

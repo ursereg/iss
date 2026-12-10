@@ -1,0 +1,40 @@
+{
+  "name": "iss-web",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "typecheck": "tsc --noEmit -p .",
+    "test": "vitest run",
+    "e2e": "npm run build && playwright test",
+    "gen:api": "uv run --offline python scripts/openapi.py > src/api/openapi.json && openapi-typescript src/api/openapi.json -o src/api/schema.d.ts"
+  },
+  "dependencies": {
+    "@atlaskit/pragmatic-drag-and-drop": "^4",
+    "@atlaskit/pragmatic-drag-and-drop-hitbox": "^3",
+    "@fontsource/ibm-plex-mono": "^5.3",
+    "@fontsource/ibm-plex-sans-condensed": "^5.3",
+    "@kobalte/core": "^0.13.11",
+    "@tanstack/query-core": "^5.90",
+    "@tanstack/solid-query": "^5.90",
+    "@tanstack/solid-router": "^1.170",
+    "@tanstack/solid-table": "^8.21",
+    "@tanstack/solid-virtual": "^3.13",
+    "markdown-it": "^15",
+    "solid-js": "^1.9.10"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.2",
+    "@types/markdown-it": "^14",
+    "@types/node": "^24",
+    "openapi-typescript": "^7.13",
+    "typescript": "~5.9",
+    "vite": "^8",
+    "vite-plugin-solid": "^2.11",
+    "vitest": "^5.1"
+  }
+}
