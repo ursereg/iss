@@ -1,0 +1,100 @@
+/* The editor's description (stage 4 Decision 24) and the not-pushed strip (Decision 8). */
+
+.ed-desc {
+  display: flex;
+  flex-direction: column;
+  min-height: 12em;
+}
+
+.desc-bar {
+  gap: 6px;
+}
+
+.desc-bar:hover {
+  background: none;
+}
+
+.desc-modes {
+  display: inline-flex;
+  gap: 2px;
+}
+
+.desc-modes .ctl.on {
+  border-color: var(--line);
+  background: var(--raised);
+}
+
+.desc-hint {
+  font-size: var(--fs-status);
+}
+
+.desc-panes {
+  flex: 1 1 auto;
+  display: flex;
+  gap: 6px;
+  min-height: 0;
+}
+
+.desc-source,
+.desc-preview {
+  flex: 1 1 50%;
+  min-width: 0;
+}
+
+.desc-source {
+  min-height: 12em;
+  resize: vertical;
+  padding: 2px 4px;
+  border: var(--line-w) solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: inherit;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.desc-source.ed-draft {
+  border-color: var(--warn);
+}
+
+.desc-preview {
+  overflow: auto;
+}
+
+.desc-preview:focus {
+  outline: none;
+}
+
+/* The strip: 2 px --warn on the left marks what isn't in GitLab yet. */
+.ed-unpushed.pending {
+  border-left: 2px solid var(--warn);
+  border-top: var(--line-w) solid var(--line);
+}
+
+.np-row {
+  gap: 6px;
+}
+
+.np-row:hover {
+  background: none;
+}
+
+.np-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.np-diff {
+  padding: 0 6px;
+  white-space: pre-wrap;
+  max-height: 40vh;
+  overflow: auto;
+}
+
+.np-add {
+  color: var(--ok);
+}
+
+.np-del {
+  color: var(--warn);
+}
