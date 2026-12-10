@@ -1,16 +1,30 @@
-"""TODO.md structure and line transforms.
+"""TODO.md structure, line transforms and the TODO operations (design 1.3, 2.5).
 
-Pure functions on the file's text or its list of lines: nothing here reads or writes files.
-Every transform returns a new list and changes only the lines it is about.
+The transforms are pure functions on the file's list of lines: each returns a new list and
+changes only the lines it is about. The operations below them read and write TODO.md in a
+`session` and return the new structure.
 """
 
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Literal
 
-from iss.lists import META_RE, parse_line
+from iss import oplog
+from iss.address import repo_address
+from iss.config import Root
+from iss.errors import Refused, UserError
+from iss.issuefile import IssueMeta, IssueRecord, render_issue, revision
+from iss.lists import META_RE, Item, all_items, item_at, label_names, parse_line, render_line, resolve_link, tag_label
+from iss.oplog import Target
+from iss.report import Report
+from iss.session import Origin, Session, next_local_iid, session, utc_now
+from iss.util import norm_due, parse_dur, slug
+
+revision_of = revision  # the operations have a parameter named revision
 
 TODO_HEAD_RE = re.compile(r"^##\s+(.+?)\s*$")
 
@@ -210,3 +224,383 @@ def remove_heading(lines: list[str], name: str) -> list[str]:
     if end < len(lines) and not lines[end].strip():
         end += 1
     return [*lines[:at], *lines[end:]]
+
+
+# --------------------------------------------------------------------------- operations
+
+
+@dataclass
+class TodoStructure:
+    lines: list[TodoLine]
+    revision: str  # of TODO.md; "" if it doesn't exist
+
+
+@dataclass
+class TodoResult:
+    """An `ops.OpResult` (same fields) plus the new structure. Not a subclass: `ops` imports
+    this module, so this one can't import `ops` at load time."""
+
+    report: Report
+    entry_id: str | None = None
+    structure: TodoStructure | None = None
+
+
+def _todo_path(root: Root) -> Path:
+    return root.dir / "TODO.md"
+
+
+def _revision(root: Root) -> str:
+    path = _todo_path(root)
+    return revision(path) if path.exists() else ""
+
+
+def _structure(root: Root) -> TodoStructure:
+    path = _todo_path(root)
+    if not path.exists():
+        return TodoStructure([], "")
+    text = path.read_text(encoding="utf-8")
+    lines = parse_todo(text)
+    items = all_items(root)
+    for tl in lines:
+        if tl.kind == "issue" and tl.parsed is not None:
+            key, _ = resolve_link(root, root.dir, tl.parsed["link"], items)
+            if key is not None:
+                tl.key, tl.address = key, root.address_of(items[key])
+    return TodoStructure(lines, _revision(root))
+
+
+def todo_read(root_dir: Path) -> TodoStructure:
+    """TODO.md as it is in the file, issue lines with their key and address. No lock, no write."""
+    return _structure(Root(root_dir))
+
+
+def _check_revision(rev: str | None) -> Callable[[Root], None]:
+    def check(root: Root) -> None:
+        if rev is not None and _revision(root) != rev:
+            raise Refused(f"TODO.md changed since revision {rev}; reload it")
+
+    return check
+
+
+def _read_lines(root: Root) -> tuple[list[str], bool]:
+    text = _todo_path(root).read_text(encoding="utf-8")
+    return text.splitlines(), text.endswith("\n") or not text
+
+
+def _write_lines(root: Root, lines: list[str], newline: bool) -> None:
+    _todo_path(root).write_text("\n".join(lines) + ("\n" if newline and lines else ""), encoding="utf-8")
+
+
+def _line_address(root: Root, lines: list[str], i: int) -> list[str]:
+    """[address] of line `i` if it is an issue line that resolves, else []."""
+    if not 0 <= i < len(lines):
+        return []
+    p = parse_line(lines[i])
+    if p is None:
+        return []
+    items = all_items(root)
+    key, _ = resolve_link(root, root.dir, p["link"], items)
+    return [root.address_of(items[key])] if key is not None else []
+
+
+Change = Callable[[Session, list[str]], tuple[list[str], list[str], str]]
+
+
+def _todo_op(
+    root_dir: Path, what: str, change: Change, revision: str | None, origin: Origin, wait: float | None
+) -> TodoResult:
+    """Run `change(session, lines) -> (new lines, addresses, report text)` on TODO.md in a
+    session; a transform's `ValueError` is refused. Logged as kind `todo` when the file changes."""
+    with session(
+        root_dir, origin, f"todo {what}", wait=wait, track_todo=True, before_external=_check_revision(revision)
+    ) as s:
+        lines, newline = _read_lines(s.root)
+        try:
+            new, addresses, msg = change(s, lines)
+        except ValueError as e:
+            raise Refused(str(e)) from None
+        if new != lines:
+            _write_lines(s.root, new, newline)
+            s.rep.add("TODO.md", msg, address=addresses[0] if len(addresses) == 1 else None)
+            s.entry = oplog.new_entry(origin, "todo", addresses=addresses)
+    return TodoResult(s.rep, s.entry.id if s.entry is not None else None, _structure(s.root))
+
+
+def _resolve_item(root: Root, address: str) -> Item:
+    r = root.resolve(address)
+    if r.key is None:
+        found = f" ({', '.join(r.candidates)})" if r.candidates else ""
+        raise Refused(f"{address}: {r.problem or 'no such issue'}{found}")
+    it = item_at(root, root.dir / r.key)
+    if it is None:
+        raise Refused(f"{address}: can't read {r.key}")
+    return it
+
+
+def todo_add(
+    root_dir: Path,
+    address: str,
+    heading: str | None = None,
+    *,
+    revision: str | None = None,
+    origin: Origin = "cli",
+    wait: float | None = None,
+) -> TodoResult:
+    """The issue's line at the end of section `heading` (None: the end of the file)."""
+
+    def change(s: Session, lines: list[str]) -> tuple[list[str], list[str], str]:
+        root = s.root
+        it = _resolve_item(root, address)
+        items = all_items(root)
+        for ln in lines:
+            p = parse_line(ln)
+            if p is not None and resolve_link(root, root.dir, p["link"], items)[0] == it.key:
+                raise Refused(f"{address} is already in TODO.md")
+        addr = root.address_of(it)
+        where = f" under {heading}" if heading is not None else ""
+        return insert_line(lines, heading, render_line(it, root.dir)), [addr], f"added {addr}{where}"
+
+    return _todo_op(root_dir, "add", change, revision, origin, wait)
+
+
+def todo_move(
+    root_dir: Path,
+    line: int,
+    *,
+    before: int | None = None,
+    heading: str | None = None,
+    revision: str | None = None,
+    origin: Origin = "cli",
+    wait: float | None = None,
+) -> TodoResult:
+    """Move one issue or task line before line `before` or to the end of section `heading`."""
+
+    def change(s: Session, lines: list[str]) -> tuple[list[str], list[str], str]:
+        new = move_line(lines, line, before=before, heading=heading)
+        return new, _line_address(s.root, lines, line), f"moved line {line}"
+
+    return _todo_op(root_dir, "move", change, revision, origin, wait)
+
+
+def todo_remove(
+    root_dir: Path, line: int, *, revision: str | None = None, origin: Origin = "cli", wait: float | None = None
+) -> TodoResult:
+    """Remove one issue or task line; an issue's file is untouched."""
+
+    def change(s: Session, lines: list[str]) -> tuple[list[str], list[str], str]:
+        new = remove_line(lines, line)
+        return new, _line_address(s.root, lines, line), f"removed line {line}"
+
+    return _todo_op(root_dir, "remove", change, revision, origin, wait)
+
+
+def todo_add_heading(
+    root_dir: Path,
+    name: str,
+    *,
+    before: str | None = None,
+    revision: str | None = None,
+    origin: Origin = "cli",
+    wait: float | None = None,
+) -> TodoResult:
+    def change(s: Session, lines: list[str]) -> tuple[list[str], list[str], str]:
+        return add_heading(lines, name, before), [], f"added heading {name}"
+
+    return _todo_op(root_dir, "add heading", change, revision, origin, wait)
+
+
+def todo_rename_heading(
+    root_dir: Path,
+    name: str,
+    new: str,
+    *,
+    revision: str | None = None,
+    origin: Origin = "cli",
+    wait: float | None = None,
+) -> TodoResult:
+    def change(s: Session, lines: list[str]) -> tuple[list[str], list[str], str]:
+        return rename_heading(lines, name, new), [], f"renamed heading {name} to {new}"
+
+    return _todo_op(root_dir, "rename heading", change, revision, origin, wait)
+
+
+def todo_remove_heading(
+    root_dir: Path, name: str, *, revision: str | None = None, origin: Origin = "cli", wait: float | None = None
+) -> TodoResult:
+    """Remove a heading; its lines join the section above."""
+
+    def change(s: Session, lines: list[str]) -> tuple[list[str], list[str], str]:
+        return remove_heading(lines, name), [], f"removed heading {name}"
+
+    return _todo_op(root_dir, "remove heading", change, revision, origin, wait)
+
+
+def _one_line(v: str, what: str) -> str:
+    if not isinstance(v, str) or "\n" in v or "\r" in v:
+        raise ValueError(f"{what} must be one line")
+    return v.strip()
+
+
+def todo_add_task(
+    root_dir: Path,
+    text: str,
+    heading: str | None = None,
+    *,
+    revision: str | None = None,
+    origin: Origin = "cli",
+    wait: float | None = None,
+) -> TodoResult:
+    """A plain task `- [ ] {text}` (task syntax, normalised) at the end of section `heading`."""
+
+    def change(s: Session, lines: list[str]) -> tuple[list[str], list[str], str]:
+        t = parse_task(f"- [ ] {_one_line(text, 'a task')}")
+        if t is None:
+            raise ValueError("that is an issue line, not a plain task")
+        if not t["title"]:
+            raise ValueError("a task needs a title")
+        new = render_task(t)
+        return insert_line(lines, heading, new), [], f"added task {t['title']}"
+
+    return _todo_op(root_dir, "add task", change, revision, origin, wait)
+
+
+def _plain_task(lines: list[str], line: int) -> dict:
+    t = parse_task(lines[line]) if isinstance(line, int) and 0 <= line < len(lines) else None
+    if t is None:
+        raise Refused(f"line {line} is not a plain task")
+    return t
+
+
+def todo_edit_task(
+    root_dir: Path,
+    line: int,
+    *,
+    mark: str | None = None,
+    title: str | None = None,
+    struck: bool | None = None,
+    tags: list[str] | None = None,
+    priority: int | None = None,
+    due: str | None = None,
+    est: str | None = None,
+    revision: str | None = None,
+    origin: Origin = "cli",
+    wait: float | None = None,
+) -> TodoResult:
+    """Change a plain task line's parts; `None` leaves a part as it is (`due=""`/`est=""` clear
+    it). An issue line is refused: edit the issue."""
+
+    def change(s: Session, lines: list[str]) -> tuple[list[str], list[str], str]:
+        if 0 <= line < len(lines) and parse_line(lines[line]) is not None:
+            raise Refused(f"line {line} is an issue: edit the issue")
+        t = _plain_task(lines, line)
+        if mark is not None:
+            if not isinstance(mark, str) or len(mark) != 1 or mark in "[]\n\r":
+                raise ValueError(f"a mark is one character, not {mark!r}")
+            t["mark"] = mark
+        if title is not None:
+            t["title"] = " ".join(_one_line(title, "a title").split())
+            if not t["title"]:
+                raise ValueError("a task needs a title")
+        if struck is not None:
+            t["struck"] = bool(struck)
+        if tags is not None:
+            t["tags"] = [str(x).strip().lstrip("#") for x in tags if str(x).strip().lstrip("#")]
+            bad = [x for x in t["tags"] if not META_RE.match("#" + x)]
+            if bad:
+                raise ValueError(f"bad tag {bad[0]!r} (one word, no #)")
+        if priority is not None:
+            if isinstance(priority, bool) or not isinstance(priority, int) or not 0 <= priority <= 3:
+                raise ValueError(f"priority must be 0 to 3, not {priority!r}")
+            t["priority"] = priority
+        if due is not None:
+            t["due"] = norm_due(due)
+        if est is not None:
+            e = str(est).strip().replace(" ", "")
+            if e:
+                parse_dur(e)
+            t["est"] = e or None
+        new = render_task(t)
+        back = parse_task(new)
+        if back is None or back["title"] != t["title"]:
+            raise ValueError(f"title {t['title']!r} would not read back as it is; keep tags and dates out of it")
+        return [*lines[:line], new, *lines[line + 1 :]], [], f"edited task on line {line}"
+
+    return _todo_op(root_dir, "edit task", change, revision, origin, wait)
+
+
+def todo_task_to_issue(
+    root_dir: Path,
+    line: int,
+    repo: str,
+    *,
+    revision: str | None = None,
+    origin: Origin = "cli",
+    wait: float | None = None,
+) -> TodoResult:
+    """Turn a plain task line into an issue of the local repo `repo` (as `ops.find_repo` takes
+    it); the line is replaced in place by the issue's line, same index and indent."""
+    from iss.ops import find_repo  # ops imports this module
+
+    where = repo
+
+    def find(root: Root):
+        try:
+            r = find_repo(root, where)
+        except UserError as e:
+            raise Refused(str(e)) from None
+        if not r.local:
+            raise Refused(f"{where} is not a local repo")
+        return r
+
+    def check(root: Root) -> None:  # before anything is applied: a refusal writes nothing
+        _check_revision(revision)(root)
+        find(root)
+        path = _todo_path(root)
+        _plain_task(_read_lines(root)[0] if path.exists() else [], line)
+
+    with session(root_dir, origin, "todo task to issue", wait=wait, track_todo=True, before_external=check) as s:
+        root = s.root
+        r = find(root)
+        lines, newline = _read_lines(root)
+        t = _plain_task(lines, line)
+        ws = r.ws
+        if not t["title"]:
+            raise Refused(f"line {line} has no title")
+        known = label_names(root)
+        column = ws.columns.for_mark(t["mark"], ws.marks) or ws.columns.default
+        tags = []
+        for tag in t["tags"]:
+            if tag in ws.columns.label:  # `#doing` names the column, as in `iss new`
+                column = tag
+                continue
+            lab, problem = tag_label(ws, tag, known)
+            if problem:
+                raise Refused(problem)
+            tags.append(lab)
+        try:
+            rec = IssueRecord(
+                title=t["title"],
+                description="",
+                column=column,
+                closed=t["struck"] is True,
+                tags=sorted(set(tags)),
+                priority=t["priority"],
+                due=norm_due(t["due"]),
+                estimate=parse_dur(t["est"]),
+            )
+        except ValueError as e:
+            raise Refused(str(e)) from None
+        iid = next_local_iid(root, r)
+        meta: IssueMeta = {"iid": iid, "author": root.remotes[r.remote].comment_author(), "updated": utc_now()}
+        path = r.dir / f"{iid}-{slug(rec['title'])}.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(render_issue(rec, meta, r, []), encoding="utf-8")
+        it = item_at(root, path)
+        assert it is not None  # just written
+        lines[line] = render_line(it, root.dir, t["indent"])
+        _write_lines(root, lines, newline)
+        address = repo_address(root, r, iid)
+        s.rep.add(r.key, f"created {root.key(path)} ({address}) from TODO.md line {line}", address=address)
+        target = Target(address=address, key=root.key(path), repo=r.key, revision=revision_of(path))
+        s.entry = oplog.new_entry(origin, "new", targets=[target])
+    return TodoResult(s.rep, s.entry.id if s.entry is not None else None, _structure(root))
