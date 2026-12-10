@@ -108,7 +108,7 @@ def status(
                         res.conflicts.append(addr)
                         continue
                     base = bases.get(iid, {})
-                    ch = changed_fields(rec, bases.get(iid))
+                    ch = [] if repo.local else changed_fields(rec, bases.get(iid))  # local: nothing to push
                     if ch:
                         detail = ", ".join(
                             f"{f}: {base.get(f)!r} → {rec[f]!r}" if f != "description" else "description" for f in ch
@@ -124,13 +124,13 @@ def status(
                     if L.new_comment:
                         rep.add(repo.key, f"#{iid}: comment waiting to be posted", address=addr)
                         res.waiting_comments.append(addr)
-                for L in new:
+                for L in [] if repo.local else new:  # local: hand-made files were numbered above
                     assert L.rec is not None
                     addr = repo_address(root, repo, "new-" + L.path.stem.removeprefix("new-"))
                     rep.add(repo.key, f"{L.path.name}: new issue “{L.rec['title']}”", address=addr)
                     res.new_issues.append(addr)
                 last = (root.state.repos.get(repo.key) or RepoState()).last_sync
-                if not last:
+                if not last and not repo.local:
                     rep.add(repo.key, "never synced")
                     res.never_synced.append(repo.key)
     return res

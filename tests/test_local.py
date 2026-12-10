@@ -1,9 +1,13 @@
 """Local repos (design 1.1): numbers at creation, comments filed without a server."""
 
+import pytest
 from helpers import run
 
-from iss import oplog, ops
-from iss.issuefile import set_new_comment, split_file
+from iss import oplog, ops, remote_ops
+from iss.config import Root
+from iss.errors import UserError
+from iss.issuefile import set_new_comment, split_file, update_frontmatter
+from iss.lists import all_items
 
 MGMT = ("work", "mgmt", "mgmt")
 
@@ -149,3 +153,105 @@ def test_dry_run_files_no_local_comment(local_env, capsys):
     assert (root / ".sync" / "state.json").read_bytes() == state
     assert "#1: would file comment" in out
     assert "new-idea.md: would number" in out
+
+
+# Task 18: nothing to push, no server
+
+
+def test_local_issue_never_modified_or_unpushed(local_env, capsys):
+    root, _, _ = local_env
+    res = ops.new_issue(root, "work/mgmt/mgmt", "Plan")
+    assert res.item is not None
+    update_frontmatter(res.item.path, {"title": "Plan Q2"})
+    capsys.readouterr()
+    run("status")
+    out = capsys.readouterr().out
+    assert "mgmt" not in out, out
+    st = ops.status(root)
+    assert not any(c.address.startswith("me:") for c in st.changed)
+    assert not [a for a in st.new_issues if a.startswith("me:")]
+    assert "work/mgmt/mgmt" not in st.never_synced
+    r = Root(root)
+    it = all_items(r)["work/mgmt/mgmt/1-plan.md"]
+    assert ops.unpushed_fields(r, it) == []
+
+
+def test_sync_r_local_touches_no_server(local_env):
+    root, a, b = local_env
+    ops.new_issue(root, "work/mgmt/mgmt", "Plan")
+    na, nb = len(a.calls), len(b.calls)
+    run("sync", "-r", "me")
+    assert len(a.calls) == na and len(b.calls) == nb
+
+
+def test_sync_progress_total_excludes_local(local_env):
+    root, _, _ = local_env
+    seen = []
+    remote_ops.sync(root, push=True, remotes=["a"], progress=seen.append)
+    assert seen and all(p.total == 1 for p in seen)
+    assert all(p.remote != "me" for p in seen)
+
+
+def test_full_sync_skips_local_repo(local_env):
+    root, a, b = local_env
+    res = ops.new_issue(root, "work/mgmt/mgmt", "Plan")
+    assert res.item is not None
+    run("sync")  # files the item and refreshes lists once
+    before = res.item.path.read_bytes()
+    run("sync")
+    run("pull")
+    assert not [c for c in a.calls + b.calls if "mgmt" in c[1]]
+    assert res.item.path.read_bytes() == before
+
+
+def test_check_lists_local_remote(local_env, capsys):
+    root, _, _ = local_env
+    capsys.readouterr()
+    run("check")
+    out = capsys.readouterr().out
+    assert "✓ me  local\n" in out
+    assert "me: no username" not in out
+    c = next(c for c in remote_ops.check(root) if c.name == "me")
+    assert c.local and c.ok and c.url is None
+
+
+def test_boards_refuses_local_remote(local_env):
+    root, _, _ = local_env
+    with pytest.raises(UserError, match="me is a local remote; it has no boards"):
+        remote_ops.boards(root, "mgmt", "me")
+
+
+def test_boards_default_remote_ignores_local(env):
+    root, a, _ = env
+    (root / "iss.yaml").write_text(f'remotes:\n  a: {{url: "{a.url}", token_env: TOK}}\n  me: {{local: true}}\n')
+    a.boards[("groups", "group")] = []
+    assert remote_ops.boards(root, "group").boards == []
+
+
+def test_labels_skip_local_repo(local_env):
+    root, a, b = local_env
+    res = remote_ops.labels(root)
+    assert all(not r.repo.startswith("work/mgmt") for r in res.repos)
+    assert not [w for w, _ in res.report.lines if "mgmt" in w]
+
+
+def test_ignore_synced_keeps_local_issues_tracked(local_env):
+    root, _, _ = local_env
+    (root / "iss.yaml").write_text((root / "iss.yaml").read_text() + "ignore_synced: true\n")
+    ops.new_issue(root, "work/mgmt/mgmt", "Plan")
+    run("board")
+    gi = (root / ".gitignore").read_text()
+    assert "/work/mgmt/mgmt/" not in gi
+    assert "/work/example/api/\n" in gi and "/work/mgmt/INDEX.md\n" in gi
+
+
+def test_local_list_edits_apply(local_env):
+    root, _, _ = local_env
+    res = ops.new_issue(root, "work/mgmt/mgmt", "Plan")
+    assert res.item is not None
+    line = next(l for l in (root / "work" / "BOARD.md").read_text().splitlines() if "[mgmt#1]" in l)
+    todo = root / "TODO.md"
+    todo.write_text(todo.read_text() + "\n## Now\n\n" + line.replace("[ ]", "[/]", 1) + "\n")
+    run("board")
+    fm, _ = split_file(res.item.path.read_text())
+    assert fm["column"] == "doing"

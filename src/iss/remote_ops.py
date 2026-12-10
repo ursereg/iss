@@ -245,6 +245,9 @@ def check(root_dir: Path) -> list[RemoteCheck]:
     """`iss check`: which servers are reachable now. Reads only; no lock."""
     out = []
     for name, cfg in Root(root_dir).remotes.items():
+        if cfg.local:
+            out.append(RemoteCheck(name, None, True, True, None, None, cfg.username))
+            continue
         version, error = None, None
         try:
             version = str(GitLab(name, cfg).check().get("version", "?"))
@@ -282,7 +285,7 @@ def labels(
     by_remote: dict[str, list[Repo]] = {}
     for ws in root.select(workspaces):
         for repo in ws.repos:
-            if not repo.catchall and (not remotes or repo.remote in remotes):
+            if not repo.catchall and not repo.local and (not remotes or repo.remote in remotes):
                 by_remote.setdefault(repo.remote, []).append(repo)
     for rname, repos in by_remote.items():
         gl = GitLab(rname, root.remotes[rname])
@@ -350,9 +353,12 @@ def boards(root_dir: Path, path: str, remote: str | None = None) -> BoardsResult
     iss.yaml: this is the command that helps fix a broken workspace.yaml."""
     cfg = load_model(RootConfig, root_dir / CONFIG, CONFIG)
     remotes, marks = cfg.remotes, Marks(cfg.marks)
-    remote = remote or (next(iter(remotes)) if len(remotes) == 1 else None)
-    if remote is None or remote not in remotes:
-        raise UserError(f"pick a remote with -r ({', '.join(map(str, remotes))})")
+    servers = [k for k, rc in remotes.items() if not rc.local]
+    if remote is not None and remote in remotes and remotes[remote].local:
+        raise UserError(f"{remote} is a local remote; it has no boards")
+    remote = remote or (servers[0] if len(servers) == 1 else None)
+    if remote is None or remote not in servers:
+        raise UserError(f"pick a remote with -r ({', '.join(servers)})")
     kind, raw = GitLab(remote, remotes[remote]).boards(path)
     out = []
     for b in raw:

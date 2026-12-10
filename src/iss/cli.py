@@ -97,6 +97,9 @@ def cmd_labels(args):
 
 def cmd_check(args):
     for c in remote_ops.check(find_root()):
+        if c.local:
+            print(f"✓ {c.name}  local")
+            continue
         if c.ok:
             print(f"✓ {c.name}  {c.url}  GitLab {c.version}")
         else:

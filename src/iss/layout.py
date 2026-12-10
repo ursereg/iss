@@ -37,14 +37,15 @@ END = "# <<< iss"
 def ignore_lines(root: Root) -> list[str]:
     """What `iss pull` rebuilds: issue folders, INDEX.md, .schema/, .sync/base/; and the operation
     log. Folders no repo maps to any more stay listed, so their issues don't enter git. Not catch-all
-    folders: their issues aren't always fetched again."""
+    folders: their issues aren't always fetched again. Not local repos' folders: nothing can rebuild
+    them."""
     lines = {"/.schema/", "/.sync/base/", "/.sync/oplog.jsonl"}
     for ws in root.workspaces.values():
         for p in ws.projects:
             if (ws.dir / p / "project.yaml").exists():
                 lines.add(f"/{rel(ws.dir / p / 'INDEX.md', root.dir)}")
         for r in ws.repos:
-            if not r.catchall:
+            if not r.catchall and not r.local:
                 lines.add(f"/{rel(r.dir, root.dir)}/")
         for d in unmapped_dirs(ws):
             lines.add(f"/{rel(d, root.dir)}/")

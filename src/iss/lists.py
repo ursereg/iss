@@ -466,12 +466,12 @@ def regen_todo(root: Root, renames: dict | None = None, held: frozenset = frozen
 
 def warn_unknown_tags(root: Root, rep: Report, wss: list) -> list[tuple[str, str]]:
     """Offline: tags in issue files that weren't labels of their project at the last sync.
-    Returns them as (address, tag)."""
+    Returns them as (address, tag). Not for local repos: their tags are free."""
     found: list[tuple[str, str]] = []
     for ws in wss:
         for repo in ws.repos:
             cached = root.state.labels.get(repo.key)
-            if cached is None:
+            if cached is None or repo.local:
                 continue
             by_iid, new, _ = load_locals(repo)
             for L in [*by_iid.values(), *new]:
