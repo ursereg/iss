@@ -31,7 +31,7 @@ environment variable named in `iss.yaml` (or use `token_cmd: "pass show gitlab/w
       project.yaml                 repos:  api: work:group/api   (or groups: [work:group])
       INDEX.md                     generated: open issues per repo, tag index
       api/12-fix-login.md          one file per issue
-  .sync/                           snapshots of the last sync (don't edit)
+  .sync/                           snapshots of the last sync, write lock, operation log (don't edit)
   .schema/                         JSON Schema of the YAML files, for your editor
 ```
 
@@ -59,8 +59,9 @@ pointing there; add the same line to older files. Unknown keys are errors.
 |---|---|---|
 | `iss status` | no | local changes, conflicts, comments waiting to be posted |
 | `iss board` | no | apply edits made on BOARD/TODO lines, refresh BOARD/TODO/INDEX (all workspaces) |
-| `iss new work/platform/api "Title #tag !! [2026-12-20] est:2h"` | no | new local issue, created in GitLab on next sync |
-| `iss check` | yes | which servers are reachable right now (and which have no `username:`) |
+| `iss new work/platform/api "Title #tag !! [2026-12-20] est:2h"` | no | new local issue, created in GitLab on next sync (in a [local repo](#local-issues): numbered at once) |
+| `iss delete <address>` | no | delete an issue of a local repo, or a new one not yet created in GitLab, and its TODO.md lines; GitLab issues are refused (close them). See [Issue addresses](#issue-addresses) |
+| `iss check` | yes | which servers are reachable right now (and which have no `username:`); local remotes show as `local` |
 | `iss boards <group-or-repo> [-r remote]` | yes | print existing GitLab boards as `columns:` config |
 | `iss pull [workspace] [-r remote]` | yes | fetch and merge; never writes to GitLab |
 | `iss sync [workspace] [-r remote] [-n]` | yes | pull, then push your changes, comments and new issues. `-n` = dry run: reports what would happen, writes no file. `--project-labels` / `--group-labels`: see Labels |
@@ -72,6 +73,70 @@ pointing there; add the same line to older files. Unknown keys are errors.
 show what each sync did, and `git revert` undoes it locally. If the issues folder is
 inside another repo, those commits go there and contain only the issues folder.
 
+### One writer at a time, and the log
+
+Every command that writes (`status`, `board`, `new`, `delete`, `pull`, `sync`) holds
+`.sync/lock` while it runs. A second one waits up to 5 seconds, then stops and says who
+holds the lock (`another iss is writing in this folder (cli sync, pid 4242, since
+14:03:12); waited 5s, try again`). The lock goes away with the process, even if it's
+killed, so there's never a stale lock to delete. Dry runs (`-n`), `check`, `labels` and
+`boards` don't take it.
+
+What they change is appended to `.sync/oplog.jsonl`, one JSON line per operation: when,
+from where, which issues by [address](#issue-addresses), and each field's old and new value.
+`iss new` and `iss delete` add a line (a delete keeps the file's content); `pull` and `sync`
+add their report, plus a line per conflict and per skipped remote or refused issue. Edits
+you typed on BOARD/TODO lines, comments filed and files numbered in local repos are
+logged as `external` by whichever command applied them. Only the last 5000 entries are
+kept. The CLI doesn't read the log; it's there for the web app's history and undo.
+
+## Local issues
+
+A remote with `local: true` has no server: its issues live only in your files. Use it
+for your own tasks that should sit on a board next to GitLab issues.
+
+```yaml
+# iss.yaml
+remotes:
+  me: {local: true}           # optional: username: for comments, else your OS user
+```
+
+```yaml
+# project.yaml
+repos:
+  mgmt: me:mgmt
+```
+
+A local repo is an ordinary repo: one file per issue, columns, BOARD.md, INDEX.md and
+TODO.md work as usual. What differs:
+
+- `iss new` gives the issue its number at once (one above the highest, never reused, even
+  after a delete; the next number is kept in `.sync/state.json`). A `new-*.md` file you make
+  by hand is numbered and renamed by the next command that writes (`iss board` will do).
+- Text under `## New comment` is filed under `## Comments` by the next command that
+  writes, with your `username:` (or OS user) and the time.
+- Nothing is ever pushed: no "not pushed", no conflicts, and tags are free (no label check).
+  `iss sync` and `iss pull` leave local repos to the list edits, numbering and comments
+  above; `iss check` lists the remote as `✓ me  local`.
+- `iss delete` removes a local issue (and its TODO.md lines).
+- A local remote takes only `local` and `username`; server keys (`url`, tokens, `timeout`,
+  inbox settings…) are refused. It has no `groups:`, and each `me:<path>` names one repo
+  across all workspaces.
+
+## Issue addresses
+
+Each issue has an address: `<remote>:<path>#<number>`, e.g. `work:group/api#12` or
+`me:mgmt#3`. A new issue not yet created in GitLab is `#new-…` after its file name
+(`api/new-fix-login.md` → `work:group/api#new-fix-login`); its address changes once a sync
+has created it. If the same `remote:path` is mapped in two places, the address gets the
+repo's folder as a suffix, `work:group/api#12@work/platform/api`.
+
+`iss delete` takes an address. It also accepts the short forms `api#12`, `platform/api#12` and `work/platform/api#12`, the
+file's path in the issues folder, or the issue's GitLab URL. An address without the
+`@` suffix works as long as only one of the copies has that issue; otherwise iss lists
+the full addresses to choose from. `iss new` takes `remote:path` in place of
+`workspace/project/repo` when that repo is mapped only once.
+
 ## Keeping the issues folder in your notes repo
 
 Put the folder inside your notes repo (`iss init ~/notes/issues` doesn't create a
@@ -82,8 +147,9 @@ marked block in the folder's `.gitignore` listing what iss can rebuild:
 |---|---|
 | `iss.yaml`, `workspace.yaml`, `project.yaml` | issue folders (`iss pull`) |
 | `TODO.md`, `BOARD.md` (your order) | `INDEX.md`, `.sync/base/` (`iss pull`) |
-| `.sync/state.json` (inbox memory, list edits) | `.schema/` (`iss schema`) |
-| inbox finds from repos you don't mirror (`_assigned/`) | |
+| `.sync/state.json` (inbox memory, list edits, next local numbers) | `.schema/` (`iss schema`) |
+| inbox finds from repos you don't mirror (`_assigned/`) | `.sync/oplog.jsonl` (the operation log) |
+| local repos' issue folders (nothing can rebuild them) | |
 
 After a fresh checkout, `iss pull` downloads every open issue again;
 `iss pull --all-closed` also brings back older closed ones. Edits, new issues and

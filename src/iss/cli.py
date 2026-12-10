@@ -9,9 +9,9 @@ Layout (the root is the folder that holds iss.yaml):
     <workspace>/<project>/project.yaml   repos: name -> remote:group/path
     <workspace>/<project>/INDEX.md       generated index
     <workspace>/<project>/<repo>/<iid>-slug.md   one file per issue
-    .sync/                         last-synced snapshots and sync state (don't edit)
+    .sync/                         last-synced snapshots, sync state, write lock, operation log (don't edit)
 
-Commands: init, check, status, board, new, pull, sync, schema.  Run `iss <cmd> -h`.
+Commands: init, check, status, board, new, delete, pull, sync, boards, labels, schema.  Run `iss <cmd> -h`.
 """
 
 from __future__ import annotations
