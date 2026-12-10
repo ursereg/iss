@@ -3,13 +3,13 @@ import { draggable, dropTargetForElements } from "@atlaskit/pragmatic-drag-and-d
 import { combine } from "@atlaskit/pragmatic-drag-and-drop/combine";
 import { createMemo, createSignal, For, onCleanup, onMount } from "solid-js";
 import type { ConfigView } from "../api/types";
-import { notify } from "../data/notices";
 import { useConfig, useIssueMap } from "../data/queries";
 import { activateTab, closeTab, moveTab } from "../lib/layout";
 import { viewTitle } from "../lib/views";
 import { dropTab } from "../state/selectionStore";
 import { layoutStore } from "../state/layoutStore";
 import { dragData, readDrag } from "./dnd";
+import { ViewMenu } from "./ViewMenu";
 
 const EMPTY_CONFIG: ConfigView = { error: null, ignore_synced: false, marks: {}, remotes: [], workspaces: [] };
 
@@ -131,9 +131,7 @@ export function TabStrip(props: { groupId: string; focused: boolean }) {
       <For each={tabIds()}>
         {(id) => <TabItem id={id} active={group()?.active === id} title={title(id)} dropBefore={dropBeforeId() === id} />}
       </For>
-      <button class="tab-add" title="Open a view" aria-label="Open a view" onClick={() => notify("View menu: not built yet")}>
-        +
-      </button>
+      <ViewMenu groupId={props.groupId} />
     </div>
   );
 }

@@ -1,0 +1,119 @@
+/* Top bar parts (Task 10) and the Kobalte menus / popovers they open. */
+
+.goto-anchor {
+  display: inline-flex;
+}
+
+.goto {
+  width: 140px;
+}
+
+.remotes {
+  display: inline-flex;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+.remote-ok {
+  color: var(--ok);
+}
+
+.remote-down {
+  color: var(--warn);
+}
+
+.remote-local {
+  color: var(--dim);
+}
+
+.remote-unknown {
+  color: var(--dim);
+  font-style: italic;
+}
+
+.to-push {
+  color: var(--warn);
+  white-space: nowrap;
+}
+
+.list-edits {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--warn);
+  white-space: nowrap;
+}
+
+.sync-progress {
+  white-space: nowrap;
+}
+
+/* ---- menus and popovers (portalled to body) ---- */
+
+.kmenu {
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  min-width: 120px;
+  max-height: 70vh;
+  overflow: auto;
+  padding: 2px 0;
+  background: var(--panel);
+  border: var(--line-w) solid var(--line);
+  border-radius: var(--radius);
+  outline: none;
+}
+
+.kmenu-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: var(--row);
+  padding: 0 8px;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+  outline: none;
+}
+
+.kmenu-item[data-highlighted],
+.kmenu-item:focus-visible,
+.kmenu-item:hover,
+.kmenu-sub[data-expanded] {
+  background: var(--sel);
+}
+
+.kmenu-sub::after {
+  content: "›";
+  margin-left: auto;
+  padding-left: 12px;
+  color: var(--dim);
+}
+
+.kmenu-indent {
+  padding-left: 20px;
+  color: var(--dim);
+}
+
+.kmenu-label {
+  height: var(--row);
+  line-height: var(--row);
+  padding: 0 8px;
+  color: var(--dim);
+}
+
+.kmenu-check {
+  display: inline-block;
+  width: 10px;
+}
+
+.kmenu-sep {
+  height: 0;
+  margin: 2px 0;
+  border: 0;
+  border-top: var(--line-w) solid var(--line);
+}

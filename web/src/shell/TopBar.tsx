@@ -1,18 +1,118 @@
-// Top bar (design 2.4). Here: name, the focused tab's filter, theme toggle; Task 10 completes it.
-import { createMemo } from "solid-js";
+// Top bar (design 2.4), left to right: name, workspace switch, go-to, filter of the focused tab,
+// remote states, edits to push, list edits waiting, Pull / Sync, theme toggle and settings menu.
+import { DropdownMenu } from "@kobalte/core/dropdown-menu";
+import { useQueryClient } from "@tanstack/solid-query";
+import { createMemo, For, Show } from "solid-js";
+import { applyListEdits, startSync } from "../data/mutations";
+import { useConfig, useIssues, useServerState } from "../data/queries";
 import { parseFilter } from "../lib/filter";
 import { focusedTab, setFilter } from "../lib/layout";
-import { toggledTheme } from "../lib/settings";
+import { toggledTheme, type Density, type ThemeSetting } from "../lib/settings";
 import { layoutStore } from "../state/layoutStore";
 import { osDark, setSettings, settings, shownTheme } from "../state/settingsStore";
+import { GoTo } from "./GoTo";
+import { RemoteStates } from "./RemoteStates";
+import "./topbar.css";
+
+const THEMES: ThemeSetting[] = ["system", "dark", "light"];
+const DENSITIES: Density[] = [20, 22, 26];
+
+function SettingsMenu() {
+  return (
+    <DropdownMenu placement="bottom-end" gutter={2}>
+      <DropdownMenu.Trigger class="ctl" title="Settings" aria-label="Settings">
+        ⋯
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Portal>
+        <DropdownMenu.Content class="kmenu">
+          <DropdownMenu.Group>
+            <DropdownMenu.GroupLabel class="kmenu-label">theme</DropdownMenu.GroupLabel>
+            <DropdownMenu.RadioGroup
+              value={settings().theme}
+              onChange={(v) => setSettings({ theme: v as ThemeSetting })}
+            >
+              <For each={THEMES}>
+                {(t) => (
+                  <DropdownMenu.RadioItem class="kmenu-item" value={t} closeOnSelect={false}>
+                    <DropdownMenu.ItemIndicator class="kmenu-check" forceMount>
+                      {settings().theme === t ? "•" : ""}
+                    </DropdownMenu.ItemIndicator>
+                    {t}
+                  </DropdownMenu.RadioItem>
+                )}
+              </For>
+            </DropdownMenu.RadioGroup>
+          </DropdownMenu.Group>
+          <DropdownMenu.Separator class="kmenu-sep" />
+          <DropdownMenu.Group>
+            <DropdownMenu.GroupLabel class="kmenu-label">row height</DropdownMenu.GroupLabel>
+            <DropdownMenu.RadioGroup
+              value={String(settings().density)}
+              onChange={(v) => setSettings({ density: Number(v) as Density })}
+            >
+              <For each={DENSITIES}>
+                {(d) => (
+                  <DropdownMenu.RadioItem class="kmenu-item" value={String(d)} closeOnSelect={false}>
+                    <DropdownMenu.ItemIndicator class="kmenu-check" forceMount>
+                      {settings().density === d ? "•" : ""}
+                    </DropdownMenu.ItemIndicator>
+                    {d} px
+                  </DropdownMenu.RadioItem>
+                )}
+              </For>
+            </DropdownMenu.RadioGroup>
+          </DropdownMenu.Group>
+        </DropdownMenu.Content>
+      </DropdownMenu.Portal>
+    </DropdownMenu>
+  );
+}
 
 export function TopBar() {
+  const qc = useQueryClient();
+  const config = useConfig();
+  const state = useServerState();
+  const issues = useIssues();
+
   const tab = createMemo(() => focusedTab(layoutStore.layout()));
   const bad = createMemo(() => parseFilter(tab()?.filter ?? "").bad);
+
+  const workspaces = () => config.data?.workspaces ?? [];
+  const selectedWs = () => {
+    const ws = workspaces();
+    const s = settings().workspace;
+    return ws.some((w) => w.name === s) ? s : (ws[0]?.name ?? null);
+  };
+
+  const toPush = createMemo(() => (issues.data?.issues ?? []).filter((s) => !s.local && s.unpushed.length > 0));
+  const pending = () => state.data?.pending ?? 0;
+  const sync = () => state.data?.sync;
+  const running = () => sync()?.running ?? false;
+  const progress = () => {
+    const p = sync()?.progress;
+    return p ? `sync: ${p.phase} ${p.done}/${p.total}` : "sync: starting";
+  };
 
   return (
     <div class="topbar">
       <span class="brand">iss</span>
+      <Show when={workspaces().length > 0}>
+        <span class="seg" role="group" aria-label="Workspace">
+          <For each={workspaces()}>
+            {(w) => (
+              <button
+                class="ctl"
+                aria-pressed={selectedWs() === w.name}
+                title={`Workspace ${w.name}: default scope of new project views`}
+                onClick={() => setSettings({ workspace: w.name })}
+              >
+                {w.name}
+              </button>
+            )}
+          </For>
+        </span>
+      </Show>
+      <GoTo />
       <input
         id="filter"
         class="ctl filter"
@@ -32,6 +132,43 @@ export function TopBar() {
         }}
       />
       <span class="spacer" />
+      <RemoteStates remotes={state.data?.remotes ?? []} />
+      <Show when={toPush().length > 0}>
+        <span class="to-push" title={toPush().map((s) => `${s.short_ref}: ${s.unpushed.join(", ")}`).join("\n")}>
+          {toPush().length} to push
+        </span>
+      </Show>
+      <Show when={pending() > 0}>
+        <span class="list-edits">
+          {pending()} list {pending() === 1 ? "edit" : "edits"} waiting ·{" "}
+          <button
+            class="ctl"
+            title="Apply the edits made by hand in TODO.md and BOARD.md"
+            onClick={() => void applyListEdits(qc)}
+          >
+            Apply
+          </button>
+        </span>
+      </Show>
+      <Show when={running()}>
+        <span class="dim sync-progress">{progress()}</span>
+      </Show>
+      <button
+        class="ctl"
+        disabled={running()}
+        title="Fetch from the remotes, push nothing"
+        onClick={() => void startSync(qc, { push: false })}
+      >
+        Pull
+      </button>
+      <button
+        class="ctl"
+        disabled={running()}
+        title="Fetch from the remotes and push local edits"
+        onClick={() => void startSync(qc, { push: true })}
+      >
+        Sync
+      </button>
       <button
         class="ctl"
         title="Switch theme"
@@ -39,6 +176,7 @@ export function TopBar() {
       >
         {shownTheme() === "dark" ? "light" : "dark"}
       </button>
+      <SettingsMenu />
     </div>
   );
 }
