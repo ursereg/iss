@@ -24,115 +24,26 @@ import subprocess
 import sys
 from pathlib import Path
 
-from iss import __version__, ops
+from iss import __version__, ops, remote_ops
 from iss.config import CONFIG, Marks, Repo, Root, RootConfig, find_root, load_model
 from iss.errors import ApiError, Unreachable, UserError
 from iss.gitlab import GitLab
-from iss.inbox import InboxEvent, apply_inbox
-from iss.layout import report_unmapped, write_gitignore
-from iss.lists import ingest, refresh_lists, regen_todo
 from iss.report import Report
 from iss.schema import SCHEMA_DIR, write_schemas
-from iss.sync import inbox_server, refresh_groups, retire_catchall, sync_repo
 from iss.util import rel
-from iss.vcs import git_commit, git_top
+from iss.vcs import git_top
 
 
 def cmd_sync(args, push: bool):
-    root = Root(find_root())
-    wss = root.select(args.workspace)
-    rep, renames = Report(), {}
-    if not args.dry_run and (problem := git_commit(root, f"iss: snapshot before {'sync' if push else 'pull'}")):
-        rep.add("git", f"git commit skipped: {problem}")
-    held = ingest(root, rep, write=not args.dry_run)
-    if not args.dry_run:
-        refresh_lists(root, held=frozenset(held))
-    events: list[InboxEvent] = []
-    synced: set[str] = set()  # remote:path of mirrored repos synced this time
-    by_remote: dict[str, list[Repo]] = {}
-    for ws in wss:
-        for repo in ws.repos:
-            if not repo.catchall:  # synced by inbox_server, finds only
-                by_remote.setdefault(repo.remote, []).append(repo)
-    for ws in wss:
-        for g in ws.groups:
-            by_remote.setdefault(g.spec.remote, [])
-    server_inbox = {k for k, rc in root.remotes.items() if rc.inbox_workspace in {w.name for w in wss}}
-    for k in sorted(server_inbox):
-        by_remote.setdefault(k, [])
-    for rname, repos in by_remote.items():
-        if args.remote and rname not in args.remote:
-            continue
-        gl = GitLab(rname, root.remotes[rname])
-        try:
-            gl.check()
-        except Unreachable as e:
-            rep.add(f"remote {rname}", f"✗ skipped, not reachable: {e}")
-            continue
-        except ApiError as e:
-            rep.add(f"remote {rname}", f"✗ skipped, token or access problem: {e}")
-            continue
-        if push and gl.readonly:
-            rep.add(f"remote {rname}", "read-only: pulling only, local changes stay local")
-        try:
-            refresh_groups(root, gl, rname, wss, rep)
-        except Unreachable as e:
-            rep.add(f"remote {rname}", f"✗ connection lost, stopping this remote: {e}")
-            continue
-        repos = [r for ws in wss for r in ws.repos if r.remote == rname and not r.catchall]
-        for repo in repos:
-            try:
-                policy = getattr(args, "new_labels", None) or root.remotes[rname].new_labels
-                sync_repo(
-                    root,
-                    gl,
-                    repo,
-                    push and not gl.readonly,
-                    args.dry_run,
-                    rep,
-                    renames,
-                    frozenset(held),
-                    policy,
-                    events,
-                    all_closed=args.all_closed,
-                )
-                synced.add(repo.path)
-            except Unreachable as e:
-                rep.add(f"remote {rname}", f"✗ connection lost, stopping this remote: {e}")
-                break
-            except ApiError as e:
-                rep.add(repo.key, f"✗ {e}")
-        else:
-            if rname in server_inbox:
-                policy = getattr(args, "new_labels", None) or root.remotes[rname].new_labels
-                try:
-                    inbox_server(
-                        root,
-                        gl,
-                        rname,
-                        push and not gl.readonly,
-                        args.dry_run,
-                        rep,
-                        renames,
-                        frozenset(held),
-                        policy,
-                        events,
-                        frozenset(r.path for r in repos if r.path in synced),
-                    )
-                except Unreachable as e:
-                    rep.add(f"remote {rname}", f"✗ connection lost during inbox queries: {e}")
-    retire_catchall(root, rep, renames, args.dry_run, {k for k in by_remote if not args.remote or k in args.remote})
-    if renames and not args.dry_run:
-        regen_todo(root, renames, frozenset(held))  # so the inbox sees moved issues as listed
-    apply_inbox(root, events, rep, args.dry_run)
-    report_unmapped(root, wss, rep)
-    if not args.dry_run:
-        refresh_lists(root, renames, frozenset(held))
-        root.save_state()
-        write_gitignore(root)
-        if problem := git_commit(root, f"iss: {'sync' if push else 'pull'}"):
-            rep.add("git", f"git commit skipped: {problem}")
-    rep.show()
+    remote_ops.sync(
+        find_root(),
+        push=push,
+        workspaces=args.workspace,
+        remotes=args.remote,
+        dry_run=args.dry_run,
+        new_labels=getattr(args, "new_labels", None),
+        all_closed=args.all_closed,
+    ).report.show()
 
 
 def cmd_status(args):
