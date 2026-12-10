@@ -11,7 +11,7 @@ Layout (the root is the folder that holds iss.yaml):
     <workspace>/<project>/<repo>/<iid>-slug.md   one file per issue
     .sync/                         last-synced snapshots, sync state, write lock, operation log (don't edit)
 
-Commands: init, check, status, board, new, delete, pull, sync, boards, labels, schema.  Run `iss <cmd> -h`.
+Commands: init, check, status, board, new, delete, pull, sync, boards, labels, schema, serve.  Run `iss <cmd> -h`.
 """
 
 from __future__ import annotations
@@ -27,6 +27,7 @@ from iss import __version__, ops, remote_ops
 from iss.config import CONFIG, find_root
 from iss.errors import UserError
 from iss.schema import SCHEMA_DIR, write_schemas
+from iss.server import DEFAULT_PORT
 from iss.util import rel
 from iss.vcs import git_top
 
@@ -167,6 +168,16 @@ def cmd_schema(args):
         print(f"{SCHEMA_DIR}/ is up to date")
 
 
+def cmd_serve(args):
+    import iss.server
+
+    if iss.server.missing_web_deps():
+        raise UserError(iss.server.INSTALL_HINT)
+    from iss.server.run import serve
+
+    serve(find_root(), port=args.port, open_browser=args.open, allow_origins=args.allow_origin)
+
+
 def cmd_init(args):
     d = Path(args.dir).expanduser()
     if (d / CONFIG).exists():
@@ -256,6 +267,17 @@ def main(argv=None):
     p = sub.add_parser("delete", help="delete a local issue, or a new one not yet created in GitLab")
     p.add_argument("address")
     p.set_defaults(fn=cmd_delete)
+    p = sub.add_parser("serve", help="run the local web app on 127.0.0.1")
+    p.add_argument("--port", type=int, default=DEFAULT_PORT, help=f"port to listen on (default {DEFAULT_PORT})")
+    p.add_argument("--open", action="store_true", help="open the app in the browser once it runs")
+    p.add_argument(
+        "--allow-origin",
+        action="append",
+        default=[],
+        metavar="URL",
+        help="also accept this loopback origin, e.g. the frontend dev server http://localhost:5173",
+    )
+    p.set_defaults(fn=cmd_serve)
     args = ap.parse_args(argv)
     try:
         args.fn(args)
