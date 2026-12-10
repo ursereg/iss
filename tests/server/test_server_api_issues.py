@@ -1,0 +1,157 @@
+import threading
+
+import pytest
+
+pytest.importorskip("fastapi")
+
+from helpers import fm_edit
+from srv_seed import API1, INFRA1, MGMT1
+
+from iss import lock, oplog
+from iss.server.models import BulkResponse, IssueResponse, OpResponse, PendingView, TodoView
+
+
+def _path(srv, address):
+    return srv.ctx.index.find(address).path
+
+
+def _revision(srv, address):
+    return srv.client.get("/api/issue", params={"address": address}).json()["revision"]
+
+
+def test_edit_writes_logs_and_publishes(srv):
+    rev = _revision(srv, API1)
+    r = srv.client.post("/api/issue/edit", json={"address": API1, "revision": rev, "changes": {"title": "Fix logout"}})
+    assert r.status_code == 200, r.text
+    res = IssueResponse.model_validate(r.json())
+    assert res.address == API1
+    assert res.revision != rev
+    assert res.issue is not None and res.issue.title == "Fix logout"
+    assert res.issue.revision == res.revision
+    assert res.entry_id is not None
+    assert "title: Fix logout\n" in _path(srv, API1).read_text()
+    last = oplog.read(srv.root, limit=1)[0]
+    assert last.origin == "app" and last.id == res.entry_id
+    changed = [s for e in srv.events if e.type == "issues" for s in e.data["changed"]]
+    assert any(s["address"] == API1 and s["title"] == "Fix logout" for s in changed)
+
+
+def test_edit_stale_revision_409_with_current(srv):
+    before = _path(srv, API1).read_bytes()
+    r = srv.client.post("/api/issue/edit", json={"address": API1, "revision": "0" * 16, "changes": {"title": "Nope"}})
+    assert r.status_code == 409
+    body = r.json()
+    assert "changed since revision" in body["error"]
+    assert body["issue"]["title"] == "Fix login"
+    assert body["issue"]["revision"] == _revision(srv, API1)
+    assert _path(srv, API1).read_bytes() == before
+
+
+def test_edit_other_refusal_409_without_issue(srv):
+    r = srv.client.post("/api/issue/edit", json={"address": API1, "changes": {"nonsense": 1}})
+    assert r.status_code == 409
+    assert r.json()["issue"] is None
+
+
+def test_edit_waits_behind_held_lock(srv):
+    rev = _revision(srv, API1)
+    out = {}
+
+    def send():
+        out["r"] = srv.client.post(
+            "/api/issue/edit", json={"address": API1, "revision": rev, "changes": {"title": "Waited"}}
+        )
+
+    with lock.hold(srv.root, "test"):
+        t = threading.Thread(target=send)
+        t.start()
+        t.join(0.3)
+        assert t.is_alive()
+        assert "r" not in out
+    t.join(5)
+    assert not t.is_alive()
+    assert out["r"].status_code == 200, out["r"].text
+    assert out["r"].json()["issue"]["title"] == "Waited"
+
+
+def test_new_on_gitlab_and_local_repo(srv):
+    r = srv.client.post("/api/issue/new", json={"where": "work/example/api", "line": "Cache tokens", "body": "Why."})
+    assert r.status_code == 200, r.text
+    res = IssueResponse.model_validate(r.json())
+    assert res.address == "a:group/api#new-cache-tokens"
+    assert res.issue is not None and res.issue.new_issue and res.issue.description.strip() == "Why."
+
+    r = srv.client.post("/api/issue/new", json={"where": "work/mgmt/mgmt", "line": "Note #x !"})
+    assert r.status_code == 200, r.text
+    res = IssueResponse.model_validate(r.json())
+    assert res.address == "me:mgmt#3"
+    assert res.issue is not None and res.issue.priority == 1 and res.issue.title == "Note"
+    assert res.revision == res.issue.revision
+    addresses = {i["address"] for i in srv.client.get("/api/issues").json()["issues"]}
+    assert {"a:group/api#new-cache-tokens", "me:mgmt#3"} <= addresses
+
+
+def test_new_unknown_repo_refused(srv):
+    r = srv.client.post("/api/issue/new", json={"where": "work/nowhere", "line": "X"})
+    assert r.status_code in (400, 409)
+    assert r.json()["error"]
+
+
+def test_delete_local_and_refuse_gitlab(srv):
+    def todo_addresses():
+        view = TodoView.model_validate(srv.client.get("/api/todo").json())
+        return [ln.address for ln in view.lines if ln.address]
+
+    assert MGMT1 in todo_addresses()
+    path = _path(srv, MGMT1)
+    r = srv.client.post("/api/issue/delete", json={"address": MGMT1})
+    assert r.status_code == 200, r.text
+    res = OpResponse.model_validate(r.json())
+    assert res.entry_id is not None
+    assert not path.exists()
+    assert MGMT1 not in todo_addresses()
+    assert any(e.type == "issues" and e.data["removed"] for e in srv.events)
+
+    before = _path(srv, API1).read_bytes()
+    r = srv.client.post("/api/issue/delete", json={"address": API1})
+    assert r.status_code == 409
+    assert "close it instead" in r.json()["error"]
+    assert _path(srv, API1).read_bytes() == before
+
+
+def test_bulk_partial(srv):
+    fm_edit(_path(srv, INFRA1), conflict={"title": "Theirs"})
+    n = len(oplog.read(srv.root))
+    r = srv.client.post(
+        "/api/issues/bulk", json={"addresses": [API1, MGMT1, INFRA1], "change": {"fields": {"priority": 3}}}
+    )
+    assert r.status_code == 200, r.text
+    res = BulkResponse.model_validate(r.json())
+    assert [(p.address, p.ok) for p in res.results] == [(API1, True), (MGMT1, True), (INFRA1, False)]
+    assert res.results[2].reason and "conflict" in res.results[2].reason
+    log = oplog.read(srv.root)
+    assert len(log) == n + 1
+    assert log[0].kind == "bulk" and log[0].id == res.entry_id and log[0].origin == "app"
+    summaries = {i["address"]: i for i in srv.client.get("/api/issues").json()["issues"]}
+    assert summaries[API1]["priority"] == 3 and summaries[MGMT1]["priority"] == 3
+
+
+def test_apply_list_edits(srv):
+    todo = srv.root / "TODO.md"
+    todo.write_text(todo.read_text().replace(") Fix login #doing", ") Fix login today #doing"))
+    srv.ctx.rescan()
+    assert PendingView.model_validate(srv.client.get("/api/pending").json()).count == 1
+
+    r = srv.client.post("/api/apply-list-edits")
+    assert r.status_code == 200, r.text
+    OpResponse.model_validate(r.json())
+    assert "title: Fix login today\n" in _path(srv, API1).read_text()
+    assert srv.client.get("/api/pending").json()["count"] == 0
+    assert any(e.origin == "external" for e in oplog.read(srv.root, limit=3))
+
+
+def test_bad_body_422(srv):
+    r = srv.client.post("/api/issue/edit", json={"changes": {"title": "X"}})
+    assert r.status_code == 422
+    assert "address" in r.json()["error"]
+    assert srv.client.post("/api/issues/bulk", json={"addresses": [API1]}).status_code == 422
