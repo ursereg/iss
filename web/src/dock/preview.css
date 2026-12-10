@@ -1,0 +1,150 @@
+/* Dock: Preview and the stage 3 issue tab. Dense: rows, no cards. */
+
+.preview {
+  height: 100%;
+}
+
+.pv-head .pv-title {
+  font-weight: 500;
+}
+
+.pv-issue.full .pv-head {
+  height: calc(var(--fs-title) + 12px);
+  font-size: var(--fs-title);
+}
+
+.pv-meta {
+  gap: 10px;
+}
+
+.pv-path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pv-closed {
+  color: var(--ok);
+}
+
+.pv-conflict {
+  color: var(--special);
+}
+
+.pv-fields {
+  gap: 4px;
+}
+
+.pv-fields .dim + * {
+  margin-right: 8px;
+}
+
+/* Rendered markdown: compact, from issue text (markdown-it, raw HTML off). */
+.pv-md {
+  padding: 0 6px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.pv-md > :first-child {
+  margin-top: 2px;
+}
+
+.pv-md > :last-child {
+  margin-bottom: 2px;
+}
+
+.pv-md p,
+.pv-md ul,
+.pv-md ol,
+.pv-md pre,
+.pv-md blockquote,
+.pv-md table {
+  margin: 4px 0;
+}
+
+.pv-md h1,
+.pv-md h2,
+.pv-md h3,
+.pv-md h4,
+.pv-md h5,
+.pv-md h6 {
+  margin: 6px 0 2px;
+  font-size: var(--fs);
+  font-weight: 600;
+}
+
+.pv-md ul,
+.pv-md ol {
+  padding-left: 18px;
+}
+
+.pv-md code,
+.pv-md pre {
+  font-family: "IBM Plex Mono", monospace;
+  background: var(--raised);
+  border-radius: 2px;
+}
+
+.pv-md code {
+  padding: 0 2px;
+}
+
+.pv-md pre {
+  padding: 2px 4px;
+  overflow-x: auto;
+}
+
+.pv-md pre code {
+  padding: 0;
+}
+
+.pv-md blockquote {
+  padding-left: 6px;
+  border-left: 2px solid var(--line);
+  color: var(--dim);
+}
+
+.pv-md table {
+  border-collapse: collapse;
+}
+
+.pv-md th,
+.pv-md td {
+  border: var(--line-w) solid var(--line);
+  padding: 0 4px;
+}
+
+/* The preview's description: limited height, fading out when the excerpt was cut or overflows. */
+.pv-issue:not(.full) .pv-desc {
+  max-height: 18em;
+  overflow: hidden;
+}
+
+.pv-issue:not(.full) .pv-desc.cut {
+  mask-image: linear-gradient(to bottom, #000 70%, transparent);
+}
+
+.pv-comment {
+  border-top: var(--line-w) solid var(--line);
+}
+
+.pv-author {
+  color: var(--text);
+}
+
+.pv-open {
+  padding: 0 3px;
+  border: var(--line-w) solid var(--line);
+  border-radius: var(--radius);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  line-height: 1.2;
+  cursor: pointer;
+}
+
+.pv-anchor {
+  position: relative;
+  display: inline-flex;
+}
