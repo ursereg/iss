@@ -6,8 +6,8 @@ from helpers import fm_edit, issue_file, run
 from iss import lock, oplog, ops
 from iss.cli import main
 from iss.config import Root
-from iss.errors import Refused
-from iss.issuefile import FIELDS
+from iss.errors import Refused, UserError
+from iss.issuefile import FIELDS, revision
 from iss.lists import Item, item_at, repo_of
 from iss.session import session
 
@@ -182,3 +182,56 @@ def test_unknown_workspace_refused_before_list_edits(env, capsys, cmd):
     assert (root / ".sync" / "state.json").read_text() == state_before
     assert oplog.read(root) == []
     assert lock.holder_info(root) is None
+
+
+def test_new_issue_returns_item_and_logs(env):
+    root, _ = pulled(env)
+    res = ops.new_issue(root, "work/example/api", "Write docs ! #bug", body="Some text")
+    f = root / "work" / "example" / "api" / "new-write-docs.md"
+    assert res.address == "a:group/api#new-write-docs"
+    assert res.item is not None and res.item.path == f
+    assert res.item.rec["priority"] == 1 and res.item.rec["description"] == "Some text"
+    assert res.revision == revision(f)
+    entries = oplog.read(root)
+    assert len(entries) == 1 and entries[0].id == res.entry_id
+    e = entries[0]
+    assert e.origin == "cli" and e.kind == "new" and e.addresses == [res.address]
+    t = e.targets[0]
+    assert (t.address, t.key, t.repo) == (res.address, "work/example/api/new-write-docs.md", "work/example/api")
+    assert t.revision == revision(f)
+    assert lock.holder_info(root) is None
+
+
+def test_new_issue_by_repo_ref(env):
+    root, _ = pulled(env)
+    res = ops.new_issue(root, "a:group/api", "Write docs", origin="app")
+    assert res.address == "a:group/api#new-write-docs"
+    assert (root / "work" / "example" / "api" / "new-write-docs.md").is_file()
+    assert oplog.read(root)[0].origin == "app"
+
+
+def test_find_repo_refuses_unknown_and_ambiguous(env):
+    root, _ = pulled(env)
+    r = Root(root)
+    assert ops.find_repo(r, "b:ops/infra").key == "work/example/infra"
+    with pytest.raises(UserError, match="where must be workspace/project/repo"):
+        ops.find_repo(r, "work/example")
+    with pytest.raises(UserError, match="no repo a:group/nothing"):
+        ops.find_repo(r, "a:group/nothing")
+    (root / "work" / "other").mkdir()
+    (root / "work" / "other" / "project.yaml").write_text("repos:\n  api2: a:group/api\n")
+    with pytest.raises(UserError, match="mapped more than once"):
+        ops.find_repo(Root(root), "a:group/api")
+
+
+def test_new_issue_tag_problem_before_list_edits(env, capsys):
+    root, _ = pulled(env)
+    bump_priority_on_board(root)
+    capsys.readouterr()
+    res = ops.new_issue(root, "work/example/api", "Write docs #priority::high")
+    lines = res.report.lines
+    assert lines, lines
+    i_tag = next(i for i, (_, m) in enumerate(lines) if "use !, !! or !!!" in m)
+    i_edit = next(i for i, (_, m) in enumerate(lines) if "priority" in m and "!!!" not in m)
+    assert i_tag < i_edit
+    assert "priority: 2" in issue_file(root, "api", 1).read_text()

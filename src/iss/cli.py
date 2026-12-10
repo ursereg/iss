@@ -29,13 +29,12 @@ from iss.config import CONFIG, Marks, Repo, Root, RootConfig, find_root, load_mo
 from iss.errors import ApiError, Unreachable, UserError
 from iss.gitlab import GitLab
 from iss.inbox import InboxEvent, apply_inbox
-from iss.issuefile import IssueRecord, render_issue
 from iss.layout import report_unmapped, write_gitignore
-from iss.lists import ingest, label_names, refresh_lists, regen_todo, tag_label
+from iss.lists import ingest, refresh_lists, regen_todo
 from iss.report import Report
 from iss.schema import SCHEMA_DIR, write_schemas
 from iss.sync import inbox_server, refresh_groups, retire_catchall, sync_repo
-from iss.util import parse_dur, rel, slug
+from iss.util import rel
 from iss.vcs import git_commit, git_top
 
 
@@ -145,60 +144,12 @@ def cmd_board(args):
 
 
 def cmd_new(args):
-    root = Root(find_root())
-    try:
-        wsn, proj, rname = args.where.split("/", 2)
-    except ValueError:
-        raise UserError("where must be workspace/project/repo") from None
-    ws = root.select([wsn])[0]
-    repo = next((r for r in ws.repos if r.project == proj and r.name == rname), None)
-    if not repo:
-        raise UserError(f"no repo {args.where}")
-    words, tags, pr, due, est, column = args.title.split() + (args.extra or []), [], 0, None, None, ws.columns.default
-    title = []
-    rep = Report()
-    known = label_names(root)
-    for w in words:
-        if w.startswith("#") and len(w) > 1:
-            if w[1:] in ws.columns.label:
-                column = w[1:]
-            else:
-                lab, problem = tag_label(ws, w[1:], known)
-                if problem:
-                    rep.add(args.where, problem)
-                else:
-                    tags.append(lab)
-        elif re.fullmatch(r"!{1,3}", w):
-            pr = len(w)
-        elif re.fullmatch(r"\[\d{4}-\d{2}-\d{2}\]", w):
-            due = w[1:-1]
-        elif w.startswith("est:"):
-            est = parse_dur(w[4:])
-        else:
-            title.append(w)
-    rec = IssueRecord(
-        title=" ".join(title),
-        description=args.body or "",
-        column=column,
-        closed=False,
-        tags=sorted(tags),
-        priority=pr,
-        due=due,
-        estimate=est or 0,
-    )
-    path = repo.dir / f"new-{slug(rec['title'])}.md"
-    n = 2
-    while path.exists():
-        path = repo.dir / f"new-{slug(rec['title'])}-{n}.md"
-        n += 1
-    path.parent.mkdir(parents=True, exist_ok=True)
-    held = ingest(root, rep)  # apply pending list edits first, or the refresh would drop them
-    path.write_text(render_issue(rec, {}, repo, []), encoding="utf-8")
-    refresh_lists(root, held=frozenset(held))
-    root.save_state()
-    if rep.lines:
-        rep.show()
-    print(f"created {rel(path, Path.cwd())} (pushed to GitLab on next `iss sync`)")
+    line = " ".join([args.title, *(args.extra or [])])
+    res = ops.new_issue(find_root(), args.where, line, body=args.body or "")
+    if res.report.lines:
+        res.report.show()
+    assert res.item is not None
+    print(f"created {rel(res.item.path, Path.cwd())} (pushed to GitLab on next `iss sync`)")
 
 
 def column_name(label: str) -> str:

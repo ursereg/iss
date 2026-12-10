@@ -3,25 +3,37 @@ and returns data. The CLI prints the returned `Report`."""
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from iss.address import repo_address
-from iss.config import Root
-from iss.issuefile import FIELDS, load_base, load_base_one, load_locals
+from iss import oplog
+from iss.address import all_repos, repo_address
+from iss.config import Repo, Root, Workspace
+from iss.errors import UserError
+from iss.issuefile import FIELDS, IssueRecord, load_base, load_base_one, load_locals, render_issue, revision
 from iss.layout import report_unmapped, unmapped_dirs, write_gitignore
-from iss.lists import Item, warn_unknown_tags
+from iss.lists import Item, item_at, label_names, tag_label, warn_unknown_tags
 from iss.merge import changed_fields, has_markers
+from iss.oplog import Target
 from iss.report import Report
 from iss.session import Origin, session
 from iss.state import RepoState
+from iss.util import parse_dur, slug
 
 
 @dataclass
 class OpResult:
     report: Report
     entry_id: str | None = None
+
+
+@dataclass
+class ItemResult(OpResult):
+    item: Item | None = None
+    address: str = ""
+    revision: str = ""
 
 
 @dataclass
@@ -126,3 +138,89 @@ def unpushed_fields(root: Root, it: Item) -> list[str]:
     if iid in (None, ""):
         return list(FIELDS)
     return changed_fields(it.rec, load_base_one(root, it.repo, int(iid)))
+
+
+def find_repo(root: Root, where: str) -> Repo:
+    """The repo named by `workspace/project/repo`, or by a repo ref `remote:path` mapped once."""
+    if ":" in where:
+        found = [r for r in all_repos(root) if r.ref == where]
+        mapped = [r for r in found if not r.catchall] or found
+        if not mapped:
+            raise UserError(f"no repo {where}")
+        if len(mapped) > 1:
+            keys = ", ".join(r.key for r in mapped)
+            raise UserError(f"{where} is mapped more than once ({keys}); use workspace/project/repo")
+        return mapped[0]
+    try:
+        wsn, proj, rname = where.split("/", 2)
+    except ValueError:
+        raise UserError("where must be workspace/project/repo") from None
+    ws = root.select([wsn])[0]
+    repo = next((r for r in ws.repos if r.project == proj and r.name == rname), None)
+    if not repo:
+        raise UserError(f"no repo {where}")
+    return repo
+
+
+def parse_new_line(ws: Workspace, words: list[str], known: dict[str, str], rep: Report, where: str) -> IssueRecord:
+    """A new issue's fields from its line: `#column`, `#tag`, `!`..`!!!`, `[YYYY-MM-DD]`, `est:<dur>`;
+    the other words are the title. Tags that don't fit are reported under `where` and left out."""
+    tags: list[str] = []
+    pr, due, est, column = 0, None, None, ws.columns.default
+    title = []
+    for w in words:
+        if w.startswith("#") and len(w) > 1:
+            if w[1:] in ws.columns.label:
+                column = w[1:]
+            else:
+                lab, problem = tag_label(ws, w[1:], known)
+                if problem:
+                    rep.add(where, problem)
+                else:
+                    tags.append(lab)
+        elif re.fullmatch(r"!{1,3}", w):
+            pr = len(w)
+        elif re.fullmatch(r"\[\d{4}-\d{2}-\d{2}\]", w):
+            due = w[1:-1]
+        elif w.startswith("est:"):
+            est = parse_dur(w[4:])
+        else:
+            title.append(w)
+    return IssueRecord(
+        title=" ".join(title),
+        description="",
+        column=column,
+        closed=False,
+        tags=sorted(tags),
+        priority=pr,
+        due=due,
+        estimate=est or 0,
+    )
+
+
+def new_issue(
+    root_dir: Path, where: str, line: str, *, body: str = "", origin: Origin = "cli", wait: float | None = None
+) -> ItemResult:
+    """Write a `new-<slug>.md` issue file in the repo `where` from a line as `iss new` takes it
+    (pushed to GitLab on the next sync)."""
+    pre = Root(root_dir)
+    repo = find_repo(pre, where)
+    rep = Report()
+    rec = parse_new_line(repo.ws, line.split(), label_names(pre), rep, where)
+    rec["description"] = body
+    with session(root_dir, origin, "new", wait=wait, rep=rep) as s:
+        root = s.root
+        repo = find_repo(root, where)
+        path = repo.dir / f"new-{slug(rec['title'])}.md"
+        n = 2
+        while path.exists():
+            path = repo.dir / f"new-{slug(rec['title'])}-{n}.md"
+            n += 1
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(render_issue(rec, {}, repo, []), encoding="utf-8")
+        address = repo_address(root, repo, "new-" + path.stem.removeprefix("new-"))
+        rev = revision(path)
+        s.entry = oplog.new_entry(
+            origin, "new", targets=[Target(address=address, key=root.key(path), repo=repo.key, revision=rev)]
+        )
+    return ItemResult(rep, s.entry.id, item_at(root, path), address, rev)
