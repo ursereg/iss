@@ -1,0 +1,4100 @@
+{
+ "components": {
+  "schemas": {
+   "AddressRequest": {
+    "properties": {
+     "address": {
+      "title": "Address",
+      "type": "string"
+     }
+    },
+    "required": [
+     "address"
+    ],
+    "title": "AddressRequest",
+    "type": "object"
+   },
+   "BoardView": {
+    "properties": {
+     "columns": {
+      "additionalProperties": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "title": "Columns",
+      "type": "object"
+     },
+     "default_column": {
+      "title": "Default Column",
+      "type": "string"
+     },
+     "id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Id"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "other_lists": {
+      "title": "Other Lists",
+      "type": "integer"
+     },
+     "scope": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Scope",
+      "type": "array"
+     },
+     "unmarked": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Unmarked",
+      "type": "array"
+     }
+    },
+    "required": [
+     "name",
+     "id",
+     "scope",
+     "other_lists",
+     "columns",
+     "default_column",
+     "unmarked"
+    ],
+    "title": "BoardView",
+    "type": "object"
+   },
+   "BoardsView": {
+    "properties": {
+     "boards": {
+      "items": {
+       "$ref": "#/components/schemas/BoardView"
+      },
+      "title": "Boards",
+      "type": "array"
+     },
+     "kind": {
+      "title": "Kind",
+      "type": "string"
+     },
+     "path": {
+      "title": "Path",
+      "type": "string"
+     }
+    },
+    "required": [
+     "kind",
+     "path",
+     "boards"
+    ],
+    "title": "BoardsView",
+    "type": "object"
+   },
+   "BulkRequest": {
+    "description": "A selection of issues and (from the TODO) plain task lines; one entry, one undo. Plain\ntasks take close/reopen (strike), priority, due, estimate, tags, and remove from TODO;\nother changes skip them with the reason. `todo_revision`: refused (409) if TODO.md changed.",
+    "properties": {
+     "addresses": {
+      "default": [],
+      "items": {
+       "type": "string"
+      },
+      "title": "Addresses",
+      "type": "array"
+     },
+     "change": {
+      "$ref": "#/components/schemas/ChangeSetModel"
+     },
+     "todo_lines": {
+      "default": [],
+      "items": {
+       "type": "integer"
+      },
+      "title": "Todo Lines",
+      "type": "array"
+     },
+     "todo_revision": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Todo Revision"
+     }
+    },
+    "required": [
+     "change"
+    ],
+    "title": "BulkRequest",
+    "type": "object"
+   },
+   "BulkResponse": {
+    "properties": {
+     "entry_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Entry Id"
+     },
+     "renamed": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "default": {},
+      "title": "Renamed",
+      "type": "object"
+     },
+     "report": {
+      "default": [],
+      "items": {
+       "$ref": "#/components/schemas/ReportEntry"
+      },
+      "title": "Report",
+      "type": "array"
+     },
+     "results": {
+      "default": [],
+      "items": {
+       "$ref": "#/components/schemas/PartResultView"
+      },
+      "title": "Results",
+      "type": "array"
+     }
+    },
+    "title": "BulkResponse",
+    "type": "object"
+   },
+   "ChangeSetModel": {
+    "properties": {
+     "add_tags": {
+      "default": [],
+      "items": {
+       "type": "string"
+      },
+      "title": "Add Tags",
+      "type": "array"
+     },
+     "delete": {
+      "default": false,
+      "title": "Delete",
+      "type": "boolean"
+     },
+     "fields": {
+      "additionalProperties": true,
+      "default": {},
+      "title": "Fields",
+      "type": "object"
+     },
+     "remove_tags": {
+      "default": [],
+      "items": {
+       "type": "string"
+      },
+      "title": "Remove Tags",
+      "type": "array"
+     },
+     "todo_heading": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Todo Heading"
+     },
+     "todo_remove": {
+      "default": false,
+      "title": "Todo Remove",
+      "type": "boolean"
+     }
+    },
+    "title": "ChangeSetModel",
+    "type": "object"
+   },
+   "CheckView": {
+    "properties": {
+     "error": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Error"
+     },
+     "local": {
+      "title": "Local",
+      "type": "boolean"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "ok": {
+      "title": "Ok",
+      "type": "boolean"
+     },
+     "url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Url"
+     },
+     "username": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Username"
+     },
+     "version": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Version"
+     }
+    },
+    "required": [
+     "name",
+     "url",
+     "local",
+     "ok",
+     "version",
+     "error",
+     "username"
+    ],
+    "title": "CheckView",
+    "type": "object"
+   },
+   "ColumnView": {
+    "properties": {
+     "label": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Label"
+     },
+     "mark": {
+      "title": "Mark",
+      "type": "string"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     }
+    },
+    "required": [
+     "name",
+     "label",
+     "mark"
+    ],
+    "title": "ColumnView",
+    "type": "object"
+   },
+   "Comment": {
+    "properties": {
+     "author": {
+      "title": "Author",
+      "type": "string"
+     },
+     "body": {
+      "title": "Body",
+      "type": "string"
+     },
+     "created": {
+      "title": "Created",
+      "type": "string"
+     }
+    },
+    "required": [
+     "author",
+     "created",
+     "body"
+    ],
+    "title": "Comment",
+    "type": "object"
+   },
+   "ConfigFile": {
+    "properties": {
+     "path": {
+      "title": "Path",
+      "type": "string"
+     },
+     "text": {
+      "title": "Text",
+      "type": "string"
+     }
+    },
+    "required": [
+     "path",
+     "text"
+    ],
+    "title": "ConfigFile",
+    "type": "object"
+   },
+   "ConfigView": {
+    "properties": {
+     "error": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Error"
+     },
+     "ignore_synced": {
+      "default": false,
+      "title": "Ignore Synced",
+      "type": "boolean"
+     },
+     "marks": {
+      "additionalProperties": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      "default": {},
+      "title": "Marks",
+      "type": "object"
+     },
+     "remotes": {
+      "default": [],
+      "items": {
+       "$ref": "#/components/schemas/RemoteView"
+      },
+      "title": "Remotes",
+      "type": "array"
+     },
+     "workspaces": {
+      "default": [],
+      "items": {
+       "$ref": "#/components/schemas/WorkspaceView"
+      },
+      "title": "Workspaces",
+      "type": "array"
+     }
+    },
+    "title": "ConfigView",
+    "type": "object"
+   },
+   "ConflictFieldView": {
+    "properties": {
+     "field": {
+      "title": "Field",
+      "type": "string"
+     },
+     "mine": {
+      "title": "Mine"
+     },
+     "note": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Note"
+     },
+     "theirs": {
+      "title": "Theirs"
+     }
+    },
+    "required": [
+     "field",
+     "mine",
+     "theirs"
+    ],
+    "title": "ConflictFieldView",
+    "type": "object"
+   },
+   "ConflictView": {
+    "properties": {
+     "address": {
+      "title": "Address",
+      "type": "string"
+     },
+     "fields": {
+      "items": {
+       "$ref": "#/components/schemas/ConflictFieldView"
+      },
+      "title": "Fields",
+      "type": "array"
+     },
+     "key": {
+      "title": "Key",
+      "type": "string"
+     },
+     "revision": {
+      "title": "Revision",
+      "type": "string"
+     }
+    },
+    "required": [
+     "address",
+     "key",
+     "revision",
+     "fields"
+    ],
+    "title": "ConflictView",
+    "type": "object"
+   },
+   "CreateGroupRequest": {
+    "properties": {
+     "remote": {
+      "title": "Remote",
+      "type": "string"
+     }
+    },
+    "required": [
+     "remote"
+    ],
+    "title": "CreateGroupRequest",
+    "type": "object"
+   },
+   "EditRequest": {
+    "properties": {
+     "add_tags": {
+      "default": [],
+      "items": {
+       "type": "string"
+      },
+      "title": "Add Tags",
+      "type": "array"
+     },
+     "address": {
+      "title": "Address",
+      "type": "string"
+     },
+     "changes": {
+      "additionalProperties": true,
+      "default": {},
+      "title": "Changes",
+      "type": "object"
+     },
+     "new_comment": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "New Comment"
+     },
+     "remove_tags": {
+      "default": [],
+      "items": {
+       "type": "string"
+      },
+      "title": "Remove Tags",
+      "type": "array"
+     },
+     "revision": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Revision"
+     }
+    },
+    "required": [
+     "address"
+    ],
+    "title": "EditRequest",
+    "type": "object"
+   },
+   "ErrorBody": {
+    "properties": {
+     "candidates": {
+      "default": [],
+      "items": {
+       "type": "string"
+      },
+      "title": "Candidates",
+      "type": "array"
+     },
+     "config_error": {
+      "default": false,
+      "title": "Config Error",
+      "type": "boolean"
+     },
+     "error": {
+      "title": "Error",
+      "type": "string"
+     },
+     "issue": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/IssueFull"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "required": [
+     "error"
+    ],
+    "title": "ErrorBody",
+    "type": "object"
+   },
+   "HTTPValidationError": {
+    "properties": {
+     "detail": {
+      "items": {
+       "$ref": "#/components/schemas/ValidationError"
+      },
+      "title": "Detail",
+      "type": "array"
+     }
+    },
+    "title": "HTTPValidationError",
+    "type": "object"
+   },
+   "IssueFull": {
+    "properties": {
+     "address": {
+      "title": "Address",
+      "type": "string"
+     },
+     "assignees": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Assignees",
+      "type": "array"
+     },
+     "author": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Author"
+     },
+     "base": {
+      "additionalProperties": true,
+      "title": "Base",
+      "type": "object"
+     },
+     "bubble": {
+      "title": "Bubble",
+      "type": "boolean"
+     },
+     "closed": {
+      "title": "Closed",
+      "type": "boolean"
+     },
+     "column": {
+      "title": "Column",
+      "type": "string"
+     },
+     "comment_count": {
+      "title": "Comment Count",
+      "type": "integer"
+     },
+     "comment_waiting": {
+      "title": "Comment Waiting",
+      "type": "boolean"
+     },
+     "comments": {
+      "items": {
+       "$ref": "#/components/schemas/Comment"
+      },
+      "title": "Comments",
+      "type": "array"
+     },
+     "conflict": {
+      "title": "Conflict",
+      "type": "boolean"
+     },
+     "conflict_notes": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Conflict Notes"
+     },
+     "description": {
+      "title": "Description",
+      "type": "string"
+     },
+     "due": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Due"
+     },
+     "estimate": {
+      "title": "Estimate",
+      "type": "integer"
+     },
+     "estimate_text": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Estimate Text"
+     },
+     "iid": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Iid"
+     },
+     "key": {
+      "title": "Key",
+      "type": "string"
+     },
+     "local": {
+      "title": "Local",
+      "type": "boolean"
+     },
+     "mark": {
+      "title": "Mark",
+      "type": "string"
+     },
+     "milestone": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Milestone"
+     },
+     "new_comment": {
+      "title": "New Comment",
+      "type": "string"
+     },
+     "new_issue": {
+      "title": "New Issue",
+      "type": "boolean"
+     },
+     "on_todo": {
+      "title": "On Todo",
+      "type": "boolean"
+     },
+     "path": {
+      "title": "Path",
+      "type": "string"
+     },
+     "priority": {
+      "title": "Priority",
+      "type": "integer"
+     },
+     "project": {
+      "title": "Project",
+      "type": "string"
+     },
+     "recent": {
+      "title": "Recent",
+      "type": "boolean"
+     },
+     "remote": {
+      "title": "Remote",
+      "type": "string"
+     },
+     "repo": {
+      "title": "Repo",
+      "type": "string"
+     },
+     "revision": {
+      "title": "Revision",
+      "type": "string"
+     },
+     "short_ref": {
+      "title": "Short Ref",
+      "type": "string"
+     },
+     "tags": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Tags",
+      "type": "array"
+     },
+     "title": {
+      "title": "Title",
+      "type": "string"
+     },
+     "todo_heading": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Todo Heading"
+     },
+     "unknown_tags": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Unknown Tags",
+      "type": "array"
+     },
+     "unpushed": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Unpushed",
+      "type": "array"
+     },
+     "updated": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Updated"
+     },
+     "url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Url"
+     },
+     "workspace": {
+      "title": "Workspace",
+      "type": "string"
+     }
+    },
+    "required": [
+     "address",
+     "key",
+     "short_ref",
+     "workspace",
+     "project",
+     "repo",
+     "remote",
+     "local",
+     "iid",
+     "new_issue",
+     "title",
+     "column",
+     "mark",
+     "closed",
+     "recent",
+     "tags",
+     "unknown_tags",
+     "priority",
+     "due",
+     "estimate",
+     "estimate_text",
+     "updated",
+     "conflict",
+     "unpushed",
+     "on_todo",
+     "todo_heading",
+     "comment_count",
+     "comment_waiting",
+     "bubble",
+     "url",
+     "path",
+     "revision",
+     "description",
+     "new_comment",
+     "comments",
+     "assignees",
+     "milestone",
+     "author",
+     "base",
+     "conflict_notes"
+    ],
+    "title": "IssueFull",
+    "type": "object"
+   },
+   "IssueList": {
+    "properties": {
+     "issues": {
+      "items": {
+       "$ref": "#/components/schemas/IssueSummary"
+      },
+      "title": "Issues",
+      "type": "array"
+     },
+     "problems": {
+      "items": {
+       "$ref": "#/components/schemas/Problem"
+      },
+      "title": "Problems",
+      "type": "array"
+     }
+    },
+    "required": [
+     "issues",
+     "problems"
+    ],
+    "title": "IssueList",
+    "type": "object"
+   },
+   "IssueResponse": {
+    "properties": {
+     "address": {
+      "default": "",
+      "title": "Address",
+      "type": "string"
+     },
+     "entry_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Entry Id"
+     },
+     "issue": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/IssueFull"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "renamed": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "default": {},
+      "title": "Renamed",
+      "type": "object"
+     },
+     "report": {
+      "default": [],
+      "items": {
+       "$ref": "#/components/schemas/ReportEntry"
+      },
+      "title": "Report",
+      "type": "array"
+     },
+     "revision": {
+      "default": "",
+      "title": "Revision",
+      "type": "string"
+     }
+    },
+    "title": "IssueResponse",
+    "type": "object"
+   },
+   "IssueSummary": {
+    "description": "One issue in the compact form every list and board uses.",
+    "properties": {
+     "address": {
+      "title": "Address",
+      "type": "string"
+     },
+     "bubble": {
+      "title": "Bubble",
+      "type": "boolean"
+     },
+     "closed": {
+      "title": "Closed",
+      "type": "boolean"
+     },
+     "column": {
+      "title": "Column",
+      "type": "string"
+     },
+     "comment_count": {
+      "title": "Comment Count",
+      "type": "integer"
+     },
+     "comment_waiting": {
+      "title": "Comment Waiting",
+      "type": "boolean"
+     },
+     "conflict": {
+      "title": "Conflict",
+      "type": "boolean"
+     },
+     "due": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Due"
+     },
+     "estimate": {
+      "title": "Estimate",
+      "type": "integer"
+     },
+     "estimate_text": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Estimate Text"
+     },
+     "iid": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Iid"
+     },
+     "key": {
+      "title": "Key",
+      "type": "string"
+     },
+     "local": {
+      "title": "Local",
+      "type": "boolean"
+     },
+     "mark": {
+      "title": "Mark",
+      "type": "string"
+     },
+     "new_issue": {
+      "title": "New Issue",
+      "type": "boolean"
+     },
+     "on_todo": {
+      "title": "On Todo",
+      "type": "boolean"
+     },
+     "path": {
+      "title": "Path",
+      "type": "string"
+     },
+     "priority": {
+      "title": "Priority",
+      "type": "integer"
+     },
+     "project": {
+      "title": "Project",
+      "type": "string"
+     },
+     "recent": {
+      "title": "Recent",
+      "type": "boolean"
+     },
+     "remote": {
+      "title": "Remote",
+      "type": "string"
+     },
+     "repo": {
+      "title": "Repo",
+      "type": "string"
+     },
+     "revision": {
+      "title": "Revision",
+      "type": "string"
+     },
+     "short_ref": {
+      "title": "Short Ref",
+      "type": "string"
+     },
+     "tags": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Tags",
+      "type": "array"
+     },
+     "title": {
+      "title": "Title",
+      "type": "string"
+     },
+     "todo_heading": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Todo Heading"
+     },
+     "unknown_tags": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Unknown Tags",
+      "type": "array"
+     },
+     "unpushed": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Unpushed",
+      "type": "array"
+     },
+     "updated": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Updated"
+     },
+     "url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Url"
+     },
+     "workspace": {
+      "title": "Workspace",
+      "type": "string"
+     }
+    },
+    "required": [
+     "address",
+     "key",
+     "short_ref",
+     "workspace",
+     "project",
+     "repo",
+     "remote",
+     "local",
+     "iid",
+     "new_issue",
+     "title",
+     "column",
+     "mark",
+     "closed",
+     "recent",
+     "tags",
+     "unknown_tags",
+     "priority",
+     "due",
+     "estimate",
+     "estimate_text",
+     "updated",
+     "conflict",
+     "unpushed",
+     "on_todo",
+     "todo_heading",
+     "comment_count",
+     "comment_waiting",
+     "bubble",
+     "url",
+     "path",
+     "revision"
+    ],
+    "title": "IssueSummary",
+    "type": "object"
+   },
+   "LabelsView": {
+    "properties": {
+     "entry_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Entry Id"
+     },
+     "renamed": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "default": {},
+      "title": "Renamed",
+      "type": "object"
+     },
+     "report": {
+      "default": [],
+      "items": {
+       "$ref": "#/components/schemas/ReportEntry"
+      },
+      "title": "Report",
+      "type": "array"
+     },
+     "repos": {
+      "default": [],
+      "items": {
+       "$ref": "#/components/schemas/RepoLabelsView"
+      },
+      "title": "Repos",
+      "type": "array"
+     }
+    },
+    "title": "LabelsView",
+    "type": "object"
+   },
+   "LogEntryView": {
+    "properties": {
+     "addresses": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Addresses",
+      "type": "array"
+     },
+     "id": {
+      "title": "Id",
+      "type": "string"
+     },
+     "kind": {
+      "title": "Kind",
+      "type": "string"
+     },
+     "origin": {
+      "title": "Origin",
+      "type": "string"
+     },
+     "report": {
+      "items": {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      "title": "Report",
+      "type": "array"
+     },
+     "targets": {
+      "items": {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      "title": "Targets",
+      "type": "array"
+     },
+     "time": {
+      "title": "Time",
+      "type": "string"
+     },
+     "undo_refusal": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Undo Refusal"
+     },
+     "undoable": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Undoable"
+     },
+     "undoes": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Undoes"
+     }
+    },
+    "required": [
+     "id",
+     "time",
+     "origin",
+     "kind",
+     "addresses",
+     "targets",
+     "report",
+     "undoes",
+     "undoable",
+     "undo_refusal"
+    ],
+    "title": "LogEntryView",
+    "type": "object"
+   },
+   "LogPage": {
+    "properties": {
+     "entries": {
+      "items": {
+       "$ref": "#/components/schemas/LogEntryView"
+      },
+      "title": "Entries",
+      "type": "array"
+     },
+     "next_before": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Next Before"
+     }
+    },
+    "required": [
+     "entries",
+     "next_before"
+    ],
+    "title": "LogPage",
+    "type": "object"
+   },
+   "NewRequest": {
+    "properties": {
+     "body": {
+      "default": "",
+      "title": "Body",
+      "type": "string"
+     },
+     "line": {
+      "title": "Line",
+      "type": "string"
+     },
+     "where": {
+      "title": "Where",
+      "type": "string"
+     }
+    },
+    "required": [
+     "where",
+     "line"
+    ],
+    "title": "NewRequest",
+    "type": "object"
+   },
+   "OpResponse": {
+    "properties": {
+     "entry_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Entry Id"
+     },
+     "renamed": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "default": {},
+      "title": "Renamed",
+      "type": "object"
+     },
+     "report": {
+      "default": [],
+      "items": {
+       "$ref": "#/components/schemas/ReportEntry"
+      },
+      "title": "Report",
+      "type": "array"
+     }
+    },
+    "title": "OpResponse",
+    "type": "object"
+   },
+   "PartResultView": {
+    "properties": {
+     "address": {
+      "title": "Address",
+      "type": "string"
+     },
+     "line": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Line"
+     },
+     "ok": {
+      "title": "Ok",
+      "type": "boolean"
+     },
+     "reason": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Reason"
+     }
+    },
+    "required": [
+     "address",
+     "ok"
+    ],
+    "title": "PartResultView",
+    "type": "object"
+   },
+   "PendingView": {
+    "properties": {
+     "addresses": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Addresses",
+      "type": "array"
+     },
+     "count": {
+      "title": "Count",
+      "type": "integer"
+     },
+     "messages": {
+      "items": {
+       "$ref": "#/components/schemas/ReportEntry"
+      },
+      "title": "Messages",
+      "type": "array"
+     }
+    },
+    "required": [
+     "count",
+     "addresses",
+     "messages"
+    ],
+    "title": "PendingView",
+    "type": "object"
+   },
+   "Problem": {
+    "properties": {
+     "error": {
+      "title": "Error",
+      "type": "string"
+     },
+     "key": {
+      "title": "Key",
+      "type": "string"
+     }
+    },
+    "required": [
+     "key",
+     "error"
+    ],
+    "title": "Problem",
+    "type": "object"
+   },
+   "ProjectView": {
+    "properties": {
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "repos": {
+      "items": {
+       "$ref": "#/components/schemas/RepoView"
+      },
+      "title": "Repos",
+      "type": "array"
+     }
+    },
+    "required": [
+     "name",
+     "repos"
+    ],
+    "title": "ProjectView",
+    "type": "object"
+   },
+   "RemoteStateView": {
+    "properties": {
+     "checked": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Checked"
+     },
+     "local": {
+      "title": "Local",
+      "type": "boolean"
+     },
+     "message": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Message"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "readonly": {
+      "title": "Readonly",
+      "type": "boolean"
+     },
+     "state": {
+      "enum": [
+       "local",
+       "ok",
+       "down",
+       "unknown"
+      ],
+      "title": "State",
+      "type": "string"
+     },
+     "url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Url"
+     }
+    },
+    "required": [
+     "name",
+     "local",
+     "url",
+     "readonly",
+     "state"
+    ],
+    "title": "RemoteStateView",
+    "type": "object"
+   },
+   "RemoteView": {
+    "properties": {
+     "local": {
+      "title": "Local",
+      "type": "boolean"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "new_labels": {
+      "title": "New Labels",
+      "type": "string"
+     },
+     "readonly": {
+      "title": "Readonly",
+      "type": "boolean"
+     },
+     "timeout": {
+      "title": "Timeout",
+      "type": "number"
+     },
+     "url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Url"
+     },
+     "username": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Username"
+     }
+    },
+    "required": [
+     "name",
+     "local",
+     "url",
+     "readonly",
+     "username",
+     "new_labels",
+     "timeout"
+    ],
+    "title": "RemoteView",
+    "type": "object"
+   },
+   "RepoLabelsView": {
+    "properties": {
+     "created": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Created",
+      "type": "array"
+     },
+     "missing": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Missing",
+      "type": "array"
+     },
+     "project_only": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Project Only",
+      "type": "array"
+     },
+     "repo": {
+      "title": "Repo",
+      "type": "string"
+     }
+    },
+    "required": [
+     "repo",
+     "missing",
+     "project_only",
+     "created"
+    ],
+    "title": "RepoLabelsView",
+    "type": "object"
+   },
+   "RepoView": {
+    "properties": {
+     "catchall": {
+      "title": "Catchall",
+      "type": "boolean"
+     },
+     "key": {
+      "title": "Key",
+      "type": "string"
+     },
+     "labels": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Labels"
+     },
+     "local": {
+      "title": "Local",
+      "type": "boolean"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "path": {
+      "title": "Path",
+      "type": "string"
+     },
+     "ref": {
+      "title": "Ref",
+      "type": "string"
+     },
+     "remote": {
+      "title": "Remote",
+      "type": "string"
+     },
+     "watch": {
+      "title": "Watch",
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "name",
+     "key",
+     "ref",
+     "remote",
+     "path",
+     "local",
+     "catchall",
+     "watch",
+     "labels"
+    ],
+    "title": "RepoView",
+    "type": "object"
+   },
+   "ReportEntry": {
+    "properties": {
+     "address": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Address"
+     },
+     "kind": {
+      "title": "Kind",
+      "type": "string"
+     },
+     "msg": {
+      "title": "Msg",
+      "type": "string"
+     },
+     "where": {
+      "title": "Where",
+      "type": "string"
+     }
+    },
+    "required": [
+     "where",
+     "msg",
+     "kind"
+    ],
+    "title": "ReportEntry",
+    "type": "object"
+   },
+   "ResolveRequest": {
+    "properties": {
+     "address": {
+      "title": "Address",
+      "type": "string"
+     },
+     "field": {
+      "title": "Field",
+      "type": "string"
+     },
+     "revision": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Revision"
+     },
+     "take": {
+      "enum": [
+       "mine",
+       "theirs",
+       "value"
+      ],
+      "title": "Take",
+      "type": "string"
+     },
+     "value": {
+      "title": "Value"
+     }
+    },
+    "required": [
+     "address",
+     "field",
+     "take"
+    ],
+    "title": "ResolveRequest",
+    "type": "object"
+   },
+   "ResolveResponse": {
+    "description": "Go-to: `address` when the text names one issue; else `candidates` (it fits several).",
+    "properties": {
+     "address": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Address"
+     },
+     "candidates": {
+      "default": [],
+      "items": {
+       "type": "string"
+      },
+      "title": "Candidates",
+      "type": "array"
+     }
+    },
+    "title": "ResolveResponse",
+    "type": "object"
+   },
+   "SearchHit": {
+    "properties": {
+     "address": {
+      "title": "Address",
+      "type": "string"
+     },
+     "fields": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Fields",
+      "type": "array"
+     },
+     "key": {
+      "title": "Key",
+      "type": "string"
+     },
+     "snippet": {
+      "title": "Snippet",
+      "type": "string"
+     }
+    },
+    "required": [
+     "address",
+     "key",
+     "fields",
+     "snippet"
+    ],
+    "title": "SearchHit",
+    "type": "object"
+   },
+   "SearchResponse": {
+    "properties": {
+     "hits": {
+      "items": {
+       "$ref": "#/components/schemas/SearchHit"
+      },
+      "title": "Hits",
+      "type": "array"
+     },
+     "truncated": {
+      "title": "Truncated",
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "hits",
+     "truncated"
+    ],
+    "title": "SearchResponse",
+    "type": "object"
+   },
+   "StateView": {
+    "properties": {
+     "config_error": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Config Error"
+     },
+     "frontend": {
+      "title": "Frontend",
+      "type": "boolean"
+     },
+     "pending": {
+      "title": "Pending",
+      "type": "integer"
+     },
+     "remotes": {
+      "items": {
+       "$ref": "#/components/schemas/RemoteStateView"
+      },
+      "title": "Remotes",
+      "type": "array"
+     },
+     "root": {
+      "title": "Root",
+      "type": "string"
+     },
+     "sync": {
+      "$ref": "#/components/schemas/SyncStateView"
+     },
+     "todo_revision": {
+      "title": "Todo Revision",
+      "type": "string"
+     },
+     "version": {
+      "title": "Version",
+      "type": "string"
+     }
+    },
+    "required": [
+     "version",
+     "root",
+     "config_error",
+     "frontend",
+     "todo_revision",
+     "pending",
+     "sync",
+     "remotes"
+    ],
+    "title": "StateView",
+    "type": "object"
+   },
+   "SyncOutcomeView": {
+    "properties": {
+     "entry_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Entry Id"
+     },
+     "error": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Error"
+     },
+     "finished": {
+      "title": "Finished",
+      "type": "string"
+     },
+     "ok": {
+      "title": "Ok",
+      "type": "boolean"
+     },
+     "params": {
+      "additionalProperties": true,
+      "title": "Params",
+      "type": "object"
+     },
+     "renames": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "title": "Renames",
+      "type": "object"
+     },
+     "report": {
+      "items": {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      "title": "Report",
+      "type": "array"
+     },
+     "started": {
+      "title": "Started",
+      "type": "string"
+     }
+    },
+    "required": [
+     "params",
+     "started",
+     "finished",
+     "ok",
+     "error",
+     "report",
+     "renames",
+     "entry_id"
+    ],
+    "title": "SyncOutcomeView",
+    "type": "object"
+   },
+   "SyncProgressView": {
+    "properties": {
+     "done": {
+      "default": 0,
+      "title": "Done",
+      "type": "integer"
+     },
+     "phase": {
+      "title": "Phase",
+      "type": "string"
+     },
+     "remote": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Remote"
+     },
+     "repo": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Repo"
+     },
+     "total": {
+      "default": 0,
+      "title": "Total",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "phase"
+    ],
+    "title": "SyncProgressView",
+    "type": "object"
+   },
+   "SyncStartRequest": {
+    "properties": {
+     "all_closed": {
+      "default": false,
+      "title": "All Closed",
+      "type": "boolean"
+     },
+     "dry_run": {
+      "default": false,
+      "title": "Dry Run",
+      "type": "boolean"
+     },
+     "new_labels": {
+      "anyOf": [
+       {
+        "enum": [
+         "refuse",
+         "project",
+         "group"
+        ],
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "New Labels"
+     },
+     "push": {
+      "default": true,
+      "title": "Push",
+      "type": "boolean"
+     },
+     "remotes": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Remotes"
+     },
+     "workspaces": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Workspaces"
+     }
+    },
+    "title": "SyncStartRequest",
+    "type": "object"
+   },
+   "SyncStateView": {
+    "properties": {
+     "last": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/SyncOutcomeView"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "params": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Params"
+     },
+     "progress": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/SyncProgressView"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "running": {
+      "title": "Running",
+      "type": "boolean"
+     },
+     "started": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Started"
+     }
+    },
+    "required": [
+     "running"
+    ],
+    "title": "SyncStateView",
+    "type": "object"
+   },
+   "TodoAddRequest": {
+    "properties": {
+     "address": {
+      "title": "Address",
+      "type": "string"
+     },
+     "heading": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Heading"
+     },
+     "revision": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Revision"
+     }
+    },
+    "required": [
+     "address"
+    ],
+    "title": "TodoAddRequest",
+    "type": "object"
+   },
+   "TodoEditTaskRequest": {
+    "properties": {
+     "due": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Due"
+     },
+     "est": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Est"
+     },
+     "line": {
+      "title": "Line",
+      "type": "integer"
+     },
+     "mark": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Mark"
+     },
+     "priority": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Priority"
+     },
+     "revision": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Revision"
+     },
+     "struck": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Struck"
+     },
+     "tags": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Tags"
+     },
+     "title": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Title"
+     }
+    },
+    "required": [
+     "line"
+    ],
+    "title": "TodoEditTaskRequest",
+    "type": "object"
+   },
+   "TodoHeadingRequest": {
+    "properties": {
+     "before": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Before"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "revision": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Revision"
+     }
+    },
+    "required": [
+     "name"
+    ],
+    "title": "TodoHeadingRequest",
+    "type": "object"
+   },
+   "TodoLineRequest": {
+    "properties": {
+     "line": {
+      "title": "Line",
+      "type": "integer"
+     },
+     "revision": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Revision"
+     }
+    },
+    "required": [
+     "line"
+    ],
+    "title": "TodoLineRequest",
+    "type": "object"
+   },
+   "TodoLineView": {
+    "description": "One line of TODO.md; the parsed parts are null for headings and other lines.",
+    "properties": {
+     "address": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Address"
+     },
+     "due": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Due"
+     },
+     "est": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Est"
+     },
+     "heading": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Heading"
+     },
+     "indent": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Indent"
+     },
+     "index": {
+      "title": "Index",
+      "type": "integer"
+     },
+     "key": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Key"
+     },
+     "kind": {
+      "title": "Kind",
+      "type": "string"
+     },
+     "mark": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Mark"
+     },
+     "priority": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Priority"
+     },
+     "struck": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Struck"
+     },
+     "tags": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Tags"
+     },
+     "text": {
+      "title": "Text",
+      "type": "string"
+     },
+     "title": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Title"
+     }
+    },
+    "required": [
+     "index",
+     "kind",
+     "text",
+     "heading"
+    ],
+    "title": "TodoLineView",
+    "type": "object"
+   },
+   "TodoMoveRequest": {
+    "properties": {
+     "before": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Before"
+     },
+     "heading": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Heading"
+     },
+     "line": {
+      "title": "Line",
+      "type": "integer"
+     },
+     "revision": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Revision"
+     }
+    },
+    "required": [
+     "line"
+    ],
+    "title": "TodoMoveRequest",
+    "type": "object"
+   },
+   "TodoRenameRequest": {
+    "properties": {
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "new": {
+      "title": "New",
+      "type": "string"
+     },
+     "revision": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Revision"
+     }
+    },
+    "required": [
+     "name",
+     "new"
+    ],
+    "title": "TodoRenameRequest",
+    "type": "object"
+   },
+   "TodoResponse": {
+    "properties": {
+     "entry_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Entry Id"
+     },
+     "renamed": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "default": {},
+      "title": "Renamed",
+      "type": "object"
+     },
+     "report": {
+      "default": [],
+      "items": {
+       "$ref": "#/components/schemas/ReportEntry"
+      },
+      "title": "Report",
+      "type": "array"
+     },
+     "todo": {
+      "$ref": "#/components/schemas/TodoView"
+     }
+    },
+    "required": [
+     "todo"
+    ],
+    "title": "TodoResponse",
+    "type": "object"
+   },
+   "TodoTaskRequest": {
+    "properties": {
+     "heading": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Heading"
+     },
+     "revision": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Revision"
+     },
+     "text": {
+      "title": "Text",
+      "type": "string"
+     }
+    },
+    "required": [
+     "text"
+    ],
+    "title": "TodoTaskRequest",
+    "type": "object"
+   },
+   "TodoToIssueRequest": {
+    "properties": {
+     "line": {
+      "title": "Line",
+      "type": "integer"
+     },
+     "repo": {
+      "title": "Repo",
+      "type": "string"
+     },
+     "revision": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Revision"
+     }
+    },
+    "required": [
+     "line",
+     "repo"
+    ],
+    "title": "TodoToIssueRequest",
+    "type": "object"
+   },
+   "TodoView": {
+    "properties": {
+     "lines": {
+      "items": {
+       "$ref": "#/components/schemas/TodoLineView"
+      },
+      "title": "Lines",
+      "type": "array"
+     },
+     "revision": {
+      "title": "Revision",
+      "type": "string"
+     }
+    },
+    "required": [
+     "revision",
+     "lines"
+    ],
+    "title": "TodoView",
+    "type": "object"
+   },
+   "UndoRequest": {
+    "properties": {
+     "entry_id": {
+      "title": "Entry Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "entry_id"
+    ],
+    "title": "UndoRequest",
+    "type": "object"
+   },
+   "ValidationError": {
+    "properties": {
+     "ctx": {
+      "title": "Context",
+      "type": "object"
+     },
+     "input": {
+      "title": "Input"
+     },
+     "loc": {
+      "items": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "integer"
+        }
+       ]
+      },
+      "title": "Location",
+      "type": "array"
+     },
+     "msg": {
+      "title": "Message",
+      "type": "string"
+     },
+     "type": {
+      "title": "Error Type",
+      "type": "string"
+     }
+    },
+    "required": [
+     "loc",
+     "msg",
+     "type"
+    ],
+    "title": "ValidationError",
+    "type": "object"
+   },
+   "WorkspaceView": {
+    "properties": {
+     "closed_days": {
+      "title": "Closed Days",
+      "type": "integer"
+     },
+     "columns": {
+      "items": {
+       "$ref": "#/components/schemas/ColumnView"
+      },
+      "title": "Columns",
+      "type": "array"
+     },
+     "default_column": {
+      "title": "Default Column",
+      "type": "string"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "priorities": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "title": "Priorities",
+      "type": "object"
+     },
+     "projects": {
+      "items": {
+       "$ref": "#/components/schemas/ProjectView"
+      },
+      "title": "Projects",
+      "type": "array"
+     }
+    },
+    "required": [
+     "name",
+     "columns",
+     "default_column",
+     "closed_days",
+     "priorities",
+     "projects"
+    ],
+    "title": "WorkspaceView",
+    "type": "object"
+   }
+  }
+ },
+ "info": {
+  "title": "iss",
+  "version": "0.1.0"
+ },
+ "openapi": "3.1.0",
+ "paths": {
+  "/api/apply-list-edits": {
+   "post": {
+    "description": "Apply the edits typed on BOARD.md / TODO.md lines (design 1.3), and refresh the lists.",
+    "operationId": "apply_list_edits_api_apply_list_edits_post",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/OpResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Apply List Edits"
+   }
+  },
+  "/api/boards": {
+   "get": {
+    "description": "A group's or repo's GitLab boards as columns. Reads only `iss.yaml`, so it answers while a\nworkspace file is broken.",
+    "operationId": "boards_api_boards_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "path",
+      "required": true,
+      "schema": {
+       "title": "Path",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "remote",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Remote"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/BoardsView"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Boards"
+   }
+  },
+  "/api/check": {
+   "post": {
+    "description": "Which servers answer now; updates the remote states (and publishes `remotes`).",
+    "operationId": "check_api_check_post",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/CheckView"
+         },
+         "title": "Response Check Api Check Post",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Check"
+   }
+  },
+  "/api/config": {
+   "get": {
+    "description": "The structured config, never with token keys; the error view (status 200) when broken.",
+    "operationId": "config_api_config_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ConfigView"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Config"
+   }
+  },
+  "/api/config/files": {
+   "get": {
+    "description": "The config files as text, `token:` values redacted; works with a broken config.",
+    "operationId": "config_files__api_config_files_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/ConfigFile"
+         },
+         "title": "Response Config Files  Api Config Files Get",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Config Files "
+   }
+  },
+  "/api/conflicts": {
+   "get": {
+    "description": "Every issue the index has with a conflict, each read from disk now (so `revision` matches\nthe bytes a resolve will be checked against).",
+    "operationId": "conflicts_api_conflicts_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/ConflictView"
+         },
+         "title": "Response Conflicts Api Conflicts Get",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Conflicts"
+   }
+  },
+  "/api/events": {
+   "get": {
+    "description": "The server-sent-events stream: `hello` first, then every event (see `iss.server.events`).",
+    "operationId": "events_api_events_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Events"
+   }
+  },
+  "/api/issue": {
+   "get": {
+    "operationId": "issue_api_issue_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "address",
+      "required": true,
+      "schema": {
+       "title": "Address",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/IssueFull"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Issue"
+   }
+  },
+  "/api/issue/delete": {
+   "post": {
+    "description": "Local issues and ones not yet in GitLab; GitLab issues \u2192 409.",
+    "operationId": "delete_api_issue_delete_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/AddressRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/OpResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Delete"
+   }
+  },
+  "/api/issue/edit": {
+   "post": {
+    "description": "A stale `revision` \u2192 409 with the current issue in `issue`, so the editor can show both\nversions (design 2.5).",
+    "operationId": "edit_api_issue_edit_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/EditRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/IssueResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "409": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorBody"
+        }
+       }
+      },
+      "description": "Conflict"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Edit"
+   }
+  },
+  "/api/issue/new": {
+   "post": {
+    "description": "`where`: `workspace/project/repo` or `remote:path`; `line` as `iss new` takes it.",
+    "operationId": "new_api_issue_new_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/NewRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/IssueResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "New"
+   }
+  },
+  "/api/issue/resolve": {
+   "post": {
+    "operationId": "resolve_api_issue_resolve_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ResolveRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/IssueResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Resolve"
+   }
+  },
+  "/api/issues": {
+   "get": {
+    "operationId": "issues_api_issues_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/IssueList"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Issues"
+   }
+  },
+  "/api/issues/bulk": {
+   "post": {
+    "description": "One change set over many issues and plain TODO task lines; those that can't take it are\nskipped with the reason.",
+    "operationId": "bulk_api_issues_bulk_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/BulkRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/BulkResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Bulk"
+   }
+  },
+  "/api/labels": {
+   "get": {
+    "description": "The column and priority labels each mirrored repo lacks. Calls GitLab, writes nothing.",
+    "operationId": "labels_api_labels_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "workspace",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "items": {
+          "type": "string"
+         },
+         "type": "array"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Workspace"
+      }
+     },
+     {
+      "in": "query",
+      "name": "remote",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "items": {
+          "type": "string"
+         },
+         "type": "array"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Remote"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/LabelsView"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Labels"
+   }
+  },
+  "/api/labels/create-group": {
+   "post": {
+    "description": "Creates the missing labels as group labels on one remote (design 2.5, Dock: Labels).",
+    "operationId": "labels_create_group_api_labels_create_group_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/CreateGroupRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/LabelsView"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Labels Create Group"
+   }
+  },
+  "/api/log": {
+   "get": {
+    "description": "Newest first. `filter=issue` needs `address`. Every entry carries `undoable` and\n`undo_refusal`, from one `undo_status` call over the page.",
+    "operationId": "log_api_log_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "filter",
+      "required": false,
+      "schema": {
+       "default": "all",
+       "enum": [
+        "all",
+        "unpushed",
+        "sync",
+        "issue"
+       ],
+       "title": "Filter",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "address",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Address"
+      }
+     },
+     {
+      "in": "query",
+      "name": "before",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Before"
+      }
+     },
+     {
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "default": 100,
+       "maximum": 500,
+       "minimum": 1,
+       "title": "Limit",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/LogPage"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Log"
+   }
+  },
+  "/api/pending": {
+   "get": {
+    "operationId": "pending_api_pending_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PendingView"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Pending"
+   }
+  },
+  "/api/remotes": {
+   "get": {
+    "operationId": "remotes_api_remotes_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/RemoteStateView"
+         },
+         "title": "Response Remotes Api Remotes Get",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Remotes"
+   }
+  },
+  "/api/resolve": {
+   "get": {
+    "description": "Go-to (design 2.4): an address, short ref (`api#12`), file path or GitLab issue URL \u2192\n`{address}`, or `{candidates}` when it fits several issues; 404 when it fits none.",
+    "operationId": "resolve_api_resolve_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "q",
+      "required": true,
+      "schema": {
+       "title": "Q",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ResolveResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "404": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorBody"
+        }
+       }
+      },
+      "description": "Not Found"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Resolve"
+   }
+  },
+  "/api/search": {
+   "get": {
+    "operationId": "search_api_search_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "q",
+      "required": true,
+      "schema": {
+       "title": "Q",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "default": 200,
+       "maximum": 1000,
+       "minimum": 1,
+       "title": "Limit",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SearchResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Search"
+   }
+  },
+  "/api/state": {
+   "get": {
+    "description": "Works with a broken config (then `config_error` says why).",
+    "operationId": "state_api_state_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/StateView"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "State"
+   }
+  },
+  "/api/sync": {
+   "get": {
+    "description": "Whether a sync runs, its progress, and the last one's outcome and report.",
+    "operationId": "sync_state_api_sync_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SyncStateView"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Sync State"
+   },
+   "post": {
+    "description": "Starts a sync in the worker thread; 409 while one runs. Progress goes out as `sync` events.",
+    "operationId": "sync_start_api_sync_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/SyncStartRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "202": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SyncStateView"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Sync Start"
+   }
+  },
+  "/api/todo": {
+   "get": {
+    "operationId": "todo_api_todo_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TodoView"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Todo"
+   }
+  },
+  "/api/todo/add": {
+   "post": {
+    "operationId": "add_api_todo_add_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/TodoAddRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TodoResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Add"
+   }
+  },
+  "/api/todo/add-heading": {
+   "post": {
+    "operationId": "add_heading_api_todo_add_heading_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/TodoHeadingRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TodoResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Add Heading"
+   }
+  },
+  "/api/todo/add-task": {
+   "post": {
+    "operationId": "add_task_api_todo_add_task_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/TodoTaskRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TodoResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Add Task"
+   }
+  },
+  "/api/todo/edit-task": {
+   "post": {
+    "description": "A part left null stays as it is; `due: \"\"` / `est: \"\"` clear it.",
+    "operationId": "edit_task_api_todo_edit_task_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/TodoEditTaskRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TodoResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Edit Task"
+   }
+  },
+  "/api/todo/move": {
+   "post": {
+    "operationId": "move_api_todo_move_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/TodoMoveRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TodoResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Move"
+   }
+  },
+  "/api/todo/remove": {
+   "post": {
+    "operationId": "remove_api_todo_remove_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/TodoLineRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TodoResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Remove"
+   }
+  },
+  "/api/todo/remove-heading": {
+   "post": {
+    "description": "`before` is ignored.",
+    "operationId": "remove_heading_api_todo_remove_heading_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/TodoHeadingRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TodoResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Remove Heading"
+   }
+  },
+  "/api/todo/rename-heading": {
+   "post": {
+    "operationId": "rename_heading_api_todo_rename_heading_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/TodoRenameRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TodoResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Rename Heading"
+   }
+  },
+  "/api/todo/task-to-issue": {
+   "post": {
+    "description": "Into a local repo only; a GitLab repo is refused (409) and nothing is written.",
+    "operationId": "task_to_issue_api_todo_task_to_issue_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/TodoToIssueRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TodoResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Task To Issue"
+   }
+  },
+  "/api/undo": {
+   "post": {
+    "description": "Through the write queue, like every write (see `routes.issues`).",
+    "operationId": "undo__api_undo_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/UndoRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/OpResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Undo "
+   }
+  }
+ }
+}
