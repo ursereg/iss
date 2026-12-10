@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import getpass
 import os
 import re
 from dataclasses import dataclass, field
@@ -7,6 +8,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
+from pydantic_core import InitErrorDetails
 
 from iss.errors import UserError
 from iss.state import SyncState
@@ -68,9 +70,10 @@ class Inbox(ConfigModel):
 
 
 class Remote(ConfigModel):
-    """A GitLab server."""
+    """A GitLab server, or a local remote (`local: true`) with no server."""
 
-    url: str = Field(description="Base URL of the server, e.g. https://gitlab.example.com.")
+    local: bool = Field(False, description="A remote with no server: issues live only in these files.")
+    url: str | None = Field(None, description="Base URL of the server, e.g. https://gitlab.example.com.")
     token_env: str | None = Field(None, description="Environment variable that holds the access token.")
     token_cmd: str | None = Field(
         None, description='Shell command that prints the access token, e.g. "pass show gitlab/work".'
@@ -98,6 +101,15 @@ class Remote(ConfigModel):
 
     @model_validator(mode="after")
     def _check(self) -> Remote:
+        if self.local:
+            keys = [k for k in SERVER_KEYS if k in self.model_fields_set]
+            if keys:
+                raise ValueError(f"{', '.join(keys)}: not used by a local remote (only username is)")
+            return self
+        if self.url is None:
+            raise ValidationError.from_exception_data(
+                "Remote", [InitErrorDetails(type="missing", loc=("url",), input={})]
+            )
         if sum(x is not None for x in (self.token_env, self.token_cmd, self.token)) > 1:
             raise ValueError("use only one of token_env, token_cmd, token")
         server = "server" in (self.inbox.assigned, self.inbox.mentions)
@@ -107,6 +119,24 @@ class Remote(ConfigModel):
                 "(finds from repos that aren't mirrored are stored there)"
             )
         return self
+
+    def comment_author(self) -> str:
+        """Author of comments filed in a local repo: `username`, else the OS user."""
+        return self.username or getpass.getuser()
+
+
+SERVER_KEYS = (
+    "url",
+    "token_env",
+    "token_cmd",
+    "token",
+    "timeout",
+    "readonly",
+    "new_labels",
+    "inbox",
+    "watch_groups",
+    "inbox_workspace",
+)
 
 
 class Defaults(ConfigModel):
@@ -318,6 +348,7 @@ class Repo:
     watch: bool = False  # new issues here go to the inbox
     catchall: bool = False  # holds only inbox finds from a repo that isn't mirrored
     group: str | None = None  # ref of the project.yaml group it was found in
+    local: bool = False  # on a local remote: no server
 
     @property
     def dir(self) -> Path:
@@ -389,6 +420,7 @@ class Root:
         self.state = SyncState.load(self.state_file)
         self.workspaces: dict[str, Workspace] = {}
         self.marks = Marks(self.cfg.marks)
+        local_refs: dict[str, Repo] = {}  # a local remote:path names one repo across all workspaces
         for wsfile in sorted(path.glob("*/workspace.yaml")):
             wcfg = load_model(WorkspaceConfig, wsfile, f"workspace {wsfile.parent.name}")
             ws = Workspace(
@@ -406,20 +438,32 @@ class Root:
                 for rname, spec in pcfg.repos.items():
                     if spec.remote not in self.remotes:
                         raise UserError(f"{pfile}: repo {rname}: unknown remote {spec.remote!r}")
-                    ws.repos.append(
-                        Repo(
-                            ws,
-                            pfile.parent.name,
-                            rname,
-                            spec.remote,
-                            spec.path,
-                            spec.query,
-                            watch=spec.watch or pcfg.watch,
-                        )
+                    repo = Repo(
+                        ws,
+                        pfile.parent.name,
+                        rname,
+                        spec.remote,
+                        spec.path,
+                        spec.query,
+                        watch=spec.watch or pcfg.watch,
+                        local=self.remotes[spec.remote].local,
                     )
+                    if repo.local:
+                        other = local_refs.get(repo.ref)
+                        if other is not None:
+                            raise UserError(
+                                f"{pfile}: repo {rname}: {repo.ref} is already the repo {other.key}; "
+                                "a local repo's path must be unique"
+                            )
+                        local_refs[repo.ref] = repo
+                    ws.repos.append(repo)
                 for spec in pcfg.groups:
                     if spec.remote not in self.remotes:
                         raise UserError(f"{pfile}: group {spec.path}: unknown remote {spec.remote!r}")
+                    if self.remotes[spec.remote].local:
+                        raise UserError(
+                            f"{pfile}: group {spec.path}: remote {spec.remote} is local; local remotes have no groups"
+                        )
                     if pcfg.watch:
                         spec = spec.model_copy(update={"watch": True})
                     ws.groups.append(GroupRef(pfile.parent.name, spec, str(pfile)))
@@ -461,7 +505,17 @@ class Root:
                 taken.add((g.spec.remote, path))
                 names[(g.project, name)] = path
                 ws.repos.append(
-                    Repo(ws, g.project, name, g.spec.remote, path, g.spec.query, watch=g.spec.watch, group=g.ref)
+                    Repo(
+                        ws,
+                        g.project,
+                        name,
+                        g.spec.remote,
+                        path,
+                        g.spec.query,
+                        watch=g.spec.watch,
+                        group=g.ref,
+                        local=self.remotes[g.spec.remote].local,
+                    )
                 )
 
     def select(self, names) -> list[Workspace]:

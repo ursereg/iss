@@ -14,6 +14,7 @@ from iss.util import fmt_dur, norm_text
 class GitLab:
     def __init__(self, name: str, cfg: Remote):
         self.name = name
+        assert cfg.url is not None, f"remote {name} is local: it has no server"
         self.url = cfg.url.rstrip("/")
         self.timeout = cfg.timeout
         self.cfg = cfg

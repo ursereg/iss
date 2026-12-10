@@ -35,6 +35,7 @@ class RepoState(StateModel):
         None, description="[username, watch] the inbox last ran with; a change starts a first run."
     )
     inbox_flood: bool = Field(False, description="A first run that hasn't completed a full pass yet.")
+    next_iid: int | None = Field(None, description="Local repos: the number the next new issue gets.")
 
 
 class SeenIssue(StateModel):

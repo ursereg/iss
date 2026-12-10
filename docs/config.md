@@ -17,11 +17,12 @@ iss.yaml, at the top of the issues folder.
 
 ### Remote
 
-A GitLab server.
+A GitLab server, or a local remote (`local: true`) with no server.
 
 | key | type | default | description |
 |---|---|---|---|
-| `url` | string | **required** | Base URL of the server, e.g. https://gitlab.example.com. |
+| `local` | boolean | `false` | A remote with no server: issues live only in these files. |
+| `url` | string or null | `null` | Base URL of the server, e.g. https://gitlab.example.com. |
 | `token_env` | string or null | `null` | Environment variable that holds the access token. |
 | `token_cmd` | string or null | `null` | Shell command that prints the access token, e.g. "pass show gitlab/work". |
 | `token` | string or null | `null` | The access token itself (prefer token_env or token_cmd). |

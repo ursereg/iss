@@ -30,3 +30,14 @@ remotes:
     yield root, a, b
     a.stop()
     b.stop()
+
+
+@pytest.fixture
+def local_env(env):
+    """`env` plus a local remote `me` (username max) and the repo work/mgmt/mgmt on it."""
+    root, a, b = env
+    with (root / "iss.yaml").open("a") as f:
+        f.write("  me: {local: true, username: max}\n")
+    (root / "work" / "mgmt").mkdir()
+    (root / "work" / "mgmt" / "project.yaml").write_text("repos:\n  mgmt: me:mgmt\n")
+    yield root, a, b
