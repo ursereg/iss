@@ -494,3 +494,151 @@ def test_delete_ambiguous_address_lists_candidates(env, capsys):
     assert "a:group/api#1@work/example/api" in str(e.value)
     assert "a:group/api#1@work/other/api2" in str(e.value)
     assert issue_file(root, "api", 1).exists()
+
+
+def three_pulled(env):
+    root, a, _ = env
+    for t in ("One", "Two", "Three"):
+        a.add_issue("group/api", t)
+    run("pull", "-r", "a")
+    return root, a
+
+
+ADDRS = ["a:group/api#1", "a:group/api#2", "a:group/api#3"]
+
+
+def test_bulk_move_column_skips_issue_with_conflict(env):
+    root, _ = three_pulled(env)
+    f2 = issue_file(root, "api", 2)
+    fm_edit(f2, conflict={"title": "Theirs"})
+    before2, n = f2.read_bytes(), len(oplog.read(root))
+    res = ops.bulk_edit(root, ADDRS, ops.ChangeSet(fields={"column": "doing"}), origin="app")
+    assert [(p.address, p.ok) for p in res.results] == [(a, a != ADDRS[1]) for a in ADDRS]
+    bad = res.results[1]
+    assert bad.reason is not None and "conflict" in bad.reason
+    assert "column: doing\n" in issue_file(root, "api", 1).read_text()
+    assert "column: doing\n" in issue_file(root, "api", 3).read_text()
+    assert f2.read_bytes() == before2
+    refused = [e for e in res.report.entries if e.kind == "refused"]
+    assert [e.address for e in refused] == [ADDRS[1]] and "conflict" in refused[0].msg
+    log = oplog.read(root)
+    assert len(log) == n + 1
+    e = log[0]
+    assert e.id == res.entry_id and e.kind == "bulk" and e.origin == "app"
+    assert e.addresses == [ADDRS[0], ADDRS[2]]
+    assert all(t.fields["column"]["new"] == "doing" for t in e.targets)
+    assert lock.holder_info(root) is None
+
+
+def test_bulk_column_missing_in_workspace_skipped(local_env):
+    root, _, _ = local_env
+    (root / "lab").mkdir()
+    (root / "lab" / "workspace.yaml").write_text('columns: {todo: "status::todo", doing: "status::doing"}\n')
+    (root / "lab" / "proj").mkdir()
+    (root / "lab" / "proj" / "project.yaml").write_text("repos:\n  notes: me:notes\n")
+    work = ops.new_issue(root, "work/mgmt/mgmt", "Plan")
+    lab = ops.new_issue(root, "lab/proj/notes", "Idea")
+    assert work.item is not None and lab.item is not None
+    lab_before = lab.item.path.read_bytes()
+    res = ops.bulk_edit(root, [work.address, lab.address], ops.ChangeSet(fields={"column": "on_hold"}))
+    assert res.results[0] == ops.PartResult(work.address, True)
+    assert res.results[1] == ops.PartResult(lab.address, False, "workspace lab has no column on_hold")
+    assert "column: on_hold\n" in work.item.path.read_text()
+    assert lab.item.path.read_bytes() == lab_before
+    e = oplog.read(root)[0]
+    assert e.kind == "bulk" and e.addresses == [work.address]
+
+
+def test_bulk_add_remove_tags(env):
+    root, _ = three_pulled(env)
+    ops.edit_issue(root, ADDRS[0], {"tags": ["old", "keep"]})
+    res = ops.bulk_edit(root, ADDRS[:2], ops.ChangeSet(add_tags=["new"], remove_tags=["old"]))
+    assert all(p.ok for p in res.results)
+    assert item(Root(root), issue_file(root, "api", 1)).rec["tags"] == ["keep", "new"]
+    assert item(Root(root), issue_file(root, "api", 2)).rec["tags"] == ["new"]
+    e = oplog.read(root)[0]
+    assert e.kind == "bulk"
+    assert [t.fields["tags"] for t in e.targets] == [
+        {"old": ["keep", "old"], "new": ["keep", "new"]},
+        {"old": [], "new": ["new"]},
+    ]
+    # nothing left to change: no entry
+    n = len(oplog.read(root))
+    res = ops.bulk_edit(root, ADDRS[:2], ops.ChangeSet(add_tags=["new"]))
+    assert all(p.ok for p in res.results) and res.entry_id is None
+    assert len(oplog.read(root)) == n
+
+
+def test_bulk_sets_priority_due_estimate_close_reopen(env):
+    root, _ = three_pulled(env)
+    change = ops.ChangeSet(fields={"priority": 2, "due": "2027-01-31", "estimate": "2h", "closed": True})
+    res = ops.bulk_edit(root, ADDRS[:2], change)
+    assert all(p.ok for p in res.results)
+    for n in (1, 2):
+        rec = item(Root(root), issue_file(root, "api", n)).rec
+        assert (rec["priority"], rec["due"], rec["estimate"], rec["closed"]) == (2, "2027-01-31", 7200, True)
+    res = ops.bulk_edit(root, ADDRS[:2], ops.ChangeSet(fields={"closed": False}))
+    assert not any(item(Root(root), issue_file(root, "api", n)).rec["closed"] for n in (1, 2))
+    assert oplog.read(root)[0].kind == "bulk"
+
+
+def test_bulk_send_to_todo_and_remove(env):
+    root, _ = three_pulled(env)
+    todo = root / "TODO.md"
+    todo.write_text("# mine\n\n## Now\n- [ ] a task\n\n## Later\nplain  \n")
+    run("board")
+    res = ops.bulk_edit(root, ADDRS[:2], ops.ChangeSet(todo_heading="Now"))
+    assert all(p.ok for p in res.results)
+    lines = todo.read_text().splitlines()
+    assert lines[:3] == ["# mine", "", "## Now"] and lines[3] == "- [ ] a task"
+    assert "[api#1]" in lines[4] and "[api#2]" in lines[5]
+    assert lines[6:] == ["", "## Later", "plain  "]
+    e = oplog.read(root)[0]
+    assert e.kind == "bulk" and e.addresses == ADDRS[:2] and e.todo_diff
+    # already listed: skipped and listed; the third goes in
+    res = ops.bulk_edit(root, ADDRS, ops.ChangeSet(todo_heading="Later"))
+    assert [(p.ok, p.reason) for p in res.results] == [
+        (False, "already in TODO.md"),
+        (False, "already in TODO.md"),
+        (True, None),
+    ]
+    assert "[api#3]" in todo.read_text().splitlines()[-1]
+    # unknown heading: refused before anything is written
+    before = todo.read_bytes()
+    with pytest.raises(Refused, match="no heading"):
+        ops.bulk_edit(root, ADDRS, ops.ChangeSet(todo_heading="Nope"))
+    assert todo.read_bytes() == before
+    res = ops.bulk_edit(root, ADDRS, ops.ChangeSet(todo_remove=True))
+    assert all(p.ok for p in res.results)
+    assert todo.read_text() == "# mine\n\n## Now\n- [ ] a task\n\n## Later\nplain  \n"
+    e = oplog.read(root)[0]
+    assert e.kind == "bulk" and e.addresses == ADDRS and e.todo_diff
+    assert all(t.fields == {} for t in e.targets)
+
+
+def test_bulk_delete_skips_gitlab_issues(local_env):
+    root, a, _ = local_env
+    a.add_issue("group/api", "Remote")
+    run("pull", "-r", "a")
+    run("new", "work/example/api", "Write docs")
+    loc = ops.new_issue(root, "work/mgmt/mgmt", "Plan")
+    assert loc.item is not None
+    todo = root / "TODO.md"
+    todo.write_text("## Now\n")
+    ops.bulk_edit(root, [loc.address], ops.ChangeSet(todo_heading="Now"))
+    addrs = ["a:group/api#1", "a:group/api#new-write-docs", loc.address]
+    res = ops.bulk_edit(root, addrs, ops.ChangeSet(delete=True), origin="app")
+    assert [(p.address, p.ok, p.reason) for p in res.results] == [
+        ("a:group/api#1", False, "GitLab issue: close it instead"),
+        ("a:group/api#new-write-docs", True, None),
+        (loc.address, True, None),
+    ]
+    assert issue_file(root, "api", 1).exists()
+    assert not (root / "work" / "example" / "api" / "new-write-docs.md").exists()
+    assert not loc.item.path.exists()
+    assert todo.read_text() == "## Now\n"
+    e = oplog.read(root)[0]
+    assert e.kind == "bulk" and e.origin == "app" and e.addresses == addrs[1:]
+    assert all(t.content for t in e.targets) and e.todo_diff
+    with pytest.raises(Refused, match="can't be combined"):
+        ops.bulk_edit(root, addrs, ops.ChangeSet(delete=True, todo_remove=True))

@@ -30,14 +30,23 @@ from iss.issuefile import (
     update_frontmatter,
 )
 from iss.layout import report_unmapped, unmapped_dirs, write_gitignore
-from iss.lists import Item, all_items, item_at, label_names, resolve_link, tag_label, warn_unknown_tags
+from iss.lists import (
+    Item,
+    all_items,
+    item_at,
+    label_names,
+    render_line,
+    resolve_link,
+    tag_label,
+    warn_unknown_tags,
+)
 from iss.merge import changed_fields, has_markers
 from iss.oplog import Target
 from iss.report import Report
 from iss.session import Origin, next_local_iid, session, utc_now
 from iss.state import RepoState
 from iss.textpatch import make_patch
-from iss.todo import parse_todo, remove_line
+from iss.todo import insert_line, parse_todo, remove_line
 from iss.util import fmt_dur, norm_due, norm_tags, norm_text, parse_dur, slug
 
 
@@ -457,3 +466,117 @@ def delete_issue(root_dir: Path, address: str, *, origin: Origin = "cli", wait: 
         target = Target(address=addr, key=it.key, repo=it.repo.key, content=content)
         s.entry = oplog.new_entry(origin, "delete", targets=[target])
     return OpResult(rep, s.entry.id)
+
+
+@dataclass
+class PartResult:
+    address: str
+    ok: bool
+    reason: str | None = None
+
+
+@dataclass
+class BulkResult(OpResult):
+    results: list[PartResult] = field(default_factory=list)
+
+
+def _todo_keys(root: Root, lines: list[str], items: dict[str, Item]) -> list[str | None]:
+    """The issue key each TODO.md line links to (None for other lines)."""
+    out: list[str | None] = []
+    for tl in parse_todo("\n".join(lines)):
+        key = None
+        if tl.kind == "issue" and tl.parsed is not None:
+            key, _ = resolve_link(root, root.dir, tl.parsed["link"], items)
+        out.append(key)
+    return out
+
+
+def _bulk_one(
+    root: Root, it: Item, change: ChangeSet, lines: list[str], items: dict[str, Item], known: dict[str, str]
+) -> tuple[Target | None, list[str], str]:
+    """One issue of a bulk edit: checks everything first (`Refused` → nothing written), then
+    writes the issue and returns its target (None if nothing changed), the new TODO.md lines
+    and what was done."""
+    listed = [i for i, k in enumerate(_todo_keys(root, lines, items)) if k == it.key]
+    if change.delete and not it.repo.local and it.meta.get("iid") not in (None, ""):
+        raise Refused("GitLab issue: close it instead")
+    if change.todo_heading is not None and listed:
+        raise Refused("already in TODO.md")
+    if change.todo_remove and not listed:
+        raise Refused("not in TODO.md")
+    edits = change.fields or change.add_tags or change.remove_tags
+    new = check_changes(root, it, change, known) if edits else {}
+    done: list[str] = list(new)
+    if change.delete:
+        for i in reversed(listed):
+            lines = remove_line(lines, i)
+        content = it.path.read_text(encoding="utf-8")
+        it.path.unlink()
+        root.state.bubbles = [k for k in root.state.bubbles if k != it.key]
+        done = ["deleted"] + ([f"removed {len(listed)} TODO line(s)"] if listed else [])
+        target = Target(address=root.address_of(it), key=it.key, repo=it.repo.key, content=content)
+        return target, lines, ", ".join(done)
+    target = write_changes(root, it, new)
+    if change.todo_heading is not None:
+        fresh = item_at(root, it.path) or it
+        lines = insert_line(lines, change.todo_heading, render_line(fresh, root.dir))
+        done.append(f"sent to TODO under {change.todo_heading}")
+    if change.todo_remove:
+        for i in reversed(listed):
+            lines = remove_line(lines, i)
+        done.append("removed from TODO")
+    return (target if done else None), lines, ", ".join(done)
+
+
+def bulk_edit(
+    root_dir: Path,
+    addresses: Sequence[str],
+    change: ChangeSet,
+    *,
+    origin: Origin = "cli",
+    wait: float | None = None,
+) -> BulkResult:
+    """Apply one change set to each issue in turn (design 2.7): field changes (column, priority,
+    due, estimate, close, reopen, ...), add/remove tags, send to TODO under `change.todo_heading`,
+    remove from TODO, delete. An issue that can't take the change is skipped and listed with
+    the reason, with nothing of it written; the rest go through. One log entry of kind `bulk`
+    with every applied target and the TODO.md diff; none if nothing was applied."""
+    edits = change.fields or change.add_tags or change.remove_tags
+    if change.delete and (edits or change.todo_heading is not None or change.todo_remove):
+        raise Refused("delete can't be combined with other changes")
+    results: list[PartResult] = []
+    with session(root_dir, origin, "bulk", wait=wait, track_todo=True) as s:
+        root, rep = s.root, s.rep
+        todo = root.dir / "TODO.md"
+        text = todo.read_text(encoding="utf-8") if todo.exists() else None
+        lines = [] if text is None else text.splitlines()
+        if change.todo_heading is not None:
+            try:
+                insert_line(lines, change.todo_heading, "")
+            except ValueError as e:
+                raise Refused(str(e) if text is not None else "there is no TODO.md") from None
+        items = all_items(root)
+        known = label_names(root)
+        targets: list[Target] = []
+        for address in addresses:
+            addr, where = address, "bulk"
+            try:
+                it = _resolve_item(root, address)
+                addr, where = root.address_of(it), it.repo.key
+                target, lines, done = _bulk_one(root, it, change, lines, items, known)
+            except Refused as e:
+                reason = str(e)
+                for p in (addr, address):
+                    reason = reason.removeprefix(f"{p}: ")
+                results.append(PartResult(addr, False, reason))
+                rep.add(where, f"{addr}: skipped: {reason}", "refused", address=addr)
+                continue
+            results.append(PartResult(addr, True))
+            if target is not None:
+                targets.append(target)
+                rep.add(where, f"{addr}: {done}", address=addr)
+        if text is not None and lines != text.splitlines():
+            todo.write_text("\n".join(lines) + ("\n" if text.endswith("\n") and lines else ""), encoding="utf-8")
+        if targets:
+            s.entry = oplog.new_entry(origin, "bulk", targets=targets)
+    return BulkResult(rep, s.entry.id if s.entry is not None else None, results)
