@@ -88,3 +88,24 @@ Existing tests changed:
   `fm_edit`, `set_remote`, `todo_lines`, `section` to `tests/helpers.py`; `tests/test_iss.py`
   imports them. `tests/test_issuefile.py` and `tests/test_config.py` only gained imports and new
   tests. `test_cli.py`, `test_model.py`, `test_schema.py` are unchanged.
+
+Stage 1 review (fresh reviewer against the design; all seven findings fixed in `2eb907e`):
+
+- An app edit is refused when applying pending list edits changed that issue's file ("changed
+  outside the app; reload it"); the list edit is kept and logged as `external`. This replaces the
+  earlier rule (revision checked only before list edits), which let an app edit overwrite a title
+  typed on a BOARD.md line. `test_revision_checked_under_lock_before_list_edits` (a stage 1
+  test) was changed to expect the refusal.
+- Local issues never count as in conflict, even with merge-marker-like text in the description
+  (`lists.in_conflict`); `iss status` drops the marker line for them.
+- Local numbering also counts the `<n>-` prefix of every file name, so an unreadable file's
+  number is never reused.
+- `iss delete <relative path>` resolves against the current directory first.
+- Undo's "pushed" also holds when the base snapshot was written after the entry (a sync that
+  pushed and stopped before logging). Second granularity: an edit and a sync in the same second
+  count as not pushed.
+- After any exception (not only `Refused`), a writing operation still refreshes lists and saves
+  state if external changes were applied; the failed operation itself is not logged.
+- The JSON schema says `url` is required unless `local: true` (if/else); docs/config.md regenerated.
+
+Left as found: the log may grow to 5500 lines before it is trimmed back to 5000 (trim slack).
