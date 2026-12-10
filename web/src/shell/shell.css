@@ -1,0 +1,290 @@
+/* The shell: top bar, tab groups, dock, status line. */
+
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.spacer {
+  flex: 1;
+}
+
+.config-error {
+  flex: none;
+  padding: 0 6px;
+  line-height: var(--row);
+  color: var(--warn);
+  border-bottom: var(--line-w) solid var(--line);
+  white-space: pre-wrap;
+}
+
+/* ---- top bar ---- */
+
+.topbar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: calc(var(--row) + 6px);
+  padding: 0 6px;
+  border-bottom: var(--line-w) solid var(--line);
+}
+
+.brand {
+  font-weight: 600;
+}
+
+.filter {
+  width: 260px;
+}
+
+.filter.bad {
+  border-bottom-color: var(--warn);
+  text-decoration: underline wavy var(--warn);
+}
+
+/* ---- tab groups ---- */
+
+.groups {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+
+.group {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--panel);
+}
+
+.tabstrip {
+  flex: none;
+  display: flex;
+  align-items: stretch;
+  height: var(--row);
+  border-top: var(--line-w) solid transparent;
+  border-bottom: var(--line-w) solid var(--line);
+  background: var(--bg);
+  overflow: hidden;
+}
+
+.tabstrip.focused {
+  border-top-color: var(--accent);
+}
+
+.tab {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 180px;
+  padding: 0 2px 0 8px;
+  border-right: var(--line-w) solid var(--line);
+  color: var(--dim);
+  cursor: default;
+  user-select: none;
+}
+
+.tab.active {
+  background: var(--panel);
+  color: var(--text);
+}
+
+.tab.drop-before {
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.tabstrip.drop-end > .tab:last-of-type {
+  box-shadow: inset -2px 0 0 var(--accent);
+}
+
+.tab-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tab-close,
+.tab-add,
+.dock-tab {
+  border: 0;
+  background: none;
+  color: var(--dim);
+  cursor: pointer;
+  padding: 0 4px;
+}
+
+.tab-close:hover,
+.tab-add:hover,
+.dock-tab:hover {
+  color: var(--text);
+}
+
+.group-body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.split-bar {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: var(--grab);
+  background: var(--accent);
+  pointer-events: none;
+}
+
+.split-bar.left {
+  left: 0;
+}
+
+.split-bar.right {
+  right: 0;
+}
+
+/* ---- views ---- */
+
+.view {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.view-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 20px;
+  padding: 0 6px;
+  border-bottom: var(--line-w) solid var(--line);
+}
+
+.view-head .ctl {
+  height: 18px;
+  line-height: 16px;
+}
+
+.view-title {
+  font-weight: 600;
+}
+
+.view-head .count {
+  margin-left: auto;
+}
+
+.seg {
+  display: inline-flex;
+}
+
+.seg > .ctl:not(:first-child) {
+  border-left: 0;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+
+.seg > .ctl:not(:last-child) {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.ctl[aria-pressed="true"] {
+  background: var(--sel);
+}
+
+.ctl:disabled {
+  color: var(--dim);
+  cursor: default;
+}
+
+.view-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.view-empty {
+  padding: 0 6px;
+}
+
+/* ---- dock ---- */
+
+.dock {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  border-top: var(--line-w) solid var(--line);
+}
+
+.dock.open {
+  border-top: 0;
+}
+
+.dock-strip {
+  display: flex;
+  align-items: stretch;
+  height: var(--row);
+  border-bottom: var(--line-w) solid var(--line);
+  background: var(--bg);
+}
+
+.dock-tab {
+  padding: 0 8px;
+}
+
+.dock-tab.active {
+  background: var(--panel);
+  color: var(--text);
+}
+
+.dock-body {
+  overflow: auto;
+}
+
+/* ---- status line ---- */
+
+.status {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: calc(var(--fs-status) + 7px);
+  padding: 0 6px;
+  font-size: var(--fs-status);
+  line-height: 1;
+  border-top: var(--line-w) solid var(--line);
+  color: var(--dim);
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.status .hints {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.status .hint + .hint {
+  margin-left: 8px;
+}
+
+.status kbd {
+  font: inherit;
+  color: var(--text);
+}
+
+.status .notice {
+  color: var(--text);
+  flex: none;
+}
+
+.status .notice.error,
+.status .conn {
+  color: var(--warn);
+}
