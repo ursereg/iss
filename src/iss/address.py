@@ -80,6 +80,16 @@ def key_address(root: Root, key: str, iid: int | None = None) -> str | None:
     return repo_address(root, repo, ident)
 
 
+def address_renames(root: Root, renames: Mapping[str, str]) -> dict[str, str]:
+    """File-path key renames (old -> new) as address renames, those whose address changes."""
+    out = {}
+    for old, new in renames.items():
+        a, b = key_address(root, old), key_address(root, new)
+        if a is not None and b is not None and a != b:
+            out[a] = b
+    return out
+
+
 def item_address(root: Root, it: Item) -> str:
     return repo_address(root, it.repo, _item_ident(it))
 

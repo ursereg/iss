@@ -1,5 +1,10 @@
 """The API contract: pydantic request and response models. Field names are the JSON keys, and
-`/openapi.json` is generated from these, so the frontend (stages 3-4) is written against them."""
+`/openapi.json` is generated from these, so the frontend (stages 3-4) is written against them.
+
+For the frontend: send `X-Iss: 1` on every API request. `GET /api/labels` and `GET /api/boards`
+(which call GitLab) answer 403 without it, so a page on another site can't trigger them with an
+`<img src>`; any `/api` request a browser marks `Sec-Fetch-Site` other than `same-origin` or
+`none` is refused too (see `iss.server.security`)."""
 
 from __future__ import annotations
 
@@ -172,6 +177,9 @@ class ReportEntry(BaseModel):
 class OpResponse(BaseModel):
     report: list[ReportEntry] = []
     entry_id: str | None = None
+    # old address -> new address of issues this write renamed (a hand-made local `new-*.md`
+    # numbered); also sent as a `renamed` event, as are the renames of a sync
+    renamed: dict[str, str] = {}
 
 
 class IssueResponse(OpResponse):
@@ -181,9 +189,10 @@ class IssueResponse(OpResponse):
 
 
 class PartResultView(BaseModel):
-    address: str
+    address: str  # "" for a plain task line
     ok: bool
     reason: str | None = None
+    line: int | None = None  # a plain task: its TODO.md line
 
 
 class BulkResponse(OpResponse):
@@ -339,6 +348,20 @@ class ErrorBody(BaseModel):
     error: str
     config_error: bool = False
     issue: IssueFull | None = None
+    candidates: list[str] = []  # an address that fits several issues (409): their addresses; left out when none
+
+    def as_json(self) -> dict[str, Any]:
+        out = self.model_dump(mode="json")
+        if not self.candidates:
+            del out["candidates"]
+        return out
+
+
+class ResolveResponse(BaseModel):
+    """Go-to: `address` when the text names one issue; else `candidates` (it fits several)."""
+
+    address: str | None = None
+    candidates: list[str] = []
 
 
 # --------------------------------------------------------------------------- requests
@@ -373,7 +396,13 @@ class ChangeSetModel(BaseModel):
 
 
 class BulkRequest(BaseModel):
-    addresses: list[str]
+    """A selection of issues and (from the TODO) plain task lines; one entry, one undo. Plain
+    tasks take close/reopen (strike), priority, due, estimate, tags, and remove from TODO;
+    other changes skip them with the reason. `todo_revision`: refused (409) if TODO.md changed."""
+
+    addresses: list[str] = []
+    todo_lines: list[int] = []
+    todo_revision: str | None = None
     change: ChangeSetModel
 
 

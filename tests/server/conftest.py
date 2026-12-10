@@ -46,7 +46,8 @@ def _serve(root: Path, static_dir: Path):
     from iss.server.app import create_app
 
     app = create_app(root, port=PORT, watch=False, check_at_start=False, static_dir=static_dir)
-    with TestClient(app, base_url=f"http://127.0.0.1:{PORT}") as client:
+    # X-Iss: 1 as the frontend sends it on every API request (labels and boards need it)
+    with TestClient(app, base_url=f"http://127.0.0.1:{PORT}", headers={"X-Iss": "1"}) as client:
         srv = Srv(client, root, app.state.ctx)
         unsubscribe = srv.ctx.bus.subscribe(srv.events.append)
         try:

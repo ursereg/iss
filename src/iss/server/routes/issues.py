@@ -79,7 +79,7 @@ async def edit(ctx: Ctx, req: EditRequest) -> IssueResponse | JSONResponse:
         if not any(s in str(e) for s in _STALE):
             raise
         body = ErrorBody(error=str(e), issue=await run_in_threadpool(_current, ctx, req.address))
-        return JSONResponse(body.model_dump(mode="json"), status_code=409)
+        return JSONResponse(body.as_json(), status_code=409)
 
 
 @router.post("/issue/new")
@@ -101,18 +101,28 @@ async def delete(ctx: Ctx, req: AddressRequest) -> OpResponse:
 
 @router.post("/issues/bulk")
 async def bulk(ctx: Ctx, req: BulkRequest) -> BulkResponse:
-    """One change set over many issues; those that can't take it are skipped with the reason."""
+    """One change set over many issues and plain TODO task lines; those that can't take it are
+    skipped with the reason."""
     change = ops.ChangeSet(**req.change.model_dump())
 
     def respond(res: ops.BulkResult) -> BulkResponse:
         return BulkResponse(
             report=report_view(res.report),
             entry_id=res.entry_id,
-            results=[PartResultView(address=p.address, ok=p.ok, reason=p.reason) for p in res.results],
+            results=[PartResultView(address=p.address, ok=p.ok, reason=p.reason, line=p.line) for p in res.results],
         )
 
     return await ctx.write(
-        lambda: ops.bulk_edit(ctx.root_dir, req.addresses, change, origin="app", wait=math.inf), respond
+        lambda: ops.bulk_edit(
+            ctx.root_dir,
+            req.addresses,
+            change,
+            todo_lines=req.todo_lines,
+            todo_revision=req.todo_revision,
+            origin="app",
+            wait=math.inf,
+        ),
+        respond,
     )
 
 

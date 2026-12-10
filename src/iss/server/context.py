@@ -19,8 +19,10 @@ from fastapi import Request
 from iss.server.events import EventBus
 from iss.server.index import Changes, Index
 from iss.server.jobs import RemoteStates, SyncRunner
+from iss.server.models import OpResponse
 from iss.server.views import log_entry_view
 from iss.server.watcher import Watcher
+from iss.session import collect_renames
 
 log = logging.getLogger("iss.server")
 
@@ -115,21 +117,39 @@ class ServerContext:
                 self.bus.publish("log", {"entries": [log_entry_view(e).model_dump() for e in ch.log]})
             return ch
 
-    def _op[T](self, fn: Callable[[], T]) -> T:
-        try:
-            return fn()
-        finally:  # also when it failed: an operation can apply list edits before it refuses
-            self.rescan()
+    def publish_renamed(self, renamed: dict[str, str]) -> None:
+        """`renamed` (old address -> new address), after the rescan that has the new addresses."""
+        if renamed:
+            self.bus.publish("renamed", {"renamed": dict(renamed)})
+
+    def _op[T](self, fn: Callable[[], T]) -> tuple[T, dict[str, str]]:
+        """`fn()` and the renames it made (see `collect_renames`), rescanned and published."""
+        with collect_renames() as renamed:
+            try:
+                res = fn()
+            finally:  # also when it failed: an operation can apply list edits before it refuses
+                self.rescan()
+                self.publish_renamed(renamed)
+        return res, dict(renamed)
 
     def run_op[T](self, fn: Callable[[], T]) -> T:
         """Run a stage 1 operation (called with `origin="app", wait=math.inf`) in the write
         queue, then rescan; blocks the calling thread until done. Not from the writer itself."""
-        return self.writes.submit(lambda: self._op(fn)).result()
+        return self.writes.submit(lambda: self._op(fn)[0]).result()
 
     async def write[T, R](self, fn: Callable[[], T], then: Callable[[T], R]) -> R:
         """`run_op` for async routes: queue `fn`, rescan, then `then(result)` in the writer (so a
-        response shows its own write, not a later one), and await that without holding a thread."""
-        fut = self.writes.submit(lambda: then(self._op(fn)))
+        response shows its own write, not a later one), and await that without holding a thread.
+        An `OpResponse` gets the write's renames in `renamed`."""
+
+        def job() -> R:
+            res, renamed = self._op(fn)
+            out = then(res)
+            if renamed and isinstance(out, OpResponse):
+                out.renamed = renamed
+            return out
+
+        fut = self.writes.submit(job)
         # shielded: a request given up on (client gone) must not take its queued write back out
         return await asyncio.shield(asyncio.wrap_future(fut))
 

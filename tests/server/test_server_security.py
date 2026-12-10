@@ -93,3 +93,40 @@ def test_websocket_closed():
 
     with pytest.raises(WebSocketDisconnect), _client().websocket_connect("/get") as ws:
         ws.receive_text()
+
+
+def _api_client(extra=()):
+    async def ok(request):
+        return PlainTextResponse("ok")
+
+    routes = [Route(p, ok, methods=["GET"]) for p in ("/api/state", "/api/labels", "/api/boards", "/app")]
+    app = LocalOnly(Starlette(routes=routes), allowed_hosts(PORT), allowed_origins(PORT, extra))
+    return TestClient(app, base_url=f"http://127.0.0.1:{PORT}")
+
+
+def test_cross_site_fetch_of_the_api_403():
+    c = _api_client()
+    for site in ("cross-site", "same-site"):
+        r = c.get("/api/state", headers={"sec-fetch-site": site})
+        assert r.status_code == 403
+        assert r.json() == {"error": f"cross-site request not allowed: {site}"}
+    for site in ("same-origin", "none"):
+        assert c.get("/api/state", headers={"sec-fetch-site": site}).status_code == 200
+    assert c.get("/api/state").status_code == 200  # no header: curl, older browsers
+    assert c.get("/app", headers={"sec-fetch-site": "cross-site"}).status_code == 200  # a link to the app
+
+
+def test_cross_site_fetch_from_an_allowed_dev_origin_passes():
+    c = _api_client(extra=["http://localhost:5173"])
+    r = c.get("/api/state", headers={"sec-fetch-site": "same-site", "origin": "http://localhost:5173"})
+    assert r.status_code == 200
+
+
+def test_gitlab_calling_gets_need_the_x_iss_header():
+    c = _api_client()
+    for path in ("/api/labels", "/api/boards"):
+        r = c.get(path)  # what an <img src> on another site sends, in a browser without Sec-Fetch-Site
+        assert r.status_code == 403
+        assert r.json() == {"error": "this request needs the header X-Iss: 1"}
+        assert c.get(path, headers={"x-iss": "1"}).status_code == 200
+    assert c.get("/api/state").status_code == 200

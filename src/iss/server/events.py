@@ -1,5 +1,6 @@
 """The event bus and the server-sent-events stream (design 2.2: one stream for issues, lists,
-config, log, sync progress and remote states)."""
+config, log, sync progress and remote states; `renamed` maps old addresses to new ones when a
+write or a sync renames issues, so an editor tab on `#new-…` can follow)."""
 
 import asyncio
 import json
@@ -8,7 +9,7 @@ from collections.abc import AsyncGenerator, Callable
 from dataclasses import dataclass
 from typing import Literal
 
-EventType = Literal["hello", "issues", "lists", "config", "log", "sync", "remotes"]
+EventType = Literal["hello", "issues", "lists", "config", "log", "sync", "remotes", "renamed"]
 
 QUEUE_SIZE = 1000
 PING = ": ping\n\n"

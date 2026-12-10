@@ -542,7 +542,15 @@ class Root:
         return [self.workspaces[n] for n in names]
 
     def key(self, path: Path) -> str:
-        return rel(path.resolve(), self.dir.resolve())
+        return rel(path.resolve(), self._resolved_dir())
+
+    def _resolved_dir(self) -> Path:
+        """`self.dir.resolve()`, worked out once per `dir` (keys are made for every file, often)."""
+        cached = getattr(self, "_dir_cache", None)
+        if cached is None or cached[0] is not self.dir:
+            cached = (self.dir, self.dir.resolve())
+            self._dir_cache = cached
+        return cached[1]
 
     def base_dir(self, repo: Repo) -> Path:
         return self.sync / "base" / repo.key

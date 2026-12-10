@@ -9,13 +9,16 @@ from fastapi.responses import StreamingResponse
 import iss
 from iss.server.context import ServerContext, get_ctx
 from iss.server.events import sse_stream
+from iss.server.index import NotFound
 from iss.server.models import (
     ConfigFile,
     ConfigView,
+    ErrorBody,
     IssueFull,
     IssueList,
     PendingView,
     RemoteStateView,
+    ResolveResponse,
     SearchResponse,
     StateView,
     SyncStateView,
@@ -68,6 +71,16 @@ def issues(ctx: Ctx) -> IssueList:
 @router.get("/issue")
 def issue(ctx: Ctx, address: str) -> IssueFull:
     return ctx.index.issue_full(address)
+
+
+@router.get("/resolve", responses={404: {"model": ErrorBody}})
+def resolve(ctx: Ctx, q: str) -> ResolveResponse:
+    """Go-to (design 2.4): an address, short ref (`api#12`), file path or GitLab issue URL →
+    `{address}`, or `{candidates}` when it fits several issues; 404 when it fits none."""
+    r = ctx.index.resolve(q)
+    if r.key is None and not r.candidates:
+        raise NotFound(r.problem or f"no issue {q}")
+    return ResolveResponse(address=r.address, candidates=r.candidates)
 
 
 @router.get("/search")

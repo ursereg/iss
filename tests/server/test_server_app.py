@@ -126,6 +126,15 @@ def test_guard_wired_on_api_and_static(srv):
     assert srv.client.get("/api/state", headers={"Origin": f"http://localhost:{PORT}"}).status_code == 200
 
 
+def test_cross_site_guard_wired(srv):
+    """An <img src> on another site: the right Host, no Origin; Sec-Fetch-Site in new browsers."""
+    assert srv.client.get("/api/labels", headers={"Sec-Fetch-Site": "cross-site"}).status_code == 403
+    for path in ("/api/labels", "/api/boards?path=group"):
+        r = srv.client.get(path, headers={"X-Iss": ""})
+        assert r.status_code == 403 and "X-Iss" in r.json()["error"]
+    assert srv.client.get("/api/state", headers={"X-Iss": "", "Sec-Fetch-Site": "same-origin"}).status_code == 200
+
+
 def test_frontend_missing_page(srv):
     r = srv.client.get("/")
     assert r.status_code == 503

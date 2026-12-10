@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import copy
+import functools
 import hashlib
 import json
 import re
@@ -179,6 +181,14 @@ class Local:
     error: str | None = None
 
 
+@functools.lru_cache(maxsize=16384)
+def _load_front_matter(text: str) -> Any:
+    """`yaml.safe_load` of a front matter text, kept: an operation reads every issue file
+    several times (items, lists, labels), and parsing the YAML is most of that. Callers get a
+    copy (`split_file`), as they change what they get."""
+    return yaml.safe_load(text)
+
+
 def split_file(text: str):
     if not text.startswith("---\n"):
         raise ValueError("missing front matter (file must start with ---)")
@@ -188,7 +198,7 @@ def split_file(text: str):
             end = len(text.rstrip()) - 4
         else:
             raise ValueError("front matter is not closed with ---")
-    fm = yaml.safe_load(text[4:end]) or {}
+    fm = copy.deepcopy(_load_front_matter(text[4:end])) or {}
     body = text[end + 5 :]
     return fm, body
 
@@ -206,7 +216,8 @@ def parse_body(body: str):
 def read_local(path: Path, ws: Workspace) -> Local:
     try:
         raw, body = split_file(path.read_text(encoding="utf-8"))
-        raw.update(ws.pending.get(path.resolve(), {}))
+        if ws.pending:  # edits typed on list lines, held by a dry run (keyed by resolved path)
+            raw.update(ws.pending.get(path.resolve(), {}))
         fm = FrontMatter.model_validate(raw)
         desc, new = parse_body(body)
         column = fm.column or ws.columns.default

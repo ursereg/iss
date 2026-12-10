@@ -9,13 +9,14 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
 from iss import lock, oplog
-from iss.address import repo_address
+from iss.address import address_renames, repo_address
 from iss.config import Repo, Root
 from iss.errors import Refused
 from iss.issuefile import append_comment, load_locals, set_new_comment, update_frontmatter
@@ -129,6 +130,28 @@ def apply_external(root: Root, rep: Report, write: bool = True) -> External:
     return External(held, targets, renames)
 
 
+_rename_sinks: ContextVar[tuple[dict[str, str], ...]] = ContextVar("iss_rename_sinks", default=())
+
+
+@contextmanager
+def collect_renames() -> Generator[dict[str, str]]:
+    """Collect, as old address -> new address, the issues the writing operations run inside
+    (in this thread or context) rename: hand-made `new-*.md` of local repos numbered, and the
+    issues a sync creates in GitLab. For the server, so an editor tab can follow its issue."""
+    out: dict[str, str] = {}
+    token = _rename_sinks.set((*_rename_sinks.get(), out))
+    try:
+        yield out
+    finally:
+        _rename_sinks.reset(token)
+
+
+def note_renames(renamed: dict[str, str]) -> None:
+    """Hand address renames to every `collect_renames` around the caller."""
+    for sink in _rename_sinks.get():
+        sink.update(renamed)
+
+
 @dataclass
 class Session:
     root: Root
@@ -183,6 +206,8 @@ def session(
         rep = rep if rep is not None else Report()
         start = len(rep.entries)
         ext = apply_external(root, rep)
+        if ext.renames and _rename_sinks.get():
+            note_renames(address_renames(root, ext.renames))
         if ext.targets or ext.renames:
             entry = oplog.new_entry(
                 "external", "edit", targets=ext.targets, report=[e.as_dict() for e in rep.entries[start:]]

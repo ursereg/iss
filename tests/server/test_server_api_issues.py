@@ -155,3 +155,65 @@ def test_bad_body_422(srv):
     assert r.status_code == 422
     assert "address" in r.json()["error"]
     assert srv.client.post("/api/issues/bulk", json={"addresses": [API1]}).status_code == 422
+
+
+def test_resolve_endpoint_and_candidates_in_error_bodies(srv):
+    from test_server_index import _map_twice
+
+    both = _map_twice(srv.root)
+    srv.ctx.rescan(reload=True)
+    r = srv.client.get("/api/resolve", params={"q": API1})
+    assert r.status_code == 200 and r.json() == {"address": None, "candidates": both}
+    r = srv.client.get("/api/resolve", params={"q": "mgmt#1"})
+    assert r.json() == {"address": MGMT1, "candidates": []}
+    r = srv.client.get("/api/resolve", params={"q": "api#99"})
+    assert r.status_code == 404 and "candidates" not in r.json()
+    r = srv.client.get("/api/issue", params={"address": API1})
+    assert r.status_code == 409 and r.json()["candidates"] == both
+    r = srv.client.post("/api/issue/edit", json={"address": API1, "changes": {"priority": 1}})
+    assert r.status_code == 409 and r.json()["candidates"] == both
+    r = srv.client.post("/api/todo/add", json={"address": API1})
+    assert r.status_code == 409 and r.json()["candidates"] == both
+
+
+def test_numbering_a_hand_made_local_file_publishes_the_rename(srv):
+    from srv_seed import MGMT2
+
+    (srv.root / "work" / "mgmt" / "mgmt" / "new-idea.md").write_text("---\ntitle: Idea\n---\n")
+    srv.ctx.rescan()
+    r = srv.client.post("/api/issue/edit", json={"address": MGMT2, "changes": {"priority": 1}})
+    assert r.status_code == 200, r.text
+    assert r.json()["renamed"] == {"me:mgmt#new-idea": "me:mgmt#3"}
+    (ev,) = [e for e in srv.events if e.type == "renamed"]
+    assert ev.data == {"renamed": {"me:mgmt#new-idea": "me:mgmt#3"}}
+    assert srv.client.get("/api/issue", params={"address": "me:mgmt#3"}).status_code == 200
+    r = srv.client.post("/api/issue/edit", json={"address": MGMT2, "changes": {"priority": 2}})
+    assert r.json()["renamed"] == {}
+    assert len([e for e in srv.events if e.type == "renamed"]) == 1
+
+
+def test_bulk_with_plain_tasks_one_entry_one_undo(srv):
+    todo = srv.client.get("/api/todo").json()
+    task = next(ln for ln in todo["lines"] if ln["kind"] == "task")
+    before = (srv.root / "TODO.md").read_bytes()
+    body = {
+        "addresses": [MGMT1],
+        "todo_lines": [task["index"]],
+        "todo_revision": todo["revision"],
+        "change": {"fields": {"closed": True}},
+    }
+    r = srv.client.post("/api/issues/bulk", json=body)
+    assert r.status_code == 200, r.text
+    res = BulkResponse.model_validate(r.json())
+    assert [(p.address, p.line, p.ok) for p in res.results] == [("", task["index"], True), (MGMT1, None, True)]
+    lines = srv.client.get("/api/todo").json()["lines"]
+    assert lines[task["index"]]["struck"] is True
+    log = oplog.read(srv.root)
+    assert log[0].id == res.entry_id and log[0].kind == "bulk" and log[0].todo_diff
+    r = srv.client.post("/api/undo", json={"entry_id": res.entry_id})
+    assert r.status_code == 200, r.text
+    assert (srv.root / "TODO.md").read_bytes() == before
+    # a stale TODO revision: refused, nothing written
+    r = srv.client.post("/api/issues/bulk", json={**body, "todo_revision": "0" * 16})
+    assert r.status_code == 409 and "TODO.md changed" in r.json()["error"]
+    assert (srv.root / "TODO.md").read_bytes() == before

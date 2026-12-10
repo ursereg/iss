@@ -566,6 +566,11 @@ Places where the design leaves a choice; each picks the reading closest to the d
 21. **Server tests** live in `tests/server/` (each module `importorskip("fastapi")`), on a folder built once per session and copied per test; that copy's GitLab remotes point at a refused port so no test can change a shared fake. Tests that talk to GitLab use `srv_net` with their own fakes.
 22. **One issue in full is read from disk on request,** not from the index, so its revision always matches the bytes an edit will be checked against.
 23. **`recent`** (open, or closed within `closed_days`) is computed by the server with BOARD.md's rule, so the project view's default ("open plus recently closed") needs no date logic in the browser.
+24. **Config files are redacted by parsing them:** the value of every `token:` key (also `password:`, `secret:`, `*_token:`) is replaced at the YAML parser's node positions, however it is written; every other byte stays. A file that doesn't parse has each line mentioning `token`, with its more-indented continuation, replaced by a comment.
+25. **`X-Iss: 1` on every API request from the frontend.** `GET /api/labels` and `GET /api/boards` call GitLab, so they answer 403 without it (another site's `<img src>` can't add a header); any `/api` request whose `Sec-Fetch-Site` is not `same-origin` or `none` is refused unless it carries an allowed Origin (a `--allow-origin` dev server).
+26. **Renames are published:** a write that numbers a hand-made local `new-*.md`, and a sync that creates issues in GitLab, send a `renamed` event (`{"renamed": {old address: new address}}`) after the rescan that has the new addresses; a write's response carries the same map in `renamed`.
+27. **Go-to:** `GET /api/resolve?q=` takes an address, short ref, file path or GitLab issue URL and answers `{address}` or, when it fits several issues, `{candidates}`; 404 when none. An ambiguous address anywhere else answers 409 with `candidates` in the error body.
+28. **Bulk over a TODO selection** carries the plain task lines too (`todo_lines`, `todo_revision`): one `ops.bulk_edit`, one entry whose TODO.md diff holds the task changes, one undo.
 
 ## Coverage
 

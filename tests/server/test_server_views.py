@@ -174,6 +174,46 @@ def test_redact_tokens():
     assert "url: x" in out and "url: y" in out
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "remotes:\n  a: {url: x, token:\n    glpat-SECRET}\n  b: {url: y}\n",
+        "remotes:\n  a:\n    token: glpat-\n      SECRET\n    url: x\n",
+        "remotes:\n  a:\n    ? token\n    : glpat-SECRET\n    url: x\n",
+        "remotes:\n  a: {url: x,\n    token: glpat-SECRET}\n  b: {url: y}\n",
+        'remotes:\n  a: {url: x, "token": "glpat-SECRET"}\n',
+        "remotes:\n  a:\n    token: |\n      glpat-SECRET\n\n    url: x\n",
+        "remotes:\n  a: [token, {token: glpat-SECRET}]\n",
+        "remotes:\n  a: {url: x, token: !!str glpat-SECRET}\n",
+        "remotes:\n  a:\n    token: &t glpat-SECRET\n  b:\n    token: *t\n",
+        "remotes:\n  a:\n    token: glpat-SECRET\n  bad: [unclosed\n",
+        "remotes:\n  a: {url: x, token:\n    glpat-SECRET\n  bad: [\n",
+        "remotes:\n  a:\n\ttoken: glpat-SECRET\n",
+    ],
+)
+def test_redact_tokens_never_serves_a_token(text):
+    import yaml
+
+    out = redact_tokens(text)
+    assert "SECRET" not in out
+    try:
+        before = yaml.safe_load(text)
+    except yaml.YAMLError:
+        return
+    after = yaml.safe_load(out)  # what isn't a token is still there, and the text still parses
+    assert set(after["remotes"]) == set(before["remotes"])
+    if "url" in before["remotes"]["a"]:
+        assert after["remotes"]["a"]["url"] == "x"
+    if "b" in before["remotes"] and isinstance(before["remotes"]["b"], dict) and "url" in before["remotes"]["b"]:
+        assert after["remotes"]["b"] == {"url": "y"}
+
+
+def test_redact_tokens_keeps_the_rest_of_the_text():
+    text = "# my remotes\nremotes:\n  a: {url: x,\n    token: glpat-multi}   # comment\n  b: {token_env: T}\n"
+    out = redact_tokens(text)
+    assert out == '# my remotes\nremotes:\n  a: {url: x,\n    token: "***"}   # comment\n  b: {token_env: T}\n'
+
+
 def test_config_files_redacted_and_relative(seeded):
     cfg = seeded / "iss.yaml"
     cfg.write_text(cfg.read_text() + "  extra: {url: z, token: s3cr3t}\n")

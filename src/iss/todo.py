@@ -330,7 +330,7 @@ def _resolve_item(root: Root, address: str) -> Item:
     r = root.resolve(address)
     if r.key is None:
         found = f" ({', '.join(r.candidates)})" if r.candidates else ""
-        raise Refused(f"{address}: {r.problem or 'no such issue'}{found}")
+        raise Refused(f"{address}: {r.problem or 'no such issue'}{found}", candidates=r.candidates)
     it = item_at(root, root.dir / r.key)
     if it is None:
         raise Refused(f"{address}: can't read {r.key}")
@@ -471,6 +471,52 @@ def _plain_task(lines: list[str], line: int) -> dict:
     return t
 
 
+def change_task(
+    t: dict,
+    *,
+    mark: str | None = None,
+    title: str | None = None,
+    struck: bool | None = None,
+    tags: list[str] | None = None,
+    priority: int | None = None,
+    due: str | None = None,
+    est: str | None = None,
+) -> str:
+    """Change the parts of a parsed plain task (`parse_task`) in place and return its new line;
+    `None` leaves a part as it is (`due=""`/`est=""` clear it). `ValueError` for a bad value."""
+    if mark is not None:
+        if not isinstance(mark, str) or len(mark) != 1 or mark in "[]\n\r":
+            raise ValueError(f"a mark is one character, not {mark!r}")
+        t["mark"] = mark
+    if title is not None:
+        t["title"] = " ".join(_one_line(title, "a title").split())
+        if not t["title"]:
+            raise ValueError("a task needs a title")
+    if struck is not None:
+        t["struck"] = bool(struck)
+    if tags is not None:
+        t["tags"] = [str(x).strip().lstrip("#") for x in tags if str(x).strip().lstrip("#")]
+        bad = [x for x in t["tags"] if not META_RE.match("#" + x)]
+        if bad:
+            raise ValueError(f"bad tag {bad[0]!r} (one word, no #)")
+    if priority is not None:
+        if isinstance(priority, bool) or not isinstance(priority, int) or not 0 <= priority <= 3:
+            raise ValueError(f"priority must be 0 to 3, not {priority!r}")
+        t["priority"] = priority
+    if due is not None:
+        t["due"] = norm_due(due)
+    if est is not None:
+        e = str(est).strip().replace(" ", "")
+        if e:
+            parse_dur(e)
+        t["est"] = e or None
+    new = render_task(t)
+    back = parse_task(new)
+    if back is None or back["title"] != t["title"]:
+        raise ValueError(f"title {t['title']!r} would not read back as it is; keep tags and dates out of it")
+    return new
+
+
 def todo_edit_task(
     root_dir: Path,
     line: int,
@@ -493,36 +539,7 @@ def todo_edit_task(
         if 0 <= line < len(lines) and parse_line(lines[line]) is not None:
             raise Refused(f"line {line} is an issue: edit the issue")
         t = _plain_task(lines, line)
-        if mark is not None:
-            if not isinstance(mark, str) or len(mark) != 1 or mark in "[]\n\r":
-                raise ValueError(f"a mark is one character, not {mark!r}")
-            t["mark"] = mark
-        if title is not None:
-            t["title"] = " ".join(_one_line(title, "a title").split())
-            if not t["title"]:
-                raise ValueError("a task needs a title")
-        if struck is not None:
-            t["struck"] = bool(struck)
-        if tags is not None:
-            t["tags"] = [str(x).strip().lstrip("#") for x in tags if str(x).strip().lstrip("#")]
-            bad = [x for x in t["tags"] if not META_RE.match("#" + x)]
-            if bad:
-                raise ValueError(f"bad tag {bad[0]!r} (one word, no #)")
-        if priority is not None:
-            if isinstance(priority, bool) or not isinstance(priority, int) or not 0 <= priority <= 3:
-                raise ValueError(f"priority must be 0 to 3, not {priority!r}")
-            t["priority"] = priority
-        if due is not None:
-            t["due"] = norm_due(due)
-        if est is not None:
-            e = str(est).strip().replace(" ", "")
-            if e:
-                parse_dur(e)
-            t["est"] = e or None
-        new = render_task(t)
-        back = parse_task(new)
-        if back is None or back["title"] != t["title"]:
-            raise ValueError(f"title {t['title']!r} would not read back as it is; keep tags and dates out of it")
+        new = change_task(t, mark=mark, title=title, struck=struck, tags=tags, priority=priority, due=due, est=est)
         return [*lines[:line], new, *lines[line + 1 :]], [], f"edited task on line {line}"
 
     return _todo_op(root_dir, "edit task", change, revision, origin, wait)

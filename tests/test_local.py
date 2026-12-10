@@ -295,3 +295,19 @@ def test_delete_relative_path_from_cwd(local_env, monkeypatch):
     monkeypatch.chdir(mgmt_dir(root))
     run("delete", res.item.path.name)
     assert not res.item.path.exists()
+
+
+def test_renames_collected_as_addresses(local_env):
+    from iss.session import collect_renames
+
+    root, _, _ = local_env
+    ops.new_issue(root, "work/mgmt/mgmt", "First")
+    (mgmt_dir(root) / "new-idea.md").write_text("---\ntitle: Idea\n---\nsome thought\n")
+    ops.refresh(root)  # outside a collector: nothing to tell, nothing kept
+    (mgmt_dir(root) / "new-plan.md").write_text("---\ntitle: Plan\n---\n")
+    with collect_renames() as renamed:
+        ops.edit_issue(root, "me:mgmt#1", {"priority": 1})
+    assert renamed == {"me:mgmt#new-plan": "me:mgmt#3"}
+    with collect_renames() as nothing:
+        ops.edit_issue(root, "me:mgmt#1", {"priority": 2})
+    assert nothing == {}

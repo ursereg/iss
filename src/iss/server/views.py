@@ -8,6 +8,8 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+import yaml
+
 from iss import ops
 from iss.address import short_ref
 from iss.config import CONFIG, Root
@@ -227,49 +229,85 @@ def config_error_view(error: str) -> ConfigView:
     return ConfigView(error=error)
 
 
-_TOKEN_KEY = re.compile(r"""(?<![\w.-])(["']?)token\1[ \t]*:(?=[ \t]|$)""")
-_QUOTED = re.compile(r""""(?:[^"\\]|\\.)*"|'(?:[^']|'')*'""")
-_FLOW_PLAIN = re.compile(r"""[^,}\]\n]*?(?=[ \t]*(?:[,}\]]|[ \t]#|$))""")
+_SECRET_KEY = re.compile(r"(?:.*[_-])?token|password|secret", re.IGNORECASE)  # not token_env, token_cmd
+_ANCHOR = re.compile(r"(?:[&!]\S*\s+)+")
+_MENTIONS_TOKEN = re.compile(r"token", re.IGNORECASE)
 REDACTED = '"***"'
+UNREADABLE = "# (redacted: this file doesn't parse and this line mentions a token)"
 
 
 def _indent(line: str) -> int:
     return len(line) - len(line.lstrip())
 
 
-def redact_tokens(text: str) -> str:
-    """Every `token:` value replaced with "***", in block or flow style (a value continued on
-    more-indented lines goes too); `token_env:` and `token_cmd:` are left as they are."""
+def _secret_values(node: yaml.Node, out: list[yaml.Node], seen: set[int]) -> None:
+    """Every value node under a secret-looking key, anywhere below `node` (aliases visited once)."""
+    if id(node) in seen:
+        return
+    seen.add(id(node))
+    if isinstance(node, yaml.MappingNode):
+        for k, v in node.value:
+            if isinstance(k, yaml.ScalarNode) and _SECRET_KEY.fullmatch(str(k.value).strip()):
+                out.append(v)
+            else:
+                _secret_values(k, out, seen)
+            _secret_values(v, out, seen)
+    elif isinstance(node, yaml.SequenceNode):
+        for v in node.value:
+            _secret_values(v, out, seen)
+
+
+def _redact_unparsed(text: str) -> str:
+    """For a file yaml can't read: every line mentioning `token`, with the more-indented lines
+    that continue it, replaced by a comment (line numbers stay, so a parse error still points
+    at the right line)."""
     lines = text.split("\n")
-    out: list[str] = []
     i = 0
     while i < len(lines):
-        line = lines[i]
-        i += 1
-        pos = 0
-        while (m := _TOKEN_KEY.search(line, pos)) is not None:
-            before, rest = line[: m.end()], line[m.end() :]
-            if re.fullmatch(r"[-\s]*", line[: m.start()]):  # block style: the value is the rest of the line
-                value = rest.strip()
-                open_quote = value[:1] in ("'", '"') and _QUOTED.match(value) is None
-                if not value or value[0] in "|>" or open_quote:  # continued on more-indented lines
-                    indent = _indent(line)
-                    j = i
-                    while j < len(lines) and (not lines[j].strip() or _indent(lines[j]) > indent):
-                        j += 1
-                        if lines[j - 1].strip():
-                            i = j  # blank lines count only when more of the value follows them
-                line = before + " " + REDACTED
-                break
-            # flow style: up to the next , } ] or comment
-            stripped = rest.lstrip(" \t")
-            lead = rest[: len(rest) - len(stripped)] or " "
-            vm = _QUOTED.match(stripped) or _FLOW_PLAIN.match(stripped)
-            end = vm.end() if vm else len(stripped)
-            line = before + lead + REDACTED + stripped[end:]
-            pos = len(before) + len(lead) + len(REDACTED)
-        out.append(line)
-    return "\n".join(out)
+        if not _MENTIONS_TOKEN.search(lines[i]):
+            i += 1
+            continue
+        indent = _indent(lines[i])
+        j = i + 1
+        while j < len(lines) and (not lines[j].strip() or _indent(lines[j]) > indent):
+            j += 1
+        while j > i + 1 and not lines[j - 1].strip():  # trailing blank lines aren't part of it
+            j -= 1
+        for k in range(i, j):
+            lines[k] = lines[k][: _indent(lines[k])] + (UNREADABLE if lines[k].strip() else "")
+        i = j
+    return "\n".join(lines)
+
+
+def redact_tokens(text: str) -> str:
+    """The text with the value of every `token:` key (and `password:`, `secret:`, `*_token:`)
+    replaced by "***", wherever and however it is written: block or flow style, quoted, on the
+    next line, continued on more-indented lines, a complex key (`? token`). The values are found
+    by parsing the file and replaced at the parser's node positions, so every other byte stays.
+    `token_env:` and `token_cmd:` are left as they are. A file that doesn't parse: each line
+    mentioning `token`, and its more-indented continuation, is replaced by a comment."""
+    try:
+        docs = list(yaml.compose_all(text, Loader=yaml.SafeLoader))
+    except (yaml.YAMLError, ValueError):
+        return _redact_unparsed(text)
+    found: list[yaml.Node] = []
+    seen: set[int] = set()
+    for doc in docs:
+        if doc is not None:
+            _secret_values(doc, found, seen)
+    spans: list[tuple[int, int]] = []
+    for node in sorted(found, key=lambda n: n.start_mark.index):
+        start, end = node.start_mark.index, node.end_mark.index
+        while end > start and text[end - 1].isspace():
+            end -= 1
+        if end == start or (spans and start < spans[-1][1]):  # empty, or inside a value already redacted
+            continue
+        spans.append((start, end))
+    for start, end in reversed(spans):
+        m = _ANCHOR.match(text, start, end)
+        anchors = " ".join(t for t in (m.group().split() if m else []) if t.startswith("&"))
+        text = text[:start] + (anchors + " " if anchors else "") + REDACTED + text[end:]
+    return text
 
 
 def config_files(root_dir: Path) -> list[ConfigFile]:

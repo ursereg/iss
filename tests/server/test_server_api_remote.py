@@ -146,3 +146,16 @@ def test_boards_local_remote_is_400(srv_net):
     r = srv_net.client.get("/api/boards", params={"path": "mgmt", "remote": "me"})
     assert r.status_code == 400
     assert "local remote" in r.json()["error"]
+
+
+def test_sync_publishes_the_renames(srv_net):
+    srv = srv_net
+    r = srv.client.post("/api/issue/new", json={"where": "work/example/api", "line": "Write docs"})
+    assert r.json()["address"] == "a:group/api#new-write-docs"
+    assert srv.client.post("/api/sync", json={"remotes": ["a"]}).status_code == 202
+    last = _sync_done(srv)["last"]
+    assert last["ok"] is True and last["renames"] == {"a:group/api#new-write-docs": "a:group/api#2"}
+    (ev,) = [e for e in srv.events if e.type == "renamed"]
+    assert ev.data == {"renamed": {"a:group/api#new-write-docs": "a:group/api#2"}}
+    final = [i for i, e in enumerate(srv.events) if e.type == "sync"][-1]
+    assert srv.events.index(ev) < final  # the issue is in the index before the sync says it is done

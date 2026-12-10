@@ -47,7 +47,8 @@ from iss.report import Report
 from iss.session import Origin, next_local_iid, session, utc_now
 from iss.state import RepoState
 from iss.textpatch import make_patch
-from iss.todo import insert_line, parse_todo, remove_line
+from iss.todo import _check_revision as _check_todo_revision
+from iss.todo import change_task, insert_line, parse_task, parse_todo, remove_line
 from iss.util import fmt_dur, norm_due, norm_tags, norm_text, parse_dur, slug
 
 
@@ -377,7 +378,8 @@ def _resolve_item(root: Root, address: str, cwd: Path | None = None) -> Item:
     r = root.resolve(address, cwd)
     if r.key is None:
         if r.candidates:
-            raise Refused(f"{address}: {r.problem or 'fits several issues'} ({', '.join(r.candidates)})")
+            msg = f"{address}: {r.problem or 'fits several issues'} ({', '.join(r.candidates)})"
+            raise Refused(msg, candidates=r.candidates)
         raise Refused(f"{address}: {r.problem or 'no such issue'}")
     it = item_at(root, root.dir / r.key)
     if it is None:
@@ -477,9 +479,10 @@ def delete_issue(
 
 @dataclass
 class PartResult:
-    address: str
+    address: str  # "" for a plain task line of TODO.md
     ok: bool
     reason: str | None = None
+    line: int | None = None  # the TODO.md line of a plain task
 
 
 @dataclass
@@ -535,11 +538,66 @@ def _bulk_one(
     return (target if done else None), lines, ", ".join(done)
 
 
+TASK_FIELDS = ("closed", "priority", "due", "estimate", "tags")
+
+
+def _bulk_task(lines: list[str], i: int, change: ChangeSet) -> tuple[str | None, str]:
+    """One plain task line of a bulk edit: its new text (None: removed; the same text: nothing to
+    change) and what was done, or `Refused` with the reason the task can't take the change.
+    Close strikes it, reopen unstrikes it; tags are the task's own words (no labels)."""
+    t = parse_task(lines[i]) if isinstance(i, int) and not isinstance(i, bool) and 0 <= i < len(lines) else None
+    if t is None:
+        raise Refused("not a plain task")
+    if change.delete:
+        raise Refused("a plain task can't be deleted; remove it from the TODO")
+    if change.todo_heading is not None:
+        raise Refused("already in TODO.md")
+    for f in change.fields:
+        if f not in TASK_FIELDS:
+            raise Refused(f"a plain task has no {f}")
+    fields = change.fields
+    kw: dict[str, Any] = {}
+    try:
+        if "closed" in fields:
+            if not isinstance(fields["closed"], bool):
+                raise ValueError(f"closed must be true or false, not {fields['closed']!r}")
+            kw["struck"] = fields["closed"]
+        if "priority" in fields:
+            kw["priority"] = fields["priority"]
+        if "due" in fields:
+            kw["due"] = norm_due(fields["due"]) or ""
+        if "estimate" in fields:
+            v = fields["estimate"]
+            if isinstance(v, bool):
+                raise ValueError(f"bad estimate {v!r}")
+            kw["est"] = fmt_dur(max(0, v) if isinstance(v, int) else parse_dur(v)) or ""
+        if "tags" in fields or change.add_tags or change.remove_tags:
+            tags = norm_tags(fields["tags"]) if "tags" in fields else list(t["tags"])
+            tags += [x for x in norm_tags(change.add_tags) if x not in tags]
+            gone = set(norm_tags(change.remove_tags))
+            kw["tags"] = [x for x in tags if x not in gone]
+        if t["struck"] is None:  # `~~title~~ meta`: struck, as on issue lines; kept struck
+            t["struck"] = True
+        before = dict(t)
+        new = change_task(t, **kw) if kw else lines[i]
+    except ValueError as e:
+        raise Refused(str(e)) from None
+    if change.todo_remove:
+        return None, "removed from TODO"
+    changed = [k for k in ("struck", "priority", "due", "est", "tags") if before[k] != t[k]]
+    if not changed:
+        return lines[i], ""
+    names = {"struck": "closed" if t["struck"] else "reopened", "est": "estimate"}
+    return new, ", ".join(names.get(k, k) for k in changed)
+
+
 def bulk_edit(
     root_dir: Path,
     addresses: Sequence[str],
     change: ChangeSet,
     *,
+    todo_lines: Sequence[int] = (),
+    todo_revision: str | None = None,
     origin: Origin = "cli",
     wait: float | None = None,
 ) -> BulkResult:
@@ -547,12 +605,18 @@ def bulk_edit(
     due, estimate, close, reopen, ...), add/remove tags, send to TODO under `change.todo_heading`,
     remove from TODO, delete. An issue that can't take the change is skipped and listed with
     the reason, with nothing of it written; the rest go through. One log entry of kind `bulk`
-    with every applied target and the TODO.md diff; none if nothing was applied."""
+    with every applied target and the TODO.md diff; none if nothing was applied.
+
+    `todo_lines`: plain task lines of TODO.md in the selection (a TODO selection holds issues and
+    plain tasks), changed first, as `_bulk_task` says; with `todo_revision`, refused before
+    anything is applied if TODO.md isn't that revision. Their changes are in the entry's TODO.md
+    diff, so an undo puts back everything or nothing."""
     edits = change.fields or change.add_tags or change.remove_tags
     if change.delete and (edits or change.todo_heading is not None or change.todo_remove):
         raise Refused("delete can't be combined with other changes")
     results: list[PartResult] = []
-    with session(root_dir, origin, "bulk", wait=wait, track_todo=True) as s:
+    check = _check_todo_revision(todo_revision) if todo_revision is not None else None
+    with session(root_dir, origin, "bulk", wait=wait, track_todo=True, before_external=check) as s:
         root, rep = s.root, s.rep
         todo = root.dir / "TODO.md"
         text = todo.read_text(encoding="utf-8") if todo.exists() else None
@@ -562,6 +626,25 @@ def bulk_edit(
                 insert_line(lines, change.todo_heading, "")
             except ValueError as e:
                 raise Refused(str(e) if text is not None else "there is no TODO.md") from None
+        tasks_changed, removed = False, []
+        for i in dict.fromkeys(todo_lines):
+            try:
+                new_line, done = _bulk_task(lines, i, change)
+            except Refused as e:
+                results.append(PartResult("", False, str(e), i))
+                rep.add("TODO.md", f"line {i}: skipped: {e}", "refused")
+                continue
+            results.append(PartResult("", True, None, i))
+            if new_line is None:
+                removed.append(i)
+            elif new_line != lines[i]:
+                lines[i] = new_line
+            else:
+                continue
+            tasks_changed = True
+            rep.add("TODO.md", f"line {i}: {done}")
+        for i in sorted(removed, reverse=True):  # before the issues: their lines are found again
+            lines = remove_line(lines, i)
         items = all_items(root)
         known = label_names(root)
         targets: list[Target] = []
@@ -584,7 +667,7 @@ def bulk_edit(
                 rep.add(where, f"{addr}: {done}", address=addr)
         if text is not None and lines != text.splitlines():
             todo.write_text("\n".join(lines) + ("\n" if text.endswith("\n") and lines else ""), encoding="utf-8")
-        if targets:
+        if targets or tasks_changed:
             s.entry = oplog.new_entry(origin, "bulk", targets=targets)
     return BulkResult(rep, s.entry.id if s.entry is not None else None, results)
 

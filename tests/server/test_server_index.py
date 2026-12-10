@@ -1,4 +1,5 @@
 import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -283,3 +284,29 @@ def test_duplicate_iid_is_a_problem_until_resolved(seeded):
     ch = idx.scan()
     assert idx.problems() == []
     assert [c.key for c in ch.changed] == ["work/mgmt/mgmt/9-copy.md"]
+
+
+def _map_twice(root):
+    """a:group/api mapped a second time as work/second/api, with a copy of issue #1."""
+    (root / "work" / "second" / "project.yaml").write_text("repos:\n  vpn: hidden:hidden/repo\n  api: a:group/api\n")
+    src = next((root / "work" / "example" / "api").glob("1-*.md"))
+    (root / "work" / "second" / "api").mkdir()
+    shutil.copy(src, root / "work" / "second" / "api" / src.name)
+    return [f"{API1}@work/example/api", f"{API1}@work/second/api"]
+
+
+def test_resolve_returns_candidates_structured(seeded):
+    both = _map_twice(seeded)
+    idx = _index(seeded)
+    r = idx.resolve(API1)
+    assert r.key is None and r.candidates == both
+    with pytest.raises(NotFound) as e:
+        idx.find(API1)
+    assert e.value.candidates == both
+    assert idx.resolve(both[1]).address == both[1]
+    assert idx.resolve("work/second/api/" + next((seeded / "work/second/api").glob("1-*.md")).name).address == both[1]
+    assert idx.resolve("api#2").candidates == [] and idx.resolve("api#2").address == f"{API2}@work/example/api"
+    url = (idx.root().remotes["a"].url or "").rstrip("/") + "/group/api/-/issues/2"
+    assert idx.resolve(url).address == f"{API2}@work/example/api"
+    nothing = idx.resolve("api#99")
+    assert nothing.key is None and nothing.candidates == [] and nothing.problem

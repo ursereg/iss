@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Literal
 
 from iss import lock, oplog
-from iss.address import key_address
+from iss.address import address_renames
 from iss.config import CONFIG, LabelPolicy, Marks, Repo, Root, RootConfig, load_model
 from iss.errors import ApiError, Unreachable, UserError
 from iss.gitlab import GitLab
@@ -21,7 +21,7 @@ from iss.layout import report_unmapped, write_gitignore
 from iss.lists import refresh_lists, regen_todo
 from iss.ops import OpResult
 from iss.report import Entry, Report
-from iss.session import Origin, apply_external
+from iss.session import Origin, apply_external, note_renames
 from iss.sync import inbox_server, refresh_groups, retire_catchall, sync_repo
 from iss.vcs import git_commit
 
@@ -41,15 +41,6 @@ class Progress:
 @dataclass
 class SyncResult(OpResult):
     renames: dict[str, str] = field(default_factory=dict)  # old address -> new address
-
-
-def _address_renames(root: Root, renames: dict[str, str]) -> dict[str, str]:
-    out = {}
-    for old, new in renames.items():
-        a, b = key_address(root, old), key_address(root, new)
-        if a is not None and b is not None and a != b:
-            out[a] = b
-    return out
 
 
 def _log(root_dir: Path, rep: Report, start: int, push: bool, origin: Origin, skipped: list[Entry]) -> str:
@@ -227,7 +218,9 @@ def _sync(
         if problem := git_commit(root, f"iss: {'sync' if push else 'pull'}"):
             rep.add("git", f"git commit skipped: {problem}")
     tell(Progress("finish", done=done, total=total))
-    return SyncResult(rep, entry_id, _address_renames(root, {**ext.renames, **renames}))
+    renamed = address_renames(root, {**ext.renames, **renames})
+    note_renames(renamed)
+    return SyncResult(rep, entry_id, renamed)
 
 
 @dataclass

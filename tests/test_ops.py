@@ -688,3 +688,96 @@ def test_finish_error_does_not_mask_original(env, monkeypatch):
     with pytest.raises(Refused, match="not today"), session(root, "app", "edit"):
         raise Refused("not today")
     assert lock.holder_info(root) is None
+
+
+def _todo_with_tasks(root):
+    """TODO.md with api#1 under Now and three plain tasks; returns (path, line of each task)."""
+    todo = root / "TODO.md"
+    todo.write_text(
+        "## Now\n- [ ] call bob #phone\n\n## Later\n- [ ] ~~old thing~~ !\n- [x] write report [2027-01-02]\n"
+    )
+    ops.bulk_edit(root, [ADDRS[0]], ops.ChangeSet(todo_heading="Now"))
+    lines = todo.read_text().splitlines()
+    return todo, [i for i, ln in enumerate(lines) if "[api#" not in ln and ln.startswith("- [")]
+
+
+def test_bulk_with_plain_tasks_close_and_reopen(env):
+    from iss.todo import todo_read
+
+    root, _ = three_pulled(env)
+    todo, tasks = _todo_with_tasks(root)
+    rev = todo_read(root).revision
+    n = len(oplog.read(root))
+    res = ops.bulk_edit(root, [ADDRS[0]], ops.ChangeSet(fields={"closed": True}), todo_lines=tasks, todo_revision=rev)
+    assert [(p.address, p.line, p.ok) for p in res.results] == [
+        ("", tasks[0], True),
+        ("", tasks[1], True),
+        ("", tasks[2], True),
+        (ADDRS[0], None, True),
+    ]
+    text = todo.read_text()
+    assert "- [ ] ~~call bob #phone~~" in text
+    assert "- [ ] ~~old thing~~ !\n" in text  # struck already: left as it is
+    assert "- [x] ~~write report [2027-01-02]~~" in text
+    assert item(Root(root), issue_file(root, "api", 1)).rec["closed"] is True
+    log = oplog.read(root)
+    assert len(log) == n + 1 and log[0].id == res.entry_id
+    assert log[0].kind == "bulk" and log[0].addresses == [ADDRS[0]] and log[0].todo_diff
+    res = ops.bulk_edit(root, [], ops.ChangeSet(fields={"closed": False}), todo_lines=tasks[:1])
+    assert res.entry_id is not None and oplog.read(root)[0].addresses == []
+    assert "- [ ] call bob #phone\n" in todo.read_text()
+
+
+def test_bulk_with_plain_tasks_fields_tags_and_remove(env):
+    root, _ = three_pulled(env)
+    todo, tasks = _todo_with_tasks(root)
+    change = ops.ChangeSet(
+        fields={"priority": 2, "due": "2027-03-01", "estimate": "1h30m"}, add_tags=["home"], remove_tags=["phone"]
+    )
+    res = ops.bulk_edit(root, [], change, todo_lines=tasks[:2])
+    assert all(p.ok for p in res.results)
+    lines = todo.read_text().splitlines()
+    assert lines[tasks[0]] == "- [ ] call bob #home !! [2027-03-01] est:1h30m"
+    assert lines[tasks[1]] == "- [ ] ~~old thing #home !! [2027-03-01] est:1h30m~~"
+    clear = ops.ChangeSet(fields={"due": None, "estimate": None, "tags": []})
+    res = ops.bulk_edit(root, [], clear, todo_lines=tasks[:1])
+    assert todo.read_text().splitlines()[tasks[0]] == "- [ ] call bob !!"
+    res = ops.bulk_edit(root, [ADDRS[0]], ops.ChangeSet(todo_remove=True), todo_lines=tasks[1:])
+    assert all(p.ok for p in res.results)
+    assert todo.read_text() == "## Now\n- [ ] call bob !!\n\n## Later\n"
+    e = oplog.read(root)[0]
+    assert e.kind == "bulk" and e.id == res.entry_id and e.todo_diff
+
+
+def test_bulk_with_plain_tasks_skips_what_a_task_cant_take(env):
+    root, _ = three_pulled(env)
+    todo, tasks = _todo_with_tasks(root)
+    lines = todo.read_text().splitlines()
+    issue_line = next(i for i, ln in enumerate(lines) if "[api#1]" in ln)
+    before = todo.read_bytes()
+    res = ops.bulk_edit(root, [], ops.ChangeSet(fields={"column": "doing"}), todo_lines=[tasks[0], issue_line, 0, 99])
+    assert [(p.line, p.ok, p.reason) for p in res.results] == [
+        (tasks[0], False, "a plain task has no column"),
+        (issue_line, False, "not a plain task"),
+        (0, False, "not a plain task"),
+        (99, False, "not a plain task"),
+    ]
+    assert res.entry_id is None and todo.read_bytes() == before
+    res = ops.bulk_edit(root, [], ops.ChangeSet(add_tags=["two words"]), todo_lines=tasks[:1])
+    assert not res.results[0].ok and "bad tag" in (res.results[0].reason or "")
+    res = ops.bulk_edit(root, [], ops.ChangeSet(todo_heading="Later"), todo_lines=tasks[:1])
+    assert res.results[0].reason == "already in TODO.md"
+    res = ops.bulk_edit(root, [], ops.ChangeSet(delete=True), todo_lines=tasks[:1])
+    assert res.results[0].reason == "a plain task can't be deleted; remove it from the TODO"
+    assert todo.read_bytes() == before
+
+
+def test_bulk_with_plain_tasks_stale_todo_revision_refused(env):
+    root, _ = three_pulled(env)
+    todo, tasks = _todo_with_tasks(root)
+    before, n = todo.read_bytes(), len(oplog.read(root))
+    with pytest.raises(Refused, match=r"TODO\.md changed since revision"):
+        close = ops.ChangeSet(fields={"closed": True})
+        ops.bulk_edit(root, [ADDRS[0]], close, todo_lines=tasks, todo_revision="0" * 16)
+    assert todo.read_bytes() == before and len(oplog.read(root)) == n
+    assert item(Root(root), issue_file(root, "api", 1)).rec["closed"] is False

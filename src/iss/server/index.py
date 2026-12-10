@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Literal
 
 from iss import ops
-from iss.address import resolve
+from iss.address import Resolved, resolve
 from iss.config import CONFIG, SYNC_DIR, Repo, Root, Workspace
 from iss.errors import Refused, UserError
 from iss.issuefile import read_comments, read_local, revision
@@ -53,7 +53,7 @@ class ConfigBroken(UserError):
 
 
 class NotFound(Refused):
-    """No issue (or several) for an address."""
+    """No issue (or several: then `candidates`) for an address. 404, or 409 with candidates."""
 
 
 @dataclass
@@ -552,7 +552,14 @@ class Index:
         with self._lock:
             return [Problem(key=k, error=f.error) for k, f in sorted(self._files.items()) if f.error is not None]
 
+    def resolve(self, text: str) -> Resolved:
+        """What `Root.resolve` finds for an address, short ref, file path (relative to the root) or
+        GitLab issue URL: the address, or the candidates when it fits several issues."""
+        with self._lock:
+            return resolve(self.root(), text, self._items())
+
     def find(self, address: str) -> Item:
+        """The issue for `address`; NotFound (with `candidates` if it fits several) otherwise."""
         with self._lock:
             root = self.root()
             items = self._items()
@@ -561,7 +568,7 @@ class Index:
                 msg = r.problem or f"no issue {address}"
                 if r.candidates:
                     msg += ": " + ", ".join(r.candidates)
-                raise NotFound(msg)
+                raise NotFound(msg, candidates=r.candidates)
             it = items[r.key]
             return dataclasses.replace(it, rec=dict(it.rec), meta=dict(it.meta))
 

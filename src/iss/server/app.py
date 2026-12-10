@@ -38,8 +38,9 @@ READY_TIMEOUT = 10.0
 WRITES_TIMEOUT = 60.0  # at shutdown: how long queued writes may still take
 
 
-def _error(status: int, error: str, *, config_error: bool = False) -> JSONResponse:
-    return JSONResponse(ErrorBody(error=error, config_error=config_error).model_dump(mode="json"), status_code=status)
+def _error(status: int, error: str, *, config_error: bool = False, candidates: Sequence[str] = ()) -> JSONResponse:
+    body = ErrorBody(error=error, config_error=config_error, candidates=list(candidates))
+    return JSONResponse(body.as_json(), status_code=status)
 
 
 def _internal(exc: BaseException) -> JSONResponse:
@@ -76,7 +77,7 @@ class _CatchAll:
 def _install_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(NotFound)
     async def not_found(request: Request, exc: NotFound) -> JSONResponse:
-        return _error(404, str(exc))
+        return _error(409 if exc.candidates else 404, str(exc), candidates=exc.candidates)
 
     @app.exception_handler(ConfigBroken)
     async def config_broken(request: Request, exc: ConfigBroken) -> JSONResponse:
@@ -84,7 +85,7 @@ def _install_error_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(Refused)
     async def refused(request: Request, exc: Refused) -> JSONResponse:
-        return _error(409, str(exc))
+        return _error(409, str(exc), candidates=exc.candidates)
 
     @app.exception_handler(UserError)
     async def user_error(request: Request, exc: UserError) -> JSONResponse:
@@ -101,7 +102,7 @@ def _install_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(StarletteHTTPException)
     async def http_error(request: Request, exc: StarletteHTTPException) -> JSONResponse:
         return JSONResponse(
-            ErrorBody(error=str(exc.detail)).model_dump(mode="json"),
+            ErrorBody(error=str(exc.detail)).as_json(),
             status_code=exc.status_code,
             headers=getattr(exc, "headers", None),
         )
@@ -164,6 +165,7 @@ def create_app(
     def after_sync(out: SyncOutcome) -> None:
         ctx = holder[0]
         ctx.rescan(reload=True)
+        ctx.publish_renamed(out.renames)
         if out.ok and ctx.index.config_error is None:
             ctx.remotes.from_sync(out.params, out.report, list(ctx.index.root().remotes))
 

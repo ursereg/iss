@@ -486,3 +486,30 @@ def test_undo_status_reads_log_once(local_env, monkeypatch):
     monkeypatch.setattr(oplog, "read", counting)
     undo_status(root, entries)
     assert len(calls) == 1
+
+
+def test_bulk_with_plain_tasks_undone_all_or_none(env):
+    root, a, _ = env
+    a.add_issue("group/api", "One")
+    run("pull", "-r", "a")
+    todo = root / "TODO.md"
+    todo.write_text("## Now\n- [ ] call bob #phone\n- [ ] buy milk\n")
+    run("board")
+    before = todo.read_bytes()
+    f1 = issue_file(root, "api", 1)
+    res = ops.bulk_edit(
+        root, ["a:group/api#1"], ops.ChangeSet(fields={"priority": 2, "closed": True}), todo_lines=[1, 2]
+    )
+    assert res.entry_id is not None
+    assert todo.read_text() == "## Now\n- [ ] ~~call bob #phone !!~~\n- [ ] ~~buy milk !!~~\n"
+    # the TODO part can't be undone: nothing is
+    todo.write_text("## Now\n- [ ] ~~call bob #phone !!~~\n- [ ] buy bread\n")
+    changed, after1 = todo.read_bytes(), f1.read_bytes()
+    with pytest.raises(Refused, match=r"^nothing undone: TODO\.md has changed"):
+        undo(root, res.entry_id)
+    assert todo.read_bytes() == changed and f1.read_bytes() == after1
+    todo.write_text("## Now\n- [ ] ~~call bob #phone !!~~\n- [ ] ~~buy milk !!~~\n")
+    undo(root, res.entry_id)
+    assert todo.read_bytes() == before
+    r = rec(root, f1).rec
+    assert r is not None and (r["priority"], r["closed"]) == (0, False)
