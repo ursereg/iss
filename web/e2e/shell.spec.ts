@@ -337,14 +337,14 @@ test("Enter opens the issue under the cursor in a tab", async ({ page }) => {
   await todoRow(page, "mgmt#1").locator(".ref").click();
   await page.keyboard.press("Enter");
   await expect(tab(page, "mgmt#1")).toBeVisible();
-  await expect(page.locator(".pv-issue.full .pv-title")).toHaveText("Plan offsite");
+  await expect(page.locator('.editor[data-address="me:mgmt#1"] input.ed-title')).toHaveValue("Plan offsite");
   await expect(page).toHaveURL(/\/issue\?address=me%3Amgmt%231$/);
 
   const board = await openWorkBoard(page);
   await boardRow(board, "web#1").locator(".ref").click();
   await page.keyboard.press("Enter");
   await expect(tab(page, "web#1")).toBeVisible();
-  await expect(page.locator(".pv-issue.full .pv-title", { hasText: "Navbar overflow" })).toBeVisible();
+  await expect(page.locator('.editor[data-address="side:web#1"] input.ed-title')).toHaveValue("Navbar overflow");
 });
 
 /** Titles in `view` narrower than their first 10 characters (or their whole text, if shorter). */
@@ -473,7 +473,7 @@ test("screenshots", async ({ page }) => {
     await page.screenshot({ path: path.join(dir, `stage3-list-${theme}.png`) });
 
     await page.goto("/issue?address=" + encodeURIComponent("me:mgmt#1"));
-    await expect(page.locator(".pv-issue.full")).toBeVisible();
+    await expect(page.locator('.editor[data-address="me:mgmt#1"] input.ed-title')).toHaveValue("Plan offsite");
     await page.screenshot({ path: path.join(dir, `stage3-issue-${theme}.png`) });
   }
 });

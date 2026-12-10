@@ -1,0 +1,220 @@
+/* The issue editor (stage 4 Decision 23): a 14 px title, the fields in one dense row, description
+   and comments side by side from 1100 px tab width (container query), facts in one 11 px line. */
+
+.editor-view {
+  container-type: inline-size;
+  overflow: auto;
+}
+
+.editor {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+
+.ed-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: calc(var(--row) + 4px);
+  padding: 0 6px;
+}
+
+.ed-title-row .ref {
+  flex: none;
+  font-size: var(--fs-title);
+}
+
+input.ed-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: var(--fs-title);
+  font-weight: 600;
+  height: calc(var(--ctl-h) + 2px);
+  border-color: transparent;
+  background: transparent;
+}
+
+.editor.closed input.ed-title {
+  text-decoration: line-through;
+  color: var(--dim);
+}
+
+.ed-row {
+  overflow: visible;
+}
+
+.ed-row:hover {
+  background: none;
+}
+
+.ed-fields input.ctl:hover,
+.ed-fields input.ctl:focus {
+  border-color: var(--line);
+  background: var(--panel);
+}
+
+.ed-fields input.ed-draft {
+  border-color: var(--warn);
+}
+
+.ed-anchor {
+  display: inline-flex;
+  align-items: center;
+}
+
+.ed-column {
+  min-width: 6em;
+  text-align: left;
+}
+
+.ed-tags {
+  flex: 1 1 12em;
+  min-width: 8em;
+  display: inline-flex;
+}
+
+input.ed-due {
+  width: 7.5em;
+}
+
+input.ed-est {
+  width: 4.5em;
+}
+
+.ed-saving {
+  font-size: var(--fs-status);
+}
+
+/* Tag input: the mirror under the transparent input carries the --warn underline of unknown tags. */
+.tag-input {
+  position: relative;
+  display: inline-flex;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.tag-input .tag-field {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+  font: inherit;
+  background: transparent;
+  position: relative;
+}
+
+.tag-mirror {
+  position: absolute;
+  inset: 0;
+  padding: 0 calc(6px + var(--line-w));
+  line-height: var(--ctl-h);
+  white-space: pre;
+  overflow: hidden;
+  color: transparent;
+  pointer-events: none;
+  background: var(--panel);
+  border-radius: var(--radius);
+}
+
+.tag-unknown {
+  text-decoration: underline wavy var(--warn);
+  text-decoration-thickness: 1px;
+}
+
+.tag-pop {
+  position: absolute;
+  top: 100%;
+  left: 0;
+}
+
+/* Both versions of a field that moved on disk while it was typed. */
+.both-versions {
+  border-top: var(--line-w) solid var(--line);
+  border-bottom: var(--line-w) solid var(--line);
+  background: var(--raised);
+}
+
+.both-versions .row:hover {
+  background: none;
+}
+
+.bv-who {
+  flex: none;
+  width: 3em;
+}
+
+.bv-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bv-diff {
+  padding: 0 6px;
+  white-space: pre-wrap;
+  max-height: 40vh;
+  overflow: auto;
+}
+
+.bv-add {
+  color: var(--ok);
+}
+
+.bv-del {
+  color: var(--warn);
+}
+
+.ed-unpushed {
+  font-size: var(--fs-status);
+}
+
+.ed-body {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  border-top: var(--line-w) solid var(--line);
+}
+
+.ed-desc,
+.ed-comments {
+  min-width: 0;
+  padding: 0 6px;
+}
+
+.ed-desc:focus {
+  outline: none;
+}
+
+.ed-comments {
+  border-top: var(--line-w) solid var(--line);
+}
+
+@container (min-width: 1100px) {
+  .ed-body {
+    flex-direction: row;
+  }
+
+  .ed-desc,
+  .ed-comments {
+    flex: 1 1 50%;
+  }
+
+  .ed-comments {
+    border-top: 0;
+    border-left: var(--line-w) solid var(--line);
+  }
+}
+
+.ed-facts {
+  flex: none;
+  font-size: var(--fs-status);
+  border-top: var(--line-w) solid var(--line);
+}
+
+.ed-facts:hover {
+  background: none;
+}
+
+.ed-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
