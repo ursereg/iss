@@ -1,0 +1,26 @@
+/* Config files view (stage 4 Task 15). */
+
+.config-file + .config-file {
+  border-top: var(--line-w) solid var(--line);
+}
+
+.config-file-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: var(--row);
+  padding: 0 6px;
+  background: var(--panel);
+}
+
+.config-file-head .ctl {
+  height: 18px;
+  line-height: 16px;
+}
+
+.config-file pre {
+  margin: 0;
+  padding: 0 6px;
+  white-space: pre;
+  overflow-x: auto;
+}
