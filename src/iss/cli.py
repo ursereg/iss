@@ -18,17 +18,14 @@ from __future__ import annotations
 
 import argparse
 import json
-import re
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 from iss import __version__, ops, remote_ops
-from iss.config import CONFIG, Marks, Repo, Root, RootConfig, find_root, load_model
-from iss.errors import ApiError, Unreachable, UserError
-from iss.gitlab import GitLab
-from iss.report import Report
+from iss.config import CONFIG, find_root
+from iss.errors import UserError
 from iss.schema import SCHEMA_DIR, write_schemas
 from iss.util import rel
 from iss.vcs import git_top
@@ -63,110 +60,45 @@ def cmd_new(args):
     print(f"created {rel(res.item.path, Path.cwd())} (pushed to GitLab on next `iss sync`)")
 
 
-def column_name(label: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "_", label.split("::")[-1].lower()).strip("_") or "col"
+def cmd_delete(args):
+    ops.delete_issue(find_root(), args.address).report.show()
 
 
 def cmd_boards(args):
-    # reads only iss.yaml: this is the command that helps fix a broken workspace.yaml
-    cfg = load_model(RootConfig, find_root() / CONFIG, CONFIG)
-    remotes, marks = cfg.remotes, Marks(cfg.marks)
-    remote = args.remote or (next(iter(remotes)) if len(remotes) == 1 else None)
-    if remote is None or remote not in remotes:
-        raise UserError(f"pick a remote with -r ({', '.join(map(str, remotes))})")
-    kind, boards = GitLab(remote, remotes[remote]).boards(args.path)
-    if not boards:
-        print(f"{kind} {args.path} has no boards")
+    res = remote_ops.boards(find_root(), args.path, args.remote)
+    if not res.boards:
+        print(f"{res.kind} {res.path} has no boards")
         return
-    for b in boards:
-        lists = sorted((l for l in b.get("lists") or [] if l.get("label")), key=lambda l: l.get("position", 0))
-        other = [l for l in b.get("lists") or [] if not l.get("label")]
-        print(f"\n# {kind} board “{b.get('name')}” (id {b.get('id')})")
-        scope = []
-        if b.get("labels"):
-            scope.append("labels: " + ", ".join(l["name"] for l in b["labels"]))
-        if b.get("milestone"):
-            scope.append(f"milestone: {b['milestone'].get('title')}")
-        if b.get("assignee"):
-            scope.append(f"assignee: {b['assignee'].get('username')}")
-        if scope:
-            print(f"# scope (premium): {'; '.join(scope)}  -> consider a repo `query:` filter")
-        if other:
-            print(f"# {len(other)} non-label list(s) (assignee/milestone/iteration) can't map to a column; skipped")
+    for b in res.boards:
+        print(f"\n# {res.kind} board “{b.name}” (id {b.id})")
+        if b.scope:
+            print(f"# scope (premium): {'; '.join(b.scope)}  -> consider a repo `query:` filter")
+        if b.other_lists:
+            print(f"# {b.other_lists} non-label list(s) (assignee/milestone/iteration) can't map to a column; skipped")
         print("columns:")
-        names = []
-        if not b.get("hide_backlog_list"):
-            print("  open: null          # GitLab's Open list: no board label")
-            names.append("open")
-        for l in lists:
-            name = column_name(l["label"]["name"])
-            while name in names or name == "open":
-                name += "_"
-            names.append(name)
-            print(f"  {name}: {json.dumps(l['label']['name'])}")
-        print(f"default_column: {names[0] if names else 'open'}")
-        unmarked = [n for n in names if n not in marks.by_column]
-        if unmarked:
-            print(f"# no mark yet (add to marks: in iss.yaml): {', '.join(unmarked)}")
+        for name, label in b.columns.items():
+            if label is None:
+                print("  open: null          # GitLab's Open list: no board label")
+            else:
+                print(f"  {name}: {json.dumps(label)}")
+        print(f"default_column: {b.default_column}")
+        if b.unmarked:
+            print(f"# no mark yet (add to marks: in iss.yaml): {', '.join(b.unmarked)}")
 
 
 def cmd_labels(args):
     """Which column and priority labels each mirrored repo is missing (or has only at project level)."""
-    root = Root(find_root())
-    rep = Report()
-    by_remote: dict[str, list[Repo]] = {}
-    for ws in root.select(args.workspace):
-        for repo in ws.repos:
-            if not repo.catchall and (not args.remote or repo.remote in args.remote):
-                by_remote.setdefault(repo.remote, []).append(repo)
-    for rname, repos in by_remote.items():
-        gl = GitLab(rname, root.remotes[rname])
-        try:
-            gl.check()
-        except Unreachable as e:
-            rep.add(f"remote {rname}", f"✗ skipped, not reachable: {e}")
-            continue
-        except ApiError as e:
-            rep.add(f"remote {rname}", f"✗ skipped, token or access problem: {e}")
-            continue
-        for repo in repos:
-            ws = repo.ws
-            needed = sorted(ws.columns.labels) + [ws.prio.label[n] for n in sorted(ws.prio.label)]
-            try:
-                have = {l["name"]: l.get("is_project_label", False) for l in gl.labels(repo.path)}
-            except ApiError as e:
-                rep.add(repo.key, f"✗ can't read labels: {e}")
-                continue
-            missing = [n for n in needed if n not in have]
-            project_only = [n for n in needed if have.get(n)]
-            group = repo.path.rpartition("/")[0]
-            if missing:
-                rep.add(repo.key, f"missing: {', '.join(missing)}")
-            if project_only:
-                rep.add(repo.key, f"project-level only: {', '.join(project_only)}")
-            if args.create_group and missing:
-                if not group:
-                    rep.add(repo.key, f"✗ {repo.path} isn't in a group; can't create group labels")
-                    continue
-                for n in missing:
-                    try:
-                        gl.create_group_label(group, n)
-                        rep.add(repo.key, f"created group label {n} in {group}")
-                    except ApiError as e:
-                        rep.add(repo.key, f"✗ couldn't create group label {n} in {group} ({e})")
-    rep.show()
+    remote_ops.labels(find_root(), args.workspace, args.remote, args.create_group).report.show()
 
 
 def cmd_check(args):
-    root = Root(find_root())
-    for name, cfg in root.remotes.items():
-        try:
-            v = GitLab(name, cfg).check()
-            print(f"✓ {name}  {cfg.url}  GitLab {v.get('version', '?')}")
-        except (Unreachable, ApiError) as e:
-            print(f"✗ {name}  {cfg.url}  {e}")
-        if not cfg.username:
-            print(f"  {name}: no username: set, so assigned/mention triggers are off")
+    for c in remote_ops.check(find_root()):
+        if c.ok:
+            print(f"✓ {c.name}  {c.url}  GitLab {c.version}")
+        else:
+            print(f"✗ {c.name}  {c.url}  {c.error}")
+        if not c.username:
+            print(f"  {c.name}: no username: set, so assigned/mention triggers are off")
 
 
 INIT_CONFIG = """\
@@ -314,6 +246,9 @@ def main(argv=None):
     p.add_argument("extra", nargs="*")
     p.add_argument("-b", "--body", help="description")
     p.set_defaults(fn=cmd_new)
+    p = sub.add_parser("delete", help="delete a local issue, or a new one not yet created in GitLab")
+    p.add_argument("address")
+    p.set_defaults(fn=cmd_delete)
     args = ap.parse_args(argv)
     try:
         args.fn(args)

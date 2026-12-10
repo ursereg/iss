@@ -30,13 +30,14 @@ from iss.issuefile import (
     update_frontmatter,
 )
 from iss.layout import report_unmapped, unmapped_dirs, write_gitignore
-from iss.lists import Item, item_at, label_names, tag_label, warn_unknown_tags
+from iss.lists import Item, all_items, item_at, label_names, resolve_link, tag_label, warn_unknown_tags
 from iss.merge import changed_fields, has_markers
 from iss.oplog import Target
 from iss.report import Report
 from iss.session import Origin, session
 from iss.state import RepoState
 from iss.textpatch import make_patch
+from iss.todo import parse_todo, remove_line
 from iss.util import fmt_dur, norm_due, norm_tags, norm_text, parse_dur, slug
 
 
@@ -418,3 +419,37 @@ def edit_issue(
             s.entry = oplog.new_entry(origin, kind, targets=[target])
     entry_id = s.entry.id if s.entry is not None else None
     return EditResult(rep, entry_id, item_at(root, it.path), addr, _file_revision(it.path))
+
+
+def delete_issue(root_dir: Path, address: str, *, origin: Origin = "cli", wait: float | None = None) -> OpResult:
+    """Delete a local repo's issue or one not yet created in GitLab: its TODO.md lines, then its
+    file. GitLab issues are refused (close them instead)."""
+    with session(root_dir, origin, "delete", wait=wait, track_todo=True) as s:
+        root, rep = s.root, s.rep
+        it = _resolve_item(root, address)
+        if not it.repo.local and it.meta.get("iid") not in (None, ""):
+            raise Refused(f"{address} is a GitLab issue: close it instead (GitLab issues are never deleted)")
+        addr = root.address_of(it)
+        todo = root.dir / "TODO.md"
+        removed = 0
+        if todo.exists():
+            text = todo.read_text(encoding="utf-8")
+            lines = text.splitlines()
+            items = all_items(root)
+            for tl in reversed(parse_todo(text)):
+                if tl.kind == "issue" and tl.parsed is not None:
+                    key, _ = resolve_link(root, root.dir, tl.parsed["link"], items)
+                    if key == it.key:
+                        lines = remove_line(lines, tl.index)
+                        removed += 1
+            if removed:
+                todo.write_text("\n".join(lines) + ("\n" if text.endswith("\n") else ""), encoding="utf-8")
+        content = it.path.read_text(encoding="utf-8")
+        it.path.unlink()
+        root.state.bubbles = [k for k in root.state.bubbles if k != it.key]
+        rep.add(it.repo.key, f"deleted {it.path.name}", address=addr)
+        if removed:
+            rep.add("TODO.md", f"removed {removed} line(s) linking to it")
+        target = Target(address=addr, key=it.key, repo=it.repo.key, content=content)
+        s.entry = oplog.new_entry(origin, "delete", targets=[target])
+    return OpResult(rep, s.entry.id)

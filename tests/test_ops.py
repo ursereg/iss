@@ -424,3 +424,73 @@ def test_revision_checked_under_lock_before_list_edits(env, monkeypatch):
     assert f.read_bytes() == before and "priority: 2" in f.read_text()
     assert len(oplog.read(root)) == n
     assert lock.holder_info(root) is None
+
+
+def test_delete_new_issue_and_its_todo_line(env, capsys):
+    root, _ = pulled(env)
+    run("new", "work/example/api", "Write docs")
+    board = (root / "work" / "BOARD.md").read_text().splitlines()
+    new_line = next(l for l in board if "new-write-docs.md" in l)
+    old_line = next(l for l in board if "1-thing.md" in l)
+    todo = root / "TODO.md"
+    todo.write_text(f"# mine\n\n## Now\n- [ ] a task\n{new_line}\n{old_line}\n\n### later\nplain  \n")
+    run("board")
+    before = todo.read_text()
+    assert "new-write-docs.md" in before
+    capsys.readouterr()
+    run("delete", "a:group/api#new-write-docs")
+    out = capsys.readouterr().out
+    assert "deleted new-write-docs.md" in out
+    assert "removed 1 line(s) linking to it" in out
+    assert not (root / "work" / "example" / "api" / "new-write-docs.md").exists()
+    lines = before.splitlines(keepends=True)
+    assert todo.read_text() == "".join(l for l in lines if "new-write-docs.md" not in l)
+    assert "new-write-docs.md" not in (root / "work" / "BOARD.md").read_text()
+    assert "new-write-docs.md" not in (root / "work" / "example" / "INDEX.md").read_text()
+    e = oplog.read(root)[0]
+    assert e.kind == "delete" and e.origin == "cli" and e.addresses == ["a:group/api#new-write-docs"]
+    t = e.targets[0]
+    assert t.key == "work/example/api/new-write-docs.md" and t.repo == "work/example/api"
+    assert t.content is not None and "title: Write docs" in t.content
+    assert e.todo_diff and any("new-write-docs.md" in l for h in e.todo_diff for l in h["old"])
+    assert lock.holder_info(root) is None
+
+
+def test_delete_local_issue_drops_bubble(local_env):
+    root, _, _ = local_env
+    res = ops.new_issue(root, "work/mgmt/mgmt", "Plan")
+    assert res.item is not None
+    key = res.item.key
+    r = Root(root)
+    r.state.bubbles.append(key)
+    r.save_state()
+    out = ops.delete_issue(root, res.address, origin="app")
+    assert not res.item.path.exists()
+    assert key not in Root(root).state.bubbles
+    assert [(k, m) for k, m in out.report.lines] == [("work/mgmt/mgmt", f"deleted {res.item.path.name}")]
+    e = oplog.read(root)[0]
+    assert e.id == out.entry_id and e.kind == "delete" and e.origin == "app" and e.todo_diff is None
+
+
+def test_delete_gitlab_issue_refused(env, capsys):
+    root, _ = pulled(env)
+    f = issue_file(root, "api", 1)
+    text = f.read_text()
+    n = len(oplog.read(root))
+    assert main(["delete", "a:group/api#1"]) == 2
+    assert "close it instead" in capsys.readouterr().err
+    assert f.read_text() == text
+    assert len(oplog.read(root)) == n
+    assert lock.holder_info(root) is None
+
+
+def test_delete_ambiguous_address_lists_candidates(env, capsys):
+    root, _ = pulled(env)
+    (root / "work" / "other").mkdir()
+    (root / "work" / "other" / "project.yaml").write_text("repos:\n  api2: a:group/api\n")
+    run("pull", "-r", "a")
+    with pytest.raises(Refused, match="fits several repos") as e:
+        ops.delete_issue(root, "a:group/api#1")
+    assert "a:group/api#1@work/example/api" in str(e.value)
+    assert "a:group/api#1@work/other/api2" in str(e.value)
+    assert issue_file(root, "api", 1).exists()

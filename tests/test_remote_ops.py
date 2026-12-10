@@ -96,3 +96,43 @@ def test_list_edit_before_sync_logged_as_external(env):
     kinds = [(e.origin, e.kind) for e in oplog.read(root)[::-1]]
     assert kinds == [("cli", "sync-pull"), ("external", "edit"), ("app", "sync-push")]
     assert a.issue("group/api", 1)["labels"] != []
+
+
+def test_check_as_data(env):
+    root, a, b = env
+    checks = {c.name: c for c in remote_ops.check(root)}
+    assert checks["a"].ok and checks["a"].version and checks["a"].error is None
+    assert checks["a"].url == a.url and not checks["a"].local
+    assert not checks["hidden"].ok and checks["hidden"].error and checks["hidden"].version is None
+
+
+def test_labels_as_data(env):
+    root, a, b = env
+    a.add_label("groups", "group", "status::backlog")
+    res = remote_ops.labels(root, remotes=["a"])
+    (api,) = res.repos
+    assert api.repo == "work/example/api"
+    assert "status::todo" in api.missing and "priority::low" in api.missing
+    assert "status::backlog" not in api.missing and api.created == []
+    assert not (root / SYNC_DIR / "lock").exists()
+    res = remote_ops.labels(root, remotes=["a"], create_group=True)
+    assert set(res.repos[0].created) == set(res.repos[0].missing)
+
+
+def test_boards_as_data(env):
+    root, a, b = env
+
+    def lst(name, pos):
+        return {"id": pos, "label": {"name": name}, "position": pos}
+
+    a.boards[("groups", "group")] = [
+        {"id": 1, "name": "Development", "hide_backlog_list": False, "lists": [lst("In Progress", 1), lst("To Do", 0)]}
+    ]
+    res = remote_ops.boards(root, "group", "a")
+    assert res.kind == "group" and res.path == "group"
+    (board,) = res.boards
+    assert board.name == "Development" and board.id == 1 and board.scope == [] and board.other_lists == 0
+    assert board.columns == {"open": None, "to_do": "To Do", "in_progress": "In Progress"}
+    assert list(board.columns) == ["open", "to_do", "in_progress"]
+    assert board.default_column == "open"
+    assert "to_do" in board.unmarked

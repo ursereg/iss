@@ -1,8 +1,10 @@
 """Operations that talk to the GitLab servers: sync and pull (design 1.3), with a progress callback
-and log entries. The CLI prints their `Report`; stage 2 calls them from a worker thread."""
+and log entries, and the read-only check, labels and boards. The CLI prints their results; stage 2
+calls them from a worker thread."""
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from contextlib import nullcontext
 from dataclasses import dataclass, field
@@ -11,8 +13,8 @@ from typing import Literal
 
 from iss import lock, oplog
 from iss.address import key_address
-from iss.config import LabelPolicy, Repo, Root
-from iss.errors import ApiError, Unreachable
+from iss.config import CONFIG, LabelPolicy, Marks, Repo, Root, RootConfig, load_model
+from iss.errors import ApiError, Unreachable, UserError
 from iss.gitlab import GitLab
 from iss.inbox import InboxEvent, apply_inbox
 from iss.layout import report_unmapped, write_gitignore
@@ -226,3 +228,161 @@ def _sync(
             rep.add("git", f"git commit skipped: {problem}")
     tell(Progress("finish", done=done, total=total))
     return SyncResult(rep, entry_id, _address_renames(root, {**ext.renames, **renames}))
+
+
+@dataclass
+class RemoteCheck:
+    name: str
+    url: str | None
+    local: bool
+    ok: bool
+    version: str | None
+    error: str | None
+    username: str | None
+
+
+def check(root_dir: Path) -> list[RemoteCheck]:
+    """`iss check`: which servers are reachable now. Reads only; no lock."""
+    out = []
+    for name, cfg in Root(root_dir).remotes.items():
+        version, error = None, None
+        try:
+            version = str(GitLab(name, cfg).check().get("version", "?"))
+        except (Unreachable, ApiError) as e:
+            error = str(e)
+        out.append(RemoteCheck(name, cfg.url, cfg.local, error is None, version, error, cfg.username))
+    return out
+
+
+@dataclass
+class RepoLabels:
+    repo: str
+    missing: list[str] = field(default_factory=list)
+    project_only: list[str] = field(default_factory=list)
+    created: list[str] = field(default_factory=list)
+
+
+@dataclass
+class LabelsResult(OpResult):
+    repos: list[RepoLabels] = field(default_factory=list)
+
+
+def labels(
+    root_dir: Path,
+    workspaces: list[str] | None = None,
+    remotes: list[str] | None = None,
+    create_group: bool = False,
+) -> LabelsResult:
+    """`iss labels`: which column and priority labels each mirrored repo is missing (or has only at
+    project level); with `create_group`, creates the missing ones as group labels. Writes no file,
+    takes no lock."""
+    root = Root(root_dir)
+    rep = Report()
+    out: list[RepoLabels] = []
+    by_remote: dict[str, list[Repo]] = {}
+    for ws in root.select(workspaces):
+        for repo in ws.repos:
+            if not repo.catchall and (not remotes or repo.remote in remotes):
+                by_remote.setdefault(repo.remote, []).append(repo)
+    for rname, repos in by_remote.items():
+        gl = GitLab(rname, root.remotes[rname])
+        try:
+            gl.check()
+        except Unreachable as e:
+            rep.add(f"remote {rname}", f"✗ skipped, not reachable: {e}")
+            continue
+        except ApiError as e:
+            rep.add(f"remote {rname}", f"✗ skipped, token or access problem: {e}")
+            continue
+        for repo in repos:
+            ws = repo.ws
+            needed = sorted(ws.columns.labels) + [ws.prio.label[n] for n in sorted(ws.prio.label)]
+            try:
+                have = {l["name"]: l.get("is_project_label", False) for l in gl.labels(repo.path)}
+            except ApiError as e:
+                rep.add(repo.key, f"✗ can't read labels: {e}")
+                continue
+            res = RepoLabels(repo.key, [n for n in needed if n not in have], [n for n in needed if have.get(n)])
+            out.append(res)
+            group = repo.path.rpartition("/")[0]
+            if res.missing:
+                rep.add(repo.key, f"missing: {', '.join(res.missing)}")
+            if res.project_only:
+                rep.add(repo.key, f"project-level only: {', '.join(res.project_only)}")
+            if create_group and res.missing:
+                if not group:
+                    rep.add(repo.key, f"✗ {repo.path} isn't in a group; can't create group labels")
+                    continue
+                for n in res.missing:
+                    try:
+                        gl.create_group_label(group, n)
+                        res.created.append(n)
+                        rep.add(repo.key, f"created group label {n} in {group}")
+                    except ApiError as e:
+                        rep.add(repo.key, f"✗ couldn't create group label {n} in {group} ({e})")
+    return LabelsResult(rep, None, out)
+
+
+def column_name(label: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "_", label.split("::")[-1].lower()).strip("_") or "col"
+
+
+@dataclass
+class BoardInfo:
+    name: str
+    id: int | None
+    scope: list[str]  # premium board scope, e.g. "labels: qa"
+    other_lists: int  # non-label lists (assignee/milestone/iteration): no column for them
+    columns: dict[str, str | None]  # column name -> label, board order; "open": None for the Open list
+    default_column: str
+    unmarked: list[str]  # columns with no mark in iss.yaml
+
+
+@dataclass
+class BoardsResult:
+    kind: str  # "group" or "project"
+    path: str
+    boards: list[BoardInfo]
+
+
+def boards(root_dir: Path, path: str, remote: str | None = None) -> BoardsResult:
+    """`iss boards`: a group's or repo's GitLab boards as ready-to-paste `columns:`. Reads only
+    iss.yaml: this is the command that helps fix a broken workspace.yaml."""
+    cfg = load_model(RootConfig, root_dir / CONFIG, CONFIG)
+    remotes, marks = cfg.remotes, Marks(cfg.marks)
+    remote = remote or (next(iter(remotes)) if len(remotes) == 1 else None)
+    if remote is None or remote not in remotes:
+        raise UserError(f"pick a remote with -r ({', '.join(map(str, remotes))})")
+    kind, raw = GitLab(remote, remotes[remote]).boards(path)
+    out = []
+    for b in raw:
+        lists = sorted((l for l in b.get("lists") or [] if l.get("label")), key=lambda l: l.get("position", 0))
+        other = [l for l in b.get("lists") or [] if not l.get("label")]
+        scope = []
+        if b.get("labels"):
+            scope.append("labels: " + ", ".join(l["name"] for l in b["labels"]))
+        if b.get("milestone"):
+            scope.append(f"milestone: {b['milestone'].get('title')}")
+        if b.get("assignee"):
+            scope.append(f"assignee: {b['assignee'].get('username')}")
+        columns: dict[str, str | None] = {}
+        if not b.get("hide_backlog_list"):
+            columns["open"] = None
+        for l in lists:
+            name = column_name(l["label"]["name"])
+            while name in columns or name == "open":
+                name += "_"
+            columns[name] = l["label"]["name"]
+        names = list(columns)
+        out.append(
+            BoardInfo(
+                name=b.get("name"),
+                id=b.get("id"),
+                scope=scope,
+                other_lists=len(other),
+                columns=columns,
+                default_column=names[0] if names else "open",
+                unmarked=[n for n in names if n not in marks.by_column],
+            )
+        )
+    return BoardsResult(kind, path, out)
