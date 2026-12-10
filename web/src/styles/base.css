@@ -1,0 +1,160 @@
+/* Layout primitives, rows and controls. Dense by design: no cards, no padding beyond
+   what separates things. */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+}
+
+body {
+  font: var(--fs) / var(--row) "IBM Plex Sans Condensed", sans-serif;
+  font-variant-numeric: tabular-nums;
+  background: var(--bg);
+  color: var(--text);
+  overflow: hidden;
+}
+
+#app {
+  height: 100%;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+a {
+  color: var(--accent);
+}
+
+:focus-visible {
+  outline: var(--line-w) solid var(--accent);
+  outline-offset: -1px;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: var(--row);
+  padding: 0 6px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.row:hover {
+  background: var(--raised);
+}
+
+.row.selected {
+  background: var(--sel);
+}
+
+.row.cursor {
+  outline: var(--line-w) solid var(--accent);
+  outline-offset: calc(-1 * var(--line-w));
+}
+
+.ctl {
+  height: var(--ctl-h);
+  line-height: calc(var(--ctl-h) - 2 * var(--line-w));
+  padding: 0 6px;
+  border: var(--line-w) solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--text);
+}
+
+button.ctl {
+  cursor: pointer;
+}
+
+button.ctl:hover {
+  background: var(--raised);
+}
+
+.mark {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--mark);
+  height: var(--mark);
+  border: var(--line-w) solid var(--dim);
+  border-radius: 2px;
+  font-size: 9px;
+  line-height: 1;
+  overflow: hidden;
+}
+
+.ref {
+  color: var(--ref-color, var(--accent));
+}
+
+.dim {
+  color: var(--dim);
+}
+
+.tag {
+  color: var(--dim);
+}
+
+.prio {
+  color: var(--warn);
+}
+
+.struck {
+  text-decoration: line-through;
+  color: var(--dim);
+}
+
+.dot-todo {
+  display: inline-block;
+  flex: none;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.bubble {
+  color: var(--special);
+}
+
+.pending {
+  border-left: 2px solid var(--warn);
+}
+
+.mono {
+  font-family: "IBM Plex Mono", monospace;
+}
+
+.grab {
+  flex: none;
+  background: var(--line);
+}
+
+.grab:hover,
+.grab.dragging {
+  background: var(--accent);
+}
+
+.grab.v {
+  width: var(--grab);
+  cursor: col-resize;
+}
+
+.grab.h {
+  height: var(--grab);
+  cursor: row-resize;
+}

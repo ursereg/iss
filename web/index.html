@@ -5,7 +5,25 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>iss</title>
     <script>
-      // Pre-paint theme script (Task 3).
+      // Pre-paint: apply the remembered theme and density before any CSS, so there is
+      // no flash. Same key and rules as src/lib/settings.ts. Dark when the OS states no
+      // preference (dark is the designed default); any error -> dark, 22.
+      (function () {
+        var root = document.documentElement;
+        var theme = "dark";
+        var density = "22";
+        try {
+          var s = JSON.parse(localStorage.getItem("iss.settings.v1") || "{}") || {};
+          if (s.theme === "dark" || s.theme === "light") theme = s.theme;
+          else theme = matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+          if (s.density === 20 || s.density === 22 || s.density === 26) density = String(s.density);
+        } catch (e) {
+          theme = "dark";
+          density = "22";
+        }
+        root.dataset.theme = theme;
+        root.dataset.density = density;
+      })();
     </script>
   </head>
   <body>

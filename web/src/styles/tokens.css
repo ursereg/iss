@@ -1,0 +1,54 @@
+/* Design tokens (design 2.9). Theme and density are set on <html> by the pre-paint
+   script in index.html and by the settings store: data-theme, data-density. */
+
+:root {
+  --fs: 12px;
+  --fs-status: 11px;
+  --fs-title: 14px;
+  --ctl-h: 20px;
+  --radius: 3px;
+  --grab: 4px;
+  --mark: 11px;
+  --line-w: 1px;
+  --row: 22px;
+}
+
+:root[data-density="20"] { --row: 20px; }
+:root[data-density="22"] { --row: 22px; }
+:root[data-density="26"] { --row: 26px; }
+
+/* Dark is the designed default, so it also applies before data-theme is set. */
+:root,
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #171b22;
+  --panel: #1e232c;
+  --raised: #272d38;
+  --line: #343b49;
+  --text: #d9dee7;
+  --dim: #939cad;
+  --accent: #86b6f2;   /* link, focus, remote 1 */
+  --warn: #e3ad55;     /* priority, not pushed, local remote */
+  --ok: #6cc5a4;       /* done, remote 2 */
+  --special: #b49cf0;  /* on hold, conflict, new comment */
+  --sel: #2b3a55;
+  --remote-3: #e58fb4;
+  --remote-4: #7fd0e3;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #eef0f3;
+  --panel: #ffffff;
+  --raised: #f3f5f8;
+  --line: #cfd4dc;
+  --text: #1a202b;
+  --dim: #566070;
+  --accent: #1b5fc4;
+  --warn: #8f5400;
+  --ok: #0f6e52;
+  --special: #6541c2;
+  --sel: #dbe7fb;
+  --remote-3: #a8306a;
+  --remote-4: #0b6b84;
+}
