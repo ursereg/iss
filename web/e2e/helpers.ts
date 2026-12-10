@@ -11,7 +11,7 @@ export { expect };
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const base = `http://127.0.0.1:${process.env.E2E_PORT ?? "8798"}`;
-export const root = (): string => fs.readFileSync(path.join(here, ".root"), "utf8").trim();
+export const root = (): string => fs.readFileSync(path.join(here, `.root-${process.env.E2E_PORT ?? "8798"}`), "utf8").trim();
 export const file = (rel: string): string => path.join(root(), rel);
 export const read = (rel: string): string => fs.readFileSync(file(rel), "utf8");
 export function write(rel: string, text: string): void {

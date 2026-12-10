@@ -1,4 +1,4 @@
 node_modules/
 test-results/
 playwright-report/
-e2e/.root
+e2e/.root-*

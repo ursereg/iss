@@ -11,7 +11,7 @@ test.describe.configure({ mode: "serial" });
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const base = `http://127.0.0.1:${process.env.E2E_PORT ?? "8798"}`;
-const root = () => fs.readFileSync(path.join(here, ".root"), "utf8").trim();
+const root = () => fs.readFileSync(path.join(here, `.root-${process.env.E2E_PORT ?? "8798"}`), "utf8").trim();
 const file = (rel: string) => path.join(root(), rel);
 const read = (rel: string) => fs.readFileSync(file(rel), "utf8");
 

@@ -18,8 +18,8 @@ function issCommand() {
 }
 const ISS = issCommand();
 
-// The previous run's folder is left for a look after a failure; it goes when the next run starts.
-const rootFile = path.join(here, ".root");
+// The previous run's folder (on this port) is left for a look after a failure; it goes when the next run starts.
+const rootFile = path.join(here, `.root-${PORT}`); // per port: parallel runs on other ports keep their own folders
 if (fs.existsSync(rootFile)) {
   const old = fs.readFileSync(rootFile, "utf8").trim();
   if (path.basename(old).startsWith("iss-e2e-")) fs.rmSync(old, { recursive: true, force: true });
