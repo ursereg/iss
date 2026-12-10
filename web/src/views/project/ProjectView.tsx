@@ -1,13 +1,17 @@
 // Project view (design 2.5): header with scope, Board/List, closed recent/all and the count; the
 // issues in scope, closed ones only when recent (unless "all"), narrowed by the tab's filter.
+// Scope "all" is also the search view (design 2.6, stage 4 Decision 19): with search text the
+// candidates are the server's hits (closed ones included), List mode only, snippets as notes.
 import { createMemo, Show } from "solid-js";
-import { useConfig, useIssueMap, useIssues } from "../../data/queries";
+import { useConfig, useIssueMap, useIssues, useSearch } from "../../data/queries";
 import { parseFilter, matches, subjectOfSummary } from "../../lib/filter";
 import { closeTab, replaceView, type Tab } from "../../lib/layout";
 import { boardColumns, inScope, scopeExists, viewTitle, type View } from "../../lib/views";
 import { layoutStore } from "../../state/layoutStore";
+import { hitNote, searchText } from "../../state/searchStore";
 import { BoardMode } from "./BoardMode";
 import { ListMode } from "./ListMode";
+import { SearchBar } from "./SearchBar";
 
 type ProjectViewT = Extract<View, { kind: "project" }>;
 
@@ -18,7 +22,13 @@ export function ProjectView(props: { tab: Tab; focused: boolean }) {
 
   const view = () => props.tab.view as ProjectViewT;
   const columns = createMemo(() => (config.data ? boardColumns(view().scope, config.data) : null));
-  const board = () => view().mode === "board" && columns() !== null;
+  const isAll = () => view().scope.kind === "all";
+  const query = () => (isAll() ? searchText(props.tab.id).trim() : "");
+  const searching = () => query() !== "";
+  const search = useSearch(query);
+  const hits = createMemo(() => (searching() ? search.data : undefined));
+  const notes = createMemo(() => new Map((hits()?.hits ?? []).map((h) => [h.address, hitNote(h)])));
+  const board = () => view().mode === "board" && columns() !== null && !searching();
   const title = createMemo(() => {
     if (!config.data) return "";
     const t = viewTitle(view(), config.data, issueMap());
@@ -27,6 +37,10 @@ export function ProjectView(props: { tab: Tab; focused: boolean }) {
   });
 
   const candidates = createMemo(() => {
+    if (searching()) {
+      const n = notes();
+      return (issues.data?.issues ?? []).filter((s) => n.has(s.address));
+    }
     const all = view().closed === "all";
     const scope = view().scope;
     return (issues.data?.issues ?? []).filter((s) => inScope(s, scope) && (all || s.recent));
@@ -66,8 +80,14 @@ export function ProjectView(props: { tab: Tab; focused: boolean }) {
           <button
             class="ctl"
             aria-pressed={board()}
-            disabled={config.data !== undefined && columns() === null}
-            title={columns() === null ? "These workspaces have different board columns: List mode only" : "Board (columns)"}
+            disabled={searching() || (config.data !== undefined && columns() === null)}
+            title={
+              searching()
+                ? "Search results: List mode only"
+                : columns() === null
+                  ? "These workspaces have different board columns: List mode only"
+                  : "Board (columns)"
+            }
             onClick={() => set({ mode: "board" })}
           >
             Board
@@ -78,11 +98,15 @@ export function ProjectView(props: { tab: Tab; focused: boolean }) {
         </span>
         <button
           class="ctl"
-          title="Closed issues: recently closed only, or all"
+          disabled={searching()}
+          title={searching() ? "Search includes closed issues" : "Closed issues: recently closed only, or all"}
           onClick={() => set({ closed: view().closed === "all" ? "recent" : "all" })}
         >
-          closed: {view().closed}
+          closed: {searching() ? "all" : view().closed}
         </button>
+        <Show when={isAll()}>
+          <SearchBar tabId={props.tab.id} result={hits()} loading={search.isFetching} />
+        </Show>
         <span class="dim count">
           {shown().length} of {candidates().length}
         </span>
@@ -90,7 +114,14 @@ export function ProjectView(props: { tab: Tab; focused: boolean }) {
       <div class="view-body">
         <Show
           when={board()}
-          fallback={<ListMode tab={props.tab} focused={props.focused} issues={shown()} />}
+          fallback={
+            <ListMode
+              tab={props.tab}
+              focused={props.focused}
+              issues={shown()}
+              note={searching() ? (a) => notes().get(a) : undefined}
+            />
+          }
         >
           <BoardMode tab={props.tab} focused={props.focused} issues={shown()} columns={columns() ?? []} />
         </Show>
