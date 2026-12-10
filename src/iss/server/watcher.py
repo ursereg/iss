@@ -65,9 +65,25 @@ def classify(root_dir: Path, paths: Iterable[Path]) -> tuple[bool, bool]:
     return relevant, reload
 
 
+class _ReadySignal:
+    """The stop event as `watchfiles.watch` sees it. watchfiles registers the OS watches first and
+    only then starts polling `is_set()`, so the first call means changes are now being seen."""
+
+    def __init__(self, stop: threading.Event, ready: threading.Event) -> None:
+        self._stop = stop
+        self._ready = ready
+
+    def is_set(self) -> bool:
+        self._ready.set()
+        return self._stop.is_set()
+
+
 class Watcher:
     """A daemon thread over `watchfiles.watch(root_dir)` calling `on_change(reload)` once per
-    relevant batch. An exception from `on_change` is logged and watching goes on."""
+    relevant batch. An exception from `on_change` is logged and watching goes on.
+
+    `start()` returns at once; `ready` is set when watching has begun (or failed), so a caller that
+    must not miss a change does `start()`, `ready.wait()`, then reads the files."""
 
     def __init__(
         self,
@@ -82,9 +98,11 @@ class Watcher:
         self.step_ms = step_ms
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self.ready = threading.Event()
 
     def start(self) -> None:
         self._stop.clear()
+        self.ready.clear()
         self._thread = threading.Thread(target=self._run, name="iss-watcher", daemon=True)
         self._thread.start()
 
@@ -100,7 +118,7 @@ class Watcher:
                 self.root_dir,
                 debounce=self.debounce_ms,
                 step=self.step_ms,
-                stop_event=self._stop,
+                stop_event=_ReadySignal(self._stop, self.ready),
                 ignore_permission_denied=True,
             ):
                 relevant, reload = classify(self.root_dir, (Path(p) for _, p in changes))
@@ -112,3 +130,5 @@ class Watcher:
                     log.exception("watcher callback failed")
         except Exception:
             log.exception("watcher stopped")
+        finally:
+            self.ready.set()  # nobody waits forever for a watcher that failed to start

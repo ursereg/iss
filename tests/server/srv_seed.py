@@ -30,6 +30,7 @@ MGMT1 = "me:mgmt#1"
 MGMT2 = "me:mgmt#2"
 
 REFUSED_URL = "http://127.0.0.1:1"
+PORT = 8777  # the port the test apps think they serve on (Host and Origin checks)
 
 
 def wait_until(cond: Callable[[], object], timeout: float = 5.0, step: float = 0.02) -> object:
