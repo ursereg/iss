@@ -1,0 +1,95 @@
+import pytest
+
+pytest.importorskip("fastapi")
+
+from starlette.applications import Starlette
+from starlette.responses import PlainTextResponse
+from starlette.routing import Route
+from starlette.testclient import TestClient
+
+from iss.errors import UserError
+from iss.server.security import LocalOnly, allowed_hosts, allowed_origins, check_dev_origin
+
+PORT = 8777
+
+
+def _client(extra=()):
+    async def ok(request):
+        return PlainTextResponse("ok")
+
+    inner = Starlette(routes=[Route("/get", ok, methods=["GET"]), Route("/post", ok, methods=["POST"])])
+    app = LocalOnly(inner, allowed_hosts(PORT), allowed_origins(PORT, extra))
+    return TestClient(app, base_url=f"http://127.0.0.1:{PORT}")
+
+
+def test_own_host_allowed():
+    r = _client().get("/get")
+    assert r.status_code == 200
+    assert r.text == "ok"
+
+
+def test_localhost_host_allowed():
+    r = _client().get("/get", headers={"host": f"localhost:{PORT}"})
+    assert r.status_code == 200
+
+
+def test_foreign_host_403():
+    r = _client().get("/get", headers={"host": f"evil.example:{PORT}"})
+    assert r.status_code == 403
+    assert r.json() == {"error": f"host not allowed: evil.example:{PORT}"}
+
+
+def test_host_without_port_403():
+    r = _client().get("/get", headers={"host": "localhost"})
+    assert r.status_code == 403
+
+
+def test_foreign_origin_403_on_get_and_post():
+    c = _client()
+    for r in (
+        c.get("/get", headers={"origin": "http://evil.example"}),
+        c.post("/post", headers={"origin": "http://evil.example"}),
+    ):
+        assert r.status_code == 403
+        assert r.json() == {"error": "origin not allowed: http://evil.example"}
+
+
+def test_null_origin_403():
+    r = _client().post("/post", headers={"origin": "null"})
+    assert r.status_code == 403
+    assert r.json() == {"error": "origin not allowed: null"}
+
+
+def test_own_origin_allowed():
+    c = _client()
+    assert c.post("/post", headers={"origin": f"http://127.0.0.1:{PORT}"}).status_code == 200
+    assert c.post("/post", headers={"origin": f"http://localhost:{PORT}"}).status_code == 200
+
+
+def test_no_origin_allowed():
+    assert _client().post("/post").status_code == 200
+
+
+def test_dev_origin_allowed_when_given():
+    assert _client().post("/post", headers={"origin": "http://localhost:5173"}).status_code == 403
+    c = _client(extra=["http://localhost:5173"])
+    assert c.post("/post", headers={"origin": "http://localhost:5173"}).status_code == 200
+
+
+def test_check_dev_origin_accepts_loopback():
+    assert check_dev_origin("http://localhost:5173") == "http://localhost:5173"
+    assert check_dev_origin("http://127.0.0.1:5173") == "http://127.0.0.1:5173"
+
+
+def test_check_dev_origin_refuses_remote():
+    for bad in ("http://example.com:5173", "https://localhost:5173", "http://localhost:5173/", "http://localhost"):
+        with pytest.raises(UserError) as e:
+            check_dev_origin(bad)
+        assert str(e.value) == f"--allow-origin takes a loopback origin like http://localhost:5173, not {bad}"
+
+
+def test_websocket_closed():
+    from starlette.websockets import WebSocketDisconnect
+
+    with pytest.raises(WebSocketDisconnect), _client().websocket_connect("/get") as ws:
+        ws.receive_text()
