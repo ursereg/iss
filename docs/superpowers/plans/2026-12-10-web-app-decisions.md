@@ -333,3 +333,104 @@ actions (selection and "n selected" exist in List mode and the TODO); Dock: Log 
 (`Ctrl+Z` resolves to `undo`); Dock: Sync (Pull/Sync and progress exist); Dock: Conflicts (count
 shown); Dock: Labels; new-issue dialog (`n` resolves to `new`); search view (server full-text
 search); config files view; the browser test's bulk-edit and undo steps.
+
+## Stage 4: frontend rest
+
+Plan: `docs/superpowers/plans/2026-12-10-web-app-stage4-frontend-rest.md`. Its "Decisions"
+section has the full text and reasons of 1–25; in short:
+
+- **No Python change** (1): every endpoint needed already existed (checked against
+  `src/iss/server/routes/` and `models.py`). **Line diff in TypeScript**, no dependency (2): the
+  not-pushed strip and conflicts compare whole texts the server doesn't diff; an LCS with a size
+  cap is short and tested.
+- **Editor:** state per tab id in a store, so drafts survive unmounting and `renamed` (3, 25);
+  saves serialized and built when they run, a 409 resent once only if the field itself didn't
+  move on disk, else both versions shown (4); autosave on blur/Enter, pickers at once, description
+  after 1000 ms (5); the comment box has `Add comment` (Ctrl+Enter), since a half-typed comment
+  must not be filed (6); inline confirmations, not modals (7); a not-yet-pushed issue's strip is
+  one line (8); tag completion from synced labels and used tags, local repos never flagged (9);
+  dense one-row fields, side by side from 1100 px (23); description side by side by default,
+  remembered (24).
+- **Bulk:** stage 3 keys act on the selection when there is one, selection kept after an action,
+  `X` selects all shown (10); the result (counts, skips with reasons, Undo) stays under the bar,
+  since a notice would expire before skips are read (11).
+- **Undo/Log:** Ctrl+Z walks back the newest own (`app`) operations and stops with the reason if
+  one can't be undone; CLI operations only via the Log's Undo (12); Log pages of 100 with `More`,
+  a `log` event refetches the first page (13); "This issue" is the focused tab's issue (14).
+- **Sync** scope all / workspace / remote, label mode "as configured"; full progress in Dock: Sync
+  (15). **Labels** checked only on demand, since it calls every GitLab server (16). **Conflicts**
+  use the log's value formatting, descriptions as a diff, one request per field (17).
+- **New issue** is a Kobalte dialog reachable from any view, last repo remembered (18). **Search**
+  lives in the all-issues list, intersected with the local filter, text kept per tab (19).
+  **Config files** a read-only view tab, tokens redacted (20). **Dock keys** `P L S C B` with
+  Shift (21): Alt collides with Firefox, Ctrl+Shift is refused by the resolver.
+- **e2e:** one `stage4-*.spec.ts` per feature on its own issues, so parallel tasks never share a
+  spec; GitLab-only states are `page.route` mocks, the fixture stays offline (22).
+
+Notes from the build (where the implementation differs from the plan):
+
+- **`saved()` re-bases the saved field before `incoming`** (`web/src/lib/editorDraft.ts`), so a
+  value the server normalised (e.g. a trailing newline kept) isn't read as an outside change.
+- **Diff size cap** applies after stripping the common prefix and suffix (`web/src/lib/diff.ts`):
+  typical edits of long descriptions stay diffable instead of hitting the cap.
+- **Log summaries** name close vs reopen (from the `closed` change), and `summary` takes a `find()`
+  argument to describe what an undo undid (`web/src/lib/log.ts`).
+- **`todo_lines` are file line indexes** (what `/api/issues/bulk` expects), not row positions.
+- **Sync progress in the top bar** became a link to Dock: Sync (`syncing n/m`), as Decision 15
+  says, rather than a second progress display.
+- **Renames** in the sync report show the old address as plain text (new one a link): the old
+  address no longer exists, so a link would lead nowhere.
+- **Copy in the config view** copies the file path, the useful thing to paste into an editor; the
+  text itself is selectable.
+- **Search:** the closed filter shows as disabled ("all") while searching, since closed issues are
+  included then (Decision 19); each hit's note after the title gives the matched fields and the
+  snippet (none for a title-only hit), so it's clear why a row matched.
+- **Labels panel** shows per-repo lines once: the report's entries already shown as repo rows are
+  dropped (problems `✗ …` kept, `web/src/dock/labels.ts` `extraReport`), so nothing appears twice.
+- **Extra helper modules** (`web/src/lib/{bulk,conflict,newIssue}.ts`, `web/src/dock/labels.ts`,
+  `web/src/views/issue/{description,issueExtras}.ts`, `web/src/data/undo.ts`): logic pulled out of
+  components so Vitest can test it without a DOM.
+- **New-issue dialog** has a plain `Create` beside `Create and open`, and a `×` close button, so
+  both outcomes and leaving are a click away.
+- **e2e fixture folder per port** (`web/e2e/.root-<port>`, `25580ad`): parallel Playwright runs on
+  different ports no longer overwrite each other's fixture path.
+- **Screenshot test** moved from `shell.spec.ts` to `e2e/stage4-loop.spec.ts`, with the full main
+  loop, so the screenshots show the stage 4 views.
+
+Review findings and fixes (`ea91f5a`):
+
+- **Server-reformatted field values are adopted after a save** (e.g. an estimate `1d` stored as `8h`), so
+  the field shows what is in the file and isn't flagged as changed.
+- **Column on TODO selections:** issue lines take it, plain tasks are skipped and listed with the
+  reason. Reverses plan Decision 10 for issue lines: moving several TODO issues across columns is
+  a main use, and the skip list explains the rest.
+- **All field drafts flushed when an editor closes**, not only the focused one, so nothing typed is
+  lost on closing a tab.
+- **Unknown tags flagged per `lists.warn_unknown_tags`** (`issueExtras.ts`), the same rule as the
+  CLI, so the app and `iss` agree on what is unknown.
+- **Bulk result counts unchanged items** separately, so changed + skipped + unchanged adds up to
+  the selection.
+- **Selection re-keyed after bulk TODO writes**, so it follows its lines when the write shifts
+  them (Review Focus 2).
+- **Fast double Ctrl+Z guarded**: a press while an undo is in flight is ignored, and entries this client undid are skipped, so it can't pick the
+  same operation twice.
+- **Flaky TODO e2e** fixed by writing TODO.md through the `writeTodo` helper and restoring it,
+  instead of depending on earlier steps' state.
+
+Known limits:
+
+- **Undo re-stamps `updated:`** on local issues (stage 1 rule: every write stamps it), so undo is
+  not byte-identical for that line.
+- **The not-pushed strip in the screenshots is mocked**: the fixture is local-only, and the strip
+  only appears for GitLab issues.
+- **Tag completion offers repo tags** (those its issues use) when no labels have been synced.
+
+Existing tests changed:
+
+- `web/src/data/cache.test.ts`: expected refetched keys gain `qk.conflicts` and `["search"]`,
+  since an issue change now also refreshes the conflicts list and search hits.
+- `web/e2e/shell.spec.ts`: selectors for the issue tab now target the editor (`.editor
+  [data-address] input.ed-title`) instead of the stage 3 preview, and the screenshot test moved to
+  `stage4-loop.spec.ts`. Other stage 3 unit tests (`keys.test.ts` included) only gained cases.
+- No Python test changed: Python is untouched in stage 4 (`git diff --stat a320b35..HEAD -- src
+  tests` is empty).
