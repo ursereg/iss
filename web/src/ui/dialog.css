@@ -1,0 +1,86 @@
+/* Dialogs reached from any view (stage 4 Decision 18): dense, 1 px lines, no card padding. */
+.dialog-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  background: rgb(0 0 0 / 0.35);
+}
+
+.dialog-pos {
+  position: fixed;
+  inset: 0;
+  z-index: 201;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 12vh;
+  pointer-events: none;
+}
+
+.dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: min(560px, calc(100vw - 16px));
+  padding: 6px;
+  background: var(--panel);
+  color: var(--text);
+  border: var(--line-w) solid var(--line);
+  border-radius: var(--radius);
+  outline: none;
+  pointer-events: auto;
+}
+
+.dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.dialog-title {
+  margin: 0;
+  font-size: var(--fs-title);
+  font-weight: 600;
+}
+
+.dialog-x {
+  padding: 0 5px;
+}
+
+.dialog select,
+.dialog input {
+  width: 100%;
+}
+
+.dialog textarea {
+  width: 100%;
+  min-height: calc(6 * var(--row));
+  padding: 2px 6px;
+  resize: vertical;
+  font-size: var(--fs);
+  background: var(--panel);
+  color: var(--text);
+  border: var(--line-w) solid var(--line);
+  border-radius: var(--radius);
+}
+
+.dialog :focus-visible {
+  outline: var(--line-w) solid var(--accent);
+}
+
+.dialog-error {
+  color: var(--warn);
+  white-space: pre-wrap;
+}
+
+.dialog-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.dialog-actions .dim {
+  margin-right: auto;
+  font-size: var(--fs-status);
+}
