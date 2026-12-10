@@ -443,37 +443,3 @@ test("a project tab whose scope is missing from the config stays, says so, and c
   await page.getByRole("button", { name: "Close tab" }).click();
   await expect(t).toHaveCount(0);
 });
-
-// Screenshots of the main views in both themes, for review: only when E2E_SCREENS names a folder.
-test("screenshots", async ({ page }) => {
-  const dir = process.env.E2E_SCREENS;
-  test.skip(!dir, "set E2E_SCREENS to a folder to save screenshots");
-  if (!dir) return;
-  fs.mkdirSync(dir, { recursive: true });
-  await page.setViewportSize({ width: 1600, height: 1000 });
-  for (const theme of ["dark", "light"] as const) {
-    await page.goto("/");
-    await page.evaluate((t) => localStorage.setItem("iss.settings.v1", JSON.stringify({ theme: t })), theme);
-    await page.reload();
-    await expect(todoRow(page, "api#1")).toBeVisible();
-    const g2 = page.locator(".group").nth(1);
-    const board = await openWorkBoard(page);
-    await boardRow(board, "api#1").locator(".ref").click();
-    await expect(page.locator(".pv-issue")).toBeVisible();
-    await page.evaluate(() => document.fonts.ready);
-    await page.screenshot({ path: path.join(dir, `stage3-main-${theme}.png`) });
-
-    await page.getByRole("button", { name: "work", exact: true }).click();
-    await g2.getByRole("button", { name: "Open a view" }).click();
-    await page.getByRole("menuitem", { name: "work list", exact: true }).click();
-    const list = await viewOf(page, "work list");
-    await expect(list.locator(".list-row").first()).toBeVisible();
-    await list.locator(".list-row", { hasText: "Retry webhooks" }).locator(".ref").click();
-    await expect(page.locator(".pv-issue")).toBeVisible();
-    await page.screenshot({ path: path.join(dir, `stage3-list-${theme}.png`) });
-
-    await page.goto("/issue?address=" + encodeURIComponent("me:mgmt#1"));
-    await expect(page.locator('.editor[data-address="me:mgmt#1"] input.ed-title')).toHaveValue("Plan offsite");
-    await page.screenshot({ path: path.join(dir, `stage3-issue-${theme}.png`) });
-  }
-});
