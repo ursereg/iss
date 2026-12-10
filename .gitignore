@@ -7,3 +7,4 @@ try.old/
 dist/
 .ruff_cache/
 *.egg-info/
+src/iss/static/
