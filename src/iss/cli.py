@@ -57,7 +57,11 @@ def cmd_new(args):
     if res.report.lines:
         res.report.show()
     assert res.item is not None
-    print(f"created {rel(res.item.path, Path.cwd())} (pushed to GitLab on next `iss sync`)")
+    path = rel(res.item.path, Path.cwd())
+    if res.item.repo.local:
+        print(f"created {path} ({res.address})")
+    else:
+        print(f"created {path} (pushed to GitLab on next `iss sync`)")
 
 
 def cmd_delete(args):

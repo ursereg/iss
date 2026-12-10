@@ -128,7 +128,7 @@ def _sync(
     by_remote: dict[str, list[Repo]] = {}
     for ws in wss:
         for repo in ws.repos:
-            if not repo.catchall:  # synced by inbox_server, finds only
+            if not repo.catchall and not repo.local:  # catchall: synced by inbox_server; local: no server
                 by_remote.setdefault(repo.remote, []).append(repo)
     for ws in wss:
         for g in ws.groups:

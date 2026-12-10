@@ -7,7 +7,6 @@ import hashlib
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +16,7 @@ from iss.config import Repo, Root, Workspace
 from iss.errors import Refused, UserError
 from iss.issuefile import (
     FIELDS,
+    IssueMeta,
     IssueRecord,
     append_comment,
     load_base,
@@ -34,7 +34,7 @@ from iss.lists import Item, all_items, item_at, label_names, resolve_link, tag_l
 from iss.merge import changed_fields, has_markers
 from iss.oplog import Target
 from iss.report import Report
-from iss.session import Origin, session
+from iss.session import Origin, next_local_iid, session, utc_now
 from iss.state import RepoState
 from iss.textpatch import make_patch
 from iss.todo import parse_todo, remove_line
@@ -222,8 +222,9 @@ _file_revision = revision  # `edit_issue` has a parameter named revision
 def new_issue(
     root_dir: Path, where: str, line: str, *, body: str = "", origin: Origin = "cli", wait: float | None = None
 ) -> ItemResult:
-    """Write a `new-<slug>.md` issue file in the repo `where` from a line as `iss new` takes it
-    (pushed to GitLab on the next sync)."""
+    """Write a new issue file in the repo `where` from a line as `iss new` takes it: on a GitLab
+    repo `new-<slug>.md` (pushed to GitLab on the next sync); on a local repo `<iid>-<slug>.md`,
+    numbered at once."""
     pre = Root(root_dir)
     repo = find_repo(pre, where)
     rep = Report()
@@ -232,14 +233,21 @@ def new_issue(
     with session(root_dir, origin, "new", wait=wait, rep=rep) as s:
         root = s.root
         repo = find_repo(root, where)
-        path = repo.dir / f"new-{slug(rec['title'])}.md"
-        n = 2
-        while path.exists():
-            path = repo.dir / f"new-{slug(rec['title'])}-{n}.md"
-            n += 1
+        meta: IssueMeta = {}
+        if repo.local:
+            iid = next_local_iid(root, repo)
+            meta = {"iid": iid, "author": root.remotes[repo.remote].comment_author(), "updated": utc_now()}
+            path = repo.dir / f"{iid}-{slug(rec['title'])}.md"
+            address = repo_address(root, repo, iid)
+        else:
+            path = repo.dir / f"new-{slug(rec['title'])}.md"
+            n = 2
+            while path.exists():
+                path = repo.dir / f"new-{slug(rec['title'])}-{n}.md"
+                n += 1
+            address = repo_address(root, repo, "new-" + path.stem.removeprefix("new-"))
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(render_issue(rec, {}, repo, []), encoding="utf-8")
-        address = repo_address(root, repo, "new-" + path.stem.removeprefix("new-"))
+        path.write_text(render_issue(rec, meta, repo, []), encoding="utf-8")
         rev = revision(path)
         s.entry = oplog.new_entry(
             origin, "new", targets=[Target(address=address, key=root.key(path), repo=repo.key, revision=rev)]
@@ -258,10 +266,6 @@ class ChangeSet:
     todo_heading: str | None = None
     todo_remove: bool = False
     delete: bool = False
-
-
-def _now() -> str:
-    return datetime.now(UTC).replace(microsecond=0).isoformat()
 
 
 def _text_hash(text: str) -> str:
@@ -340,7 +344,7 @@ def write_changes(root: Root, it: Item, new: dict[str, Any]) -> Target:
         fields[f] = {"old": it.rec[f], "new": v}
         fm[f] = fmt_dur(v) if f == "estimate" else v
     if new and it.repo.local:
-        fm["updated"] = _now()
+        fm["updated"] = utc_now()
     if fm:
         update_frontmatter(it.path, fm)
     if "description" in new:
@@ -402,7 +406,7 @@ def edit_issue(
             text = norm_text(new_comment)
             if it.repo.local:
                 if text:
-                    now = _now()
+                    now = utc_now()
                     append_comment(it.path, root.remotes[it.repo.remote].comment_author(), now, text)
                     if not new:
                         update_frontmatter(it.path, {"updated": now})
