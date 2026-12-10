@@ -1,0 +1,50 @@
+/* Board mode: equal-width columns side by side, each scrolling on its own, 1 px lines between. */
+
+.board {
+  display: flex;
+  height: 100%;
+  min-width: 0;
+}
+
+.board-col {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.board-col + .board-col {
+  border-left: var(--line-w) solid var(--line);
+}
+
+.board-col.drop-over {
+  background: var(--raised);
+}
+
+.board-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: var(--row);
+  padding: 0 6px;
+  border-bottom: var(--line-w) solid var(--line);
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.board-name {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.board-rows {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.board-item.dragging {
+  opacity: 0.4;
+}
