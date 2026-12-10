@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TypedDict
@@ -53,6 +54,14 @@ class Note(TypedDict):
     id: int
     author: str
     created: str
+    body: str
+
+
+class Comment(TypedDict):
+    """A comment as filed under `## Comments`."""
+
+    author: str
+    created: str  # as the file shows it: YYYY-MM-DD HH:MM
     body: str
 
 
@@ -304,12 +313,36 @@ def load_locals(repo: Repo):
     return by_iid, new, errors
 
 
-def update_frontmatter(path: Path, updates: dict):
+def update_frontmatter(path: Path, updates: dict, remove: Sequence[str] = ()) -> None:
     text = path.read_text(encoding="utf-8")
     fm, body = split_file(text)
     fm.update(updates)
+    for k in remove:
+        fm.pop(k, None)
     head = yaml.safe_dump(fm, sort_keys=False, allow_unicode=True, default_flow_style=None, width=1000)
     path.write_text(f"---\n{head}---\n{body}", encoding="utf-8")
+
+
+_COMMENT_HEAD = re.compile(r"^### @(\S+) · (.+?)\s*$", re.M)
+
+
+def read_comments(path: Path) -> list[Comment]:
+    """The comments filed under `## Comments` (between MARK_COMMENTS and MARK_NEW or the end), in file order."""
+    text = path.read_bytes().decode("utf-8").replace("\r\n", "\n")
+    i = text.find(MARK_COMMENTS)
+    if i < 0:
+        return []
+    j = text.find(MARK_NEW, i)
+    section = text[i + len(MARK_COMMENTS) : j if j >= 0 else len(text)]
+    heads = list(_COMMENT_HEAD.finditer(section))
+    out: list[Comment] = []
+    for k, m in enumerate(heads):
+        end = heads[k + 1].start() if k + 1 < len(heads) else len(section)
+        body = section[m.end() : end].strip("\n")
+        body = re.sub(r"^(?:[ \t]*\n)+", "", body)
+        body = re.sub(r"(?:\n[ \t]*)+$", "", body)
+        out.append(Comment(author=m.group(1), created=m.group(2), body=body))
+    return out
 
 
 def revision(path: Path) -> str:

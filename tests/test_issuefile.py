@@ -12,12 +12,14 @@ from iss.issuefile import (
     Note,
     append_comment,
     parse_body,
+    read_comments,
     read_local,
     render_issue,
     revision,
     set_description,
     set_new_comment,
     split_file,
+    update_frontmatter,
 )
 
 
@@ -201,3 +203,64 @@ def test_revision_changes_with_bytes(tmp_path):
     assert revision(p) == r
     p.write_bytes(b"---\ntitle: X\n---\nbodY\n")
     assert revision(p) != r
+
+
+# comments reader, front-matter key removal
+
+
+def test_read_comments_roundtrip(env):
+    notes = [
+        Note({"id": 1, "author": "ann", "created": "2026-12-01T08:00:00Z", "body": "first"}),
+        Note({"id": 2, "author": "bob.b", "created": "2026-12-02T09:15:30Z", "body": "line 1\n\nline 2"}),
+    ]
+    p, _ = _write(env, notes=notes, new_comment="waiting")
+    assert read_comments(p) == [
+        {"author": "ann", "created": "2026-12-01 08:00", "body": "first"},
+        {"author": "bob.b", "created": "2026-12-02 09:15", "body": "line 1\n\nline 2"},
+    ]
+    p.write_bytes(p.read_bytes().replace(b"\n", b"\r\n"))
+    assert read_comments(p) == [
+        {"author": "ann", "created": "2026-12-01 08:00", "body": "first"},
+        {"author": "bob.b", "created": "2026-12-02 09:15", "body": "line 1\n\nline 2"},
+    ]
+
+
+def test_read_comments_none_and_no_marker(env, tmp_path):
+    p, _ = _write(env, notes=[])
+    assert "_none_" in p.read_text()
+    assert read_comments(p) == []
+    q = tmp_path / "x.md"
+    q.write_text("---\ntitle: X\n---\nbody\n")
+    assert read_comments(q) == []
+
+
+def test_read_comments_after_append_comment(tmp_path):
+    p = tmp_path / "x.md"
+    p.write_text("---\ntitle: X\n---\nbody\n")
+    append_comment(p, "max", "2026-12-10T09:30:00+00:00", "## heading\n\ntext")
+    set_new_comment(p, "### @fake · not a comment")
+    append_comment(p, "eve", "2026-12-10T10:00:00+00:00", "more")
+    assert read_comments(p) == [
+        {"author": "max", "created": "2026-12-10 09:30", "body": "## heading\n\ntext"},
+        {"author": "eve", "created": "2026-12-10 10:00", "body": "more"},
+    ]
+
+
+def test_update_frontmatter_remove_key(env):
+    ws, repo = _repo(env)
+    rec = _rec()
+    rec["column"] = ws.columns.default
+    p = env[0] / "issue.md"
+    p.write_text(render_issue(rec, {"iid": 1}, repo, [], "wait", conflict={"title": "x"}), encoding="utf-8")
+    before = p.read_bytes().decode()
+    fm_before, body_before = split_file(before)
+    assert fm_before["conflict"] == {"title": "x"}
+    update_frontmatter(p, {}, remove=["conflict", "missing"])
+    fm_after, body_after = split_file(p.read_bytes().decode())
+    assert "conflict" not in fm_after
+    del fm_before["conflict"]
+    assert fm_after == fm_before
+    assert list(fm_after) == list(fm_before)
+    assert body_after == body_before
+    update_frontmatter(p, {"title": "New"})
+    assert split_file(p.read_text())[0]["title"] == "New"
