@@ -35,6 +35,7 @@ from iss.server.watcher import Watcher
 log = logging.getLogger("iss.server")
 
 READY_TIMEOUT = 10.0
+WRITES_TIMEOUT = 60.0  # at shutdown: how long queued writes may still take
 
 
 def _error(status: int, error: str, *, config_error: bool = False) -> JSONResponse:
@@ -128,7 +129,7 @@ def startup(ctx: ServerContext, *, watch: bool, debounce_ms: int, check_at_start
         # by the watcher (a change read by both is published once: scans compare with the last).
         if not ctx.watcher.ready.wait(READY_TIMEOUT):
             log.warning("the file watcher is slow to start; changes made now may be seen late")
-    ctx.rescan(reload=True)  # the full load; publishes `config`, which also resets the remotes
+    ctx.rescan(reload=True)  # the full load; publishes `config`, which also sets the remotes
     if check_at_start and ctx.index.config_error is None:
         threading.Thread(target=_check_remotes, args=(ctx,), name="iss-check", daemon=True).start()
 
@@ -140,6 +141,7 @@ def shutdown(ctx: ServerContext) -> None:
         # a sync stopped half-way leaves pushed issues without their snapshot (decision 16)
         log.info("waiting for the running sync to finish")
         ctx.sync.wait()
+    ctx.writes.stop(WRITES_TIMEOUT)  # the writes already queued are applied first
 
 
 def create_app(

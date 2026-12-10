@@ -15,11 +15,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
+from iss import ops
 from iss.address import resolve
-from iss.config import CONFIG, SYNC_DIR, Repo, Root
+from iss.config import CONFIG, SYNC_DIR, Repo, Root, Workspace
 from iss.errors import Refused, UserError
-from iss.issuefile import read_comments, read_local
-from iss.lists import Item, in_conflict, item_at, resolve_link
+from iss.issuefile import read_comments, read_local, revision
+from iss.lists import HEAD_RE, Item, in_conflict, item_at, label_names, parse_line, resolve_link, tag_label
 from iss.oplog import LOG_FILE, OpEntry
 from iss.report import Report
 from iss.server.models import (
@@ -33,6 +34,7 @@ from iss.server.models import (
 )
 from iss.server.views import ItemFacts, config_view, issue_full, issue_summary, item_facts, report_view, todo_view
 from iss.session import apply_external
+from iss.state import SyncState
 from iss.todo import TodoStructure, parse_todo
 
 RETRY_DELAY = 0.1
@@ -80,6 +82,62 @@ class _File:
     error: str | None = None
     dup: bool = False  # an error that depends on other files: read again on every scan
 
+    @property
+    def local_pending(self) -> bool:
+        """A local file the next operation would touch: to number, with a comment to file, or
+        unreadable (the dry run reports it)."""
+        if not self.repo.local:
+            return False
+        if self.item is None:
+            return True
+        return self.item.meta.get("iid") in (None, "") or (self.facts is not None and self.facts.comment_waiting)
+
+
+def _repo_id(repo: Repo) -> tuple:
+    """What makes two `Repo` objects (from two `Root`s over unchanged config files) the same repo."""
+    return (
+        repo.key,
+        repo.ws.name,
+        repo.project,
+        repo.name,
+        repo.remote,
+        repo.path,
+        repo.catchall,
+        repo.group,
+        repo.local,
+    )
+
+
+def _rebind(f: _File, repo: Repo) -> _File:
+    """A cached file moved over to the same repo of a rebuilt `Root`."""
+    item = dataclasses.replace(f.item, repo=repo) if f.item is not None else None
+    return dataclasses.replace(f, repo=repo, item=item)
+
+
+def _line_quiet(ws: Workspace, p: dict, heading: str | None, prev: dict, known: dict[str, str]) -> bool:
+    """True when `lists.ingest` would neither propose nor report anything for this list line (its
+    checks, run on the line as parsed against the line as last rendered). Errs towards False:
+    then the real dry run decides."""
+    if p["title"] and p["title"] != " ".join(prev["title"].split()):
+        return False
+    if any(t != prev["column"] for t in p["tags"] if t in ws.columns.label):
+        return False
+    if heading and heading != prev["column"]:
+        return False
+    if p["mark"] != prev["mark"] or p["struck"] is None or p["struck"] != prev["closed"]:
+        return False
+    tags = set()
+    for t in p["tags"]:
+        if t in ws.columns.label:
+            continue
+        lab, problem = tag_label(ws, t, known)
+        if problem:
+            return False
+        tags.add(lab)
+    if sorted(tags) != sorted(prev["tags"]):
+        return False
+    return p["priority"] == prev["priority"] and p["due"] == prev["due"] and p["est"] == prev["est"]
+
 
 def _sig(path: Path) -> Sig:
     try:
@@ -111,6 +169,7 @@ class Index:
         self._root: Root | None = None
         self._config_error: str | None = None
         self._config_sig: dict[str, Sig] | None = None
+        self._state_sig: Sig = None
         self._config_dump: dict | None = None
         self._files: dict[str, _File] = {}
         self._summaries: dict[str, IssueSummary] = {}
@@ -119,6 +178,11 @@ class Index:
         self._todo_keys: dict[str, str | None] = {}  # issue key -> TODO heading (first line wins)
         self._lists_sig: dict[str, Sig] = {}  # BOARD.md files
         self._pending = PendingView(count=0, addresses=[], messages=[])
+        # the last dry run of the next operation's outside changes (see _dry_run)
+        self._dry_keys: set[str] = set()
+        self._dry_messages: list = []
+        self._dry_stale = True
+        self._lists_input: tuple | None = None  # (rendered, labels) the lists were last checked with
         self._log: list[OpEntry] = []
         self._log_offset = 0
         self._log_ino: int | None = None
@@ -126,23 +190,28 @@ class Index:
     # ------------------------------------------------------------------ scanning
 
     def _config_sigs(self) -> dict[str, Sig]:
+        """The config files proper; `.sync/state.json` (saved by every operation) is apart."""
         d = self.root_dir
-        paths = [d / CONFIG, d / SYNC_DIR / "state.json"]
+        paths = [d / CONFIG]
         paths += sorted(d.glob("*/workspace.yaml")) + sorted(d.glob("*/*/project.yaml"))
         return {str(p): _sig(p) for p in paths}
+
+    @property
+    def _state_path(self) -> Path:
+        return self.root_dir / SYNC_DIR / "state.json"
 
     def load(self) -> Changes:
         """Full reload: the config again, then every file."""
         with self._lock:
             ch = Changes()
-            self._config_sig = self._config_sigs()
+            self._config_sig, self._state_sig = self._config_sigs(), _sig(self._state_path)
             old_error = self._config_error
             root = None
             try:
                 root = Root(self.root_dir)
             except Exception:
                 time.sleep(RETRY_DELAY)  # a file read mid-write (state.json, an editor's save)
-                self._config_sig = self._config_sigs()
+                self._config_sig, self._state_sig = self._config_sigs(), _sig(self._state_path)
                 try:
                     root = Root(self.root_dir)
                 except Exception as e:
@@ -155,6 +224,7 @@ class Index:
                 self._files, self._summaries, self._todo_keys = {}, {}, {}
                 self._todo, self._todo_sig, self._lists_sig = TodoStructure([], ""), None, {}
                 self._pending = PendingView(count=0, addresses=[], messages=[])
+                self._dry_keys, self._dry_messages, self._dry_stale = set(), [], True
                 self._config_dump = None
                 self._scan_log(ch)
                 return ch
@@ -162,7 +232,7 @@ class Index:
             dump = config_view(root).model_dump()
             ch.config = old_error is not None or dump != self._config_dump
             self._config_dump = dump
-            self._files = {}  # the Root's repos and workspaces are new objects: read everything again
+            self._files = {}  # a config file changed (columns, repos...): read everything again
             self._todo_sig, self._lists_sig = None, {}
             self._scan_files(ch, reload=True)
             self._scan_log(ch)
@@ -171,13 +241,43 @@ class Index:
     def scan(self, reload: bool = False) -> Changes:
         """Read what changed since the last scan; only real differences go into the result."""
         with self._lock:
-            if reload or self._config_sig != self._config_sigs():
+            state_changed = self._state_sig != _sig(self._state_path)
+            if reload or self._config_sig != self._config_sigs() or (state_changed and self._root is None):
                 return self.load()
             ch = Changes()
             if self._root is not None:
+                if state_changed and not self._reload_state(ch):
+                    return self.load()
                 self._scan_files(ch, reload=False)
             self._scan_log(ch)
             return ch
+
+    def _reload_state(self, ch: Changes) -> bool:
+        """`.sync/state.json` changed (every operation saves it): take the new state into the
+        Root, keeping every file read. Only when the stored group listings or inbox finds changed
+        (they decide the repos) is the Root built again; cached files move over to its repos.
+        False if it can't be read now (the caller does a full load, which retries and reports)."""
+        root = self._root
+        assert root is not None
+        sig = _sig(self._state_path)  # before reading: a later change is seen by the next scan
+        try:
+            state = SyncState.load(self._state_path)
+        except Exception:
+            return False
+        if state.groups != root.state.groups or state.catchall != root.state.catchall:
+            try:
+                root = Root(self.root_dir)
+            except Exception:
+                return False
+            self._root = root
+        else:
+            root.state = state
+        self._state_sig = sig
+        dump = config_view(root).model_dump()  # it shows the labels from the state
+        if dump != self._config_dump:
+            self._config_dump = dump
+            ch.config = True
+        return True
 
     def _scan_files(self, ch: Changes, reload: bool) -> None:
         root = self._root
@@ -195,19 +295,24 @@ class Index:
                     if sig is None:  # gone since the glob
                         continue
                     prev = self._files.get(key)
-                    if prev is not None and prev.sig == sig and prev.repo is repo and not prev.dup:
+                    if (
+                        prev is not None
+                        and prev.sig == sig
+                        and not prev.dup
+                        and (prev.repo is repo or _repo_id(prev.repo) == _repo_id(repo))
+                    ):
                         bp = _base_path(root, repo, prev.item)
                         if (_sig(bp) if bp else None) == prev.base_sig:
-                            files[key] = prev
+                            files[key] = prev if prev.repo is repo else _rebind(prev, repo)
                             continue
-                    files[key] = self._read(root, repo, p, sig)
-                    local_changed |= repo.local
+                    files[key] = f = self._read(root, repo, p, sig)
+                    local_changed |= f.local_pending or (prev is not None and prev.local_pending)
         for key in self._dupes(files):
             f = files[key]
             assert f.item is not None
             error = f"{f.item.path.name}: duplicate iid {f.item.meta.get('iid')}"
             files[key] = dataclasses.replace(f, item=None, facts=None, error=error, dup=True)
-        local_changed |= any(f.repo.local for k, f in self._files.items() if k not in files)
+        local_changed |= any(f.local_pending for k, f in self._files.items() if k not in files)
         self._files = files
         items = self._items()
         keys_changed = set(items) != old_keys
@@ -235,14 +340,26 @@ class Index:
                 ch.removed.append((s.address, key))
         self._summaries = summaries
 
-        if reload or todo_changed or boards_changed or local_changed or keys_changed:
-            pending = self._compute_pending(root)
-            if pending is not None and pending != self._pending:
-                self._pending = pending
-                ch.lists = True
+        lists_input = (root.state.rendered, root.state.labels)
+        lists_changed = todo_changed or boards_changed or lists_input != self._lists_input
+        self._lists_input = lists_input
+        if (
+            reload
+            or local_changed
+            or self._dry_stale
+            # the dry run reads every file: only when a list line may hold an edit, or to clear
+            # what the last one found
+            or (lists_changed and (self._dry_keys or self._dry_messages or not self._lists_quiet(root, items)))
+        ):
+            self._dry_run(root)
+        pending = self._pending_view()
+        if pending != self._pending:
+            self._pending = pending
+            ch.lists = True
 
     def _read(self, root: Root, repo: Repo, p: Path, sig: Sig) -> _File:
-        """Parse one issue file; anything that goes wrong (half-written, vanished) is its error."""
+        """Parse one issue file (once: the facts come from the same parse); anything that goes
+        wrong (half-written, vanished) is its error."""
         L = read_local(p, repo.ws)
         if L.rec is None:
             return _File(sig, None, repo, error=L.error or f"{p.name}: can't read the issue file")
@@ -250,11 +367,16 @@ class Index:
         bp = _base_path(root, repo, it)
         base_sig = _sig(bp) if bp else None
         try:
-            facts = item_facts(root, it)
-            comments = "\n\n".join(c["body"] for c in read_comments(p))
+            comments = read_comments(p)
+            facts = ItemFacts(
+                revision=revision(p),
+                comment_count=len(comments),
+                comment_waiting=L.new_comment != "",
+                unpushed=ops.unpushed_fields(root, it),
+            )
         except Exception as e:
             return _File(sig, None, repo, error=f"{p.name}: {e}")
-        return _File(sig, base_sig, repo, it, facts, comments)
+        return _File(sig, base_sig, repo, it, facts, "\n\n".join(c["body"] for c in comments))
 
     @staticmethod
     def _dupes(files: dict[str, _File]) -> list[str]:
@@ -312,31 +434,68 @@ class Index:
             )
         return out
 
-    def _compute_pending(self, root: Root) -> PendingView | None:
+    def _lists_quiet(self, root: Root, items: dict[str, Item]) -> bool:
+        """True when no BOARD.md / TODO.md issue line differs from the line last rendered for it in
+        a way `lists.ingest` would act on or report: then the dry run has nothing to find there."""
+        if any((ws.dir / "TODO.md").exists() for ws in root.workspaces.values()):
+            return False  # ingest warns about these
+        rendered = root.state.rendered
+        known = label_names(root, items)
+        docs: list[tuple[Path, Workspace | None]] = [(ws.dir / "BOARD.md", ws) for ws in root.workspaces.values()]
+        docs.append((root.dir / "TODO.md", None))
+        for doc, board_ws in docs:
+            try:
+                text = doc.read_text(encoding="utf-8")
+            except FileNotFoundError:
+                continue
+            except (OSError, ValueError):
+                return False
+            heading = None
+            for ln in text.splitlines():
+                h = HEAD_RE.match(ln)
+                if h:
+                    heading = h.group(1) if board_ws is not None and h.group(1) in board_ws.columns.label else None
+                    continue
+                p = parse_line(ln)
+                if not p:
+                    continue
+                if board_ws is not None:
+                    key: str | None = root.key(doc.parent / p["link"])
+                else:
+                    key, _ = resolve_link(root, doc.parent, p["link"], items)
+                    if key is None:
+                        return False  # ingest warns
+                prev, it = rendered.get(key) if key else None, items.get(key) if key else None
+                if not prev or not it or "column" not in prev:
+                    continue  # ingest skips these
+                if not _line_quiet(it.repo.ws, p, heading, dict(prev), known):
+                    return False
+        return True
+
+    def _dry_run(self, root: Root) -> None:
         """What the next writing operation would apply from outside (list edits, local files to
         number, local comments to file): a dry run on a separate Root, whose `ws.pending` must
-        never reach this index's items. None if it could not be worked out now."""
+        never reach this index's items. If it can't be worked out now, it is tried again on the
+        next scan and the last result stays."""
         try:
             dry = Root(self.root_dir)
             rep = Report()
             apply_external(dry, rep, write=False)
         except Exception:
-            self._lists_sig = {}  # try again on the next scan
-            return None
+            self._dry_stale = True
+            return
         keys: set[str] = set()
         for ws in dry.workspaces.values():
             keys |= {root.key(p) for p in ws.pending}
+        self._dry_keys, self._dry_messages, self._dry_stale = keys, report_view(rep), False
+
+    def _pending_view(self) -> PendingView:
+        keys = set(self._dry_keys)
         for key, f in self._files.items():
-            it = f.item
-            if (
-                it is not None
-                and it.repo.local
-                and f.facts is not None
-                and (it.meta.get("iid") in (None, "") or f.facts.comment_waiting)
-            ):
+            if f.item is not None and f.local_pending:
                 keys.add(key)
         addresses = sorted({self._summaries[k].address for k in keys if k in self._summaries})
-        return PendingView(count=len(addresses), addresses=addresses, messages=report_view(rep))
+        return PendingView(count=len(addresses), addresses=addresses, messages=list(self._dry_messages))
 
     def _scan_log(self, ch: Changes) -> None:
         path = self.root_dir / SYNC_DIR / LOG_FILE

@@ -1,11 +1,13 @@
 """The issue write API: edit, new, delete, bulk, and "Apply list edits". Every write is a stage 1
-operation run through `ctx.run_op` with `origin="app"` and `wait=math.inf` (queued behind the lock)."""
+operation run through the write queue (`ctx.write`) with `origin="app"` and `wait=math.inf`
+(queued behind the lock, in arrival order); the routes are async and hold no thread meanwhile."""
 
 import math
 from typing import Annotated
 
 from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 
 from iss import ops
 from iss.errors import Refused
@@ -43,6 +45,10 @@ def _issue_response(ctx: ServerContext, res: ops.ItemResult) -> IssueResponse:
     )
 
 
+def _op_response(res: ops.OpResult) -> OpResponse:
+    return OpResponse(report=report_view(res.report), entry_id=res.entry_id)
+
+
 def _current(ctx: ServerContext, address: str) -> IssueFull | None:
     try:
         return ctx.index.issue_full(address)
@@ -51,11 +57,11 @@ def _current(ctx: ServerContext, address: str) -> IssueFull | None:
 
 
 @router.post("/issue/edit", response_model=IssueResponse, responses={409: {"model": ErrorBody}})
-def edit(ctx: Ctx, req: EditRequest) -> IssueResponse | JSONResponse:
+async def edit(ctx: Ctx, req: EditRequest) -> IssueResponse | JSONResponse:
     """A stale `revision` → 409 with the current issue in `issue`, so the editor can show both
     versions (design 2.5)."""
     try:
-        res = ctx.run_op(
+        return await ctx.write(
             lambda: ops.edit_issue(
                 ctx.root_dir,
                 req.address,
@@ -66,46 +72,51 @@ def edit(ctx: Ctx, req: EditRequest) -> IssueResponse | JSONResponse:
                 revision=req.revision,
                 origin="app",
                 wait=math.inf,
-            )
+            ),
+            lambda res: _issue_response(ctx, res),
         )
     except Refused as e:
         if not any(s in str(e) for s in _STALE):
             raise
-        body = ErrorBody(error=str(e), issue=_current(ctx, req.address))
+        body = ErrorBody(error=str(e), issue=await run_in_threadpool(_current, ctx, req.address))
         return JSONResponse(body.model_dump(mode="json"), status_code=409)
-    return _issue_response(ctx, res)
 
 
 @router.post("/issue/new")
-def new(ctx: Ctx, req: NewRequest) -> IssueResponse:
+async def new(ctx: Ctx, req: NewRequest) -> IssueResponse:
     """`where`: `workspace/project/repo` or `remote:path`; `line` as `iss new` takes it."""
-    res = ctx.run_op(
-        lambda: ops.new_issue(ctx.root_dir, req.where, req.line, body=req.body, origin="app", wait=math.inf)
+    return await ctx.write(
+        lambda: ops.new_issue(ctx.root_dir, req.where, req.line, body=req.body, origin="app", wait=math.inf),
+        lambda res: _issue_response(ctx, res),
     )
-    return _issue_response(ctx, res)
 
 
 @router.post("/issue/delete")
-def delete(ctx: Ctx, req: AddressRequest) -> OpResponse:
+async def delete(ctx: Ctx, req: AddressRequest) -> OpResponse:
     """Local issues and ones not yet in GitLab; GitLab issues → 409."""
-    res = ctx.run_op(lambda: ops.delete_issue(ctx.root_dir, req.address, origin="app", wait=math.inf))
-    return OpResponse(report=report_view(res.report), entry_id=res.entry_id)
+    return await ctx.write(
+        lambda: ops.delete_issue(ctx.root_dir, req.address, origin="app", wait=math.inf), _op_response
+    )
 
 
 @router.post("/issues/bulk")
-def bulk(ctx: Ctx, req: BulkRequest) -> BulkResponse:
+async def bulk(ctx: Ctx, req: BulkRequest) -> BulkResponse:
     """One change set over many issues; those that can't take it are skipped with the reason."""
     change = ops.ChangeSet(**req.change.model_dump())
-    res = ctx.run_op(lambda: ops.bulk_edit(ctx.root_dir, req.addresses, change, origin="app", wait=math.inf))
-    return BulkResponse(
-        report=report_view(res.report),
-        entry_id=res.entry_id,
-        results=[PartResultView(address=p.address, ok=p.ok, reason=p.reason) for p in res.results],
+
+    def respond(res: ops.BulkResult) -> BulkResponse:
+        return BulkResponse(
+            report=report_view(res.report),
+            entry_id=res.entry_id,
+            results=[PartResultView(address=p.address, ok=p.ok, reason=p.reason) for p in res.results],
+        )
+
+    return await ctx.write(
+        lambda: ops.bulk_edit(ctx.root_dir, req.addresses, change, origin="app", wait=math.inf), respond
     )
 
 
 @router.post("/apply-list-edits")
-def apply_list_edits(ctx: Ctx) -> OpResponse:
+async def apply_list_edits(ctx: Ctx) -> OpResponse:
     """Apply the edits typed on BOARD.md / TODO.md lines (design 1.3), and refresh the lists."""
-    res = ctx.run_op(lambda: ops.refresh(ctx.root_dir, origin="app", wait=math.inf))
-    return OpResponse(report=report_view(res.report), entry_id=res.entry_id)
+    return await ctx.write(lambda: ops.refresh(ctx.root_dir, origin="app", wait=math.inf), _op_response)

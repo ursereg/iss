@@ -48,9 +48,12 @@ def log(
 
 
 @router.post("/undo")
-def undo_(ctx: Ctx, req: UndoRequest) -> OpResponse:
-    res = ctx.run_op(lambda: undo.undo(ctx.root_dir, req.entry_id, origin="app", wait=math.inf))
-    return OpResponse(report=report_view(res.report), entry_id=res.entry_id)
+async def undo_(ctx: Ctx, req: UndoRequest) -> OpResponse:
+    """Through the write queue, like every write (see `routes.issues`)."""
+    return await ctx.write(
+        lambda: undo.undo(ctx.root_dir, req.entry_id, origin="app", wait=math.inf),
+        lambda res: OpResponse(report=report_view(res.report), entry_id=res.entry_id),
+    )
 
 
 @router.get("/conflicts")
@@ -83,8 +86,17 @@ def conflicts(ctx: Ctx) -> list[ConflictView]:
 
 
 @router.post("/issue/resolve")
-def resolve(ctx: Ctx, req: ResolveRequest) -> IssueResponse:
-    res = ctx.run_op(
+async def resolve(ctx: Ctx, req: ResolveRequest) -> IssueResponse:
+    def respond(res: ops.ItemResult) -> IssueResponse:
+        return IssueResponse(
+            report=report_view(res.report),
+            entry_id=res.entry_id,
+            issue=ctx.index.issue_full(res.address),
+            address=res.address,
+            revision=res.revision,
+        )
+
+    return await ctx.write(
         lambda: ops.resolve_conflict(
             ctx.root_dir,
             req.address,
@@ -94,12 +106,6 @@ def resolve(ctx: Ctx, req: ResolveRequest) -> IssueResponse:
             revision=req.revision,
             origin="app",
             wait=math.inf,
-        )
-    )
-    return IssueResponse(
-        report=report_view(res.report),
-        entry_id=res.entry_id,
-        issue=ctx.index.issue_full(res.address),
-        address=res.address,
-        revision=res.revision,
+        ),
+        respond,
     )

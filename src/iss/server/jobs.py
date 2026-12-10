@@ -159,6 +159,7 @@ class RemoteStates:
         self._publish = publish
         self._lock = threading.Lock()
         self._remotes: dict[str, _Remote] = {}
+        self._configs: dict[str, dict] = {}  # each remote's iss.yaml entry, as last applied
 
     def as_list(self) -> list[dict]:
         with self._lock:
@@ -170,13 +171,31 @@ class RemoteStates:
     def reset(self, root: Root | None) -> None:
         """From the config: local remotes `local`, others `unknown`. None (config broken): empty."""
         with self._lock:
-            self._remotes = {}
-            if root is not None:
+            self._remotes, self._configs = {}, {}
+        self.update(root, publish_always=True)
+
+    def update(self, root: Root | None, publish_always: bool = False) -> None:
+        """After a config change: a remote whose `iss.yaml` entry is new or changed starts again
+        as in `reset`; the others keep their state; removed ones go. None (config broken): empty."""
+        changed = False
+        with self._lock:
+            if root is None:
+                changed = bool(self._remotes)
+                self._remotes, self._configs = {}, {}
+            else:
+                remotes: dict[str, _Remote] = {}
+                configs: dict[str, dict] = {}
                 for name, rc in root.remotes.items():
-                    self._remotes[name] = _Remote(
-                        name, rc.local, rc.url, rc.readonly, "local" if rc.local else "unknown"
-                    )
-        self._changed()
+                    configs[name] = rc.model_dump(mode="json")
+                    old = self._remotes.get(name)
+                    if old is None or self._configs.get(name) != configs[name]:
+                        old = _Remote(name, rc.local, rc.url, rc.readonly, "local" if rc.local else "unknown")
+                        changed = True
+                    remotes[name] = old
+                changed |= list(remotes) != list(self._remotes)
+                self._remotes, self._configs = remotes, configs
+        if changed or publish_always:
+            self._changed()
 
     def from_check(self, results: list[remote_ops.RemoteCheck]) -> None:
         now = _now()

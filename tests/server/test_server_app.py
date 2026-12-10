@@ -1,3 +1,4 @@
+import json
 import logging
 
 import pytest
@@ -241,3 +242,29 @@ def test_check_at_start_sets_remote_states(local_env, tmp_path):
             return got if "unknown" not in got.values() else None
 
         assert wait_until(states) == {"a": "ok", "b": "ok", "hidden": "down", "me": "local"}
+
+
+def test_config_change_resets_only_the_changed_remotes(srv):
+    from iss.remote_ops import RemoteCheck
+
+    srv.ctx.remotes.from_check(
+        [
+            RemoteCheck("a", "http://127.0.0.1:1", False, True, "17", None, None),
+            RemoteCheck("b", "http://127.0.0.1:1", False, False, None, "refused", None),
+        ]
+    )
+
+    def states() -> dict[str, str]:
+        return {r["name"]: r["state"] for r in srv.ctx.remotes.as_list()}
+
+    assert states() == {"a": "ok", "b": "down", "hidden": "unknown", "me": "local"}
+    state = srv.root / ".sync" / "state.json"  # a sync refreshing labels: config view changes
+    data = json.loads(state.read_text())
+    data["labels"]["work/example/api"] = ["backend", "frontend"]
+    state.write_text(json.dumps(data))
+    assert srv.ctx.rescan().config
+    assert states() == {"a": "ok", "b": "down", "hidden": "unknown", "me": "local"}
+    cfg = srv.root / "iss.yaml"
+    cfg.write_text(cfg.read_text().replace("token_env: TOK, timeout: 3}\n  b:", "token_env: TOK, timeout: 5}\n  b:"))
+    assert srv.ctx.rescan().config
+    assert states() == {"a": "unknown", "b": "down", "hidden": "unknown", "me": "local"}
