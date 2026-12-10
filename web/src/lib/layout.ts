@@ -288,6 +288,7 @@ function readScope(x: unknown): Scope | null {
 function readView(x: unknown): View | null {
   if (!isObj(x)) return null;
   if (x.kind === "todo") return { kind: "todo" };
+  if (x.kind === "config") return { kind: "config" };
   if (x.kind === "issue") return isStr(x.address) ? { kind: "issue", address: x.address } : null;
   if (x.kind === "project") {
     const scope = readScope(x.scope);

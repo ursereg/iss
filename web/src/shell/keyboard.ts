@@ -1,8 +1,10 @@
 // One keydown listener for the whole app (design 2.8): key -> command -> focused tab's handler.
 import { notify } from "../data/notices";
-import { focusGroup, focusedTab, setDock, splitAside } from "../lib/layout";
+import { focusGroup, focusedTab, openView, setDock, splitAside } from "../lib/layout";
 import { isTextTarget, resolveKey, type Command } from "../lib/keys";
+import type { View } from "../lib/views";
 import { registerGlobal, runCommand } from "../state/commands";
+import { showDock } from "../state/dockFocus";
 import { layoutStore } from "../state/layoutStore";
 
 function focusInput(id: string, missing: string): void {
@@ -44,6 +46,16 @@ function onKeyDown(e: KeyboardEvent): void {
   if (runCommand(cmd)) e.preventDefault();
 }
 
+// Search lives in the all-issues list (stage 4 Decision 19).
+const SEARCH_VIEW: View = { kind: "project", scope: { kind: "all" }, mode: "list", closed: "recent" };
+
+function search(): void {
+  layoutStore.update((l) => openView(l, SEARCH_VIEW, { group: l.focus }));
+  const t = focusedTab(layoutStore.layout());
+  // Next frame: the tab's view mounts first.
+  if (t) requestAnimationFrame(() => focusInput(`search-${t.id}`, "Search"));
+}
+
 const GLOBALS: Partial<Record<Command, () => void>> = {
   filter: () => focusInput("filter", "Filter"),
   goto: () => focusInput("goto", "Go to"),
@@ -55,6 +67,12 @@ const GLOBALS: Partial<Record<Command, () => void>> = {
   focus2: () => layoutStore.update((l) => focusGroup(l, 1)),
   focus3: () => layoutStore.update((l) => focusGroup(l, 2)),
   toggleDock: () => layoutStore.update((l) => setDock(l, { open: !l.dock.open })),
+  dockPreview: () => showDock("preview"),
+  dockLog: () => showDock("log"),
+  dockSync: () => showDock("sync"),
+  dockConflicts: () => showDock("conflicts"),
+  dockLabels: () => showDock("labels"),
+  search,
   escape: () => {
     const el = document.activeElement;
     if (el instanceof HTMLElement && el !== document.body) el.blur();

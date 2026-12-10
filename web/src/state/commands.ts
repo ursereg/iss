@@ -1,5 +1,5 @@
 // Command handlers: each tab registers its own while mounted; the focused tab's run first, then
-// the global ones. Stage 4 commands nobody handles yet say so in the status line.
+// the global ones. Commands nobody handles yet say so in the status line.
 import { notify } from "../data/notices";
 import { focusedTab } from "../lib/layout";
 import type { Command } from "../lib/keys";
@@ -11,8 +11,6 @@ const tabHandlers = new Map<string, Handlers[]>();
 const globalHandlers = new Map<Command, () => void>();
 
 const NOT_BUILT: Partial<Record<Command, string>> = {
-  new: "New issue",
-  undo: "Undo",
   open: "Opening this row",
 };
 

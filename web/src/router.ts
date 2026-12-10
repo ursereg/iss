@@ -31,7 +31,9 @@ const issueRoute = createRoute({
   validateSearch: (s: Record<string, unknown>): { address?: string } => ({ address: str(s.address) }),
 });
 
-const routeTree = rootRoute.addChildren([indexRoute, todoRoute, projectRoute, issueRoute]);
+const configRoute = createRoute({ getParentRoute: () => rootRoute, path: "/config", component: nothing });
+
+const routeTree = rootRoute.addChildren([indexRoute, todoRoute, projectRoute, issueRoute, configRoute]);
 
 // Plain query strings: the default parser JSON-decodes values, which would turn an address or
 // workspace name like "12" or "true" into a number or boolean.

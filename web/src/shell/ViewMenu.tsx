@@ -6,6 +6,7 @@ import { For, Show } from "solid-js";
 import { useConfig } from "../data/queries";
 import { openView } from "../lib/layout";
 import { newProjectView, selectedWorkspace, type Scope, type View } from "../lib/views";
+import { runCommand } from "../state/commands";
 import { layoutStore } from "../state/layoutStore";
 import { settings } from "../state/settingsStore";
 
@@ -112,6 +113,12 @@ export function ViewMenu(props: { groupId: string }) {
           <DropdownMenu.Separator class="kmenu-sep" />
           <DropdownMenu.Item class="kmenu-item" onSelect={() => open(project({ kind: "all" }, "list"))}>
             All issues
+          </DropdownMenu.Item>
+          <DropdownMenu.Item class="kmenu-item" onSelect={() => runCommand("search")}>
+            Search
+          </DropdownMenu.Item>
+          <DropdownMenu.Item class="kmenu-item" onSelect={() => open({ kind: "config" })}>
+            Config files
           </DropdownMenu.Item>
         </DropdownMenu.Content>
       </DropdownMenu.Portal>

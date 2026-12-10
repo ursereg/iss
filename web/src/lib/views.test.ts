@@ -103,6 +103,16 @@ describe("views", () => {
     expect(viewFromLocation("/", {})).toBeNull();
   });
 
+  it("config view round-trips its URL and key", () => {
+    const v: View = { kind: "config" };
+    const loc = viewToLocation(v);
+    expect(loc).toEqual({ to: "/config", search: {} });
+    expect(viewFromLocation(loc.to, loc.search)).toEqual(v);
+    expect(viewFromLocation("/config/", {})).toEqual(v);
+    expect(viewKey(v)).toBe("config");
+    expect(viewTitle(v, { workspaces: [], remotes: [] } as unknown as ConfigView, new Map())).toBe("config files");
+  });
+
   it("in scope", () => {
     const s = issue({});
     expect(inScope(s, { kind: "all" })).toBe(true);

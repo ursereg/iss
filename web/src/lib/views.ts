@@ -10,7 +10,8 @@ export type Scope =
 export type View =
   | { kind: "todo" }
   | { kind: "project"; scope: Scope; mode: "board" | "list"; closed: "recent" | "all" }
-  | { kind: "issue"; address: string };
+  | { kind: "issue"; address: string }
+  | { kind: "config" };
 
 export function scopeToString(s: Scope): string {
   switch (s.kind) {
@@ -50,11 +51,13 @@ export function viewKey(v: View): string {
       return `project:${scopeToString(v.scope)}:${v.mode}:${v.closed}`;
     case "issue":
       return `issue:${v.address}`;
+    case "config":
+      return "config";
   }
 }
 
 export interface ViewLocation {
-  to: "/todo" | "/project" | "/issue";
+  to: "/todo" | "/project" | "/issue" | "/config";
   search: Record<string, string>;
 }
 
@@ -69,6 +72,8 @@ export function viewToLocation(v: View): ViewLocation {
     }
     case "issue":
       return { to: "/issue", search: { address: v.address } };
+    case "config":
+      return { to: "/config", search: {} };
   }
 }
 
@@ -79,6 +84,7 @@ export function viewFromLocation(path: string, search: Record<string, unknown>):
   };
   const p = path.replace(/\/+$/, "") || "/";
   if (p === "/todo") return { kind: "todo" };
+  if (p === "/config") return { kind: "config" };
   if (p === "/issue") {
     const address = str("address");
     return address ? { kind: "issue", address } : null;
@@ -179,6 +185,8 @@ export function viewTitle(v: View, config: ConfigView, issues: Map<string, Issue
       return "TODO";
     case "issue":
       return issues.get(v.address)?.short_ref ?? v.address;
+    case "config":
+      return "config files";
     case "project": {
       const s = v.scope;
       const name =

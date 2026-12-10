@@ -1,16 +1,23 @@
-// The page: config error banner, top bar, tab groups, dock, status line. While data loads the
-// shell is drawn empty (no spinner).
-import { createEffect, on, Show } from "solid-js";
+// The page: config error banner, top bar, tab groups, dock, status line, and the dialogs reached
+// from any view. While data loads the shell is drawn empty (no spinner).
+import { useQueryClient } from "@tanstack/solid-query";
+import { createEffect, on, onCleanup, Show } from "solid-js";
 import { useConfig, useServerState } from "./data/queries";
+import { undoLast } from "./data/undo";
+import { openView } from "./lib/layout";
 import { Dock } from "./shell/Dock";
 import { StatusLine } from "./shell/StatusLine";
 import { TabGroups } from "./shell/TabGroups";
 import { TopBar } from "./shell/TopBar";
+import { registerGlobal } from "./state/commands";
+import { openNewIssue } from "./state/dialogs";
 import { layoutStore } from "./state/layoutStore";
+import { NewIssueDialog } from "./ui/NewIssueDialog";
 
 export default function App() {
   const config = useConfig();
   const state = useServerState();
+  const qc = useQueryClient();
 
   createEffect(
     on(
@@ -21,13 +28,26 @@ export default function App() {
     ),
   );
 
+  const off = [registerGlobal("new", openNewIssue), registerGlobal("undo", () => void undoLast(qc))];
+  onCleanup(() => off.forEach((f) => f()));
+
   return (
     <div class="app">
-      <Show when={state.data?.config_error}>{(err) => <div class="config-error">{err()}</div>}</Show>
+      <Show when={state.data?.config_error}>
+        {(err) => (
+          <div class="config-error">
+            {err()}{" "}
+            <button class="ctl" onClick={() => layoutStore.update((l) => openView(l, { kind: "config" }))}>
+              config files
+            </button>
+          </div>
+        )}
+      </Show>
       <TopBar />
       <TabGroups />
       <Dock />
       <StatusLine />
+      <NewIssueDialog />
     </div>
   );
 }

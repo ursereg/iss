@@ -1,4 +1,5 @@
-// Key -> command resolution and per-view key hints (design 2.8, plan Decisions 10 and 11).
+// Key -> command resolution and per-view key hints (design 2.8, plan Decisions 10 and 11;
+// stage 4 Decision 21 for the Shift+letter keys).
 // Pure: the shell's keyboard dispatcher turns a KeyboardEvent into a KeyInput and runs the
 // focused tab's handler for the command.
 
@@ -6,7 +7,8 @@ export type Command =
   | "down" | "up" | "select" | "open" | "todo" | "todoPick" | "move" | "editTitle" | "close"
   | "new" | "filter" | "goto" | "splitAside" | "focus1" | "focus2" | "focus3" | "toggleDock"
   | "undo" | "prio0" | "prio1" | "prio2" | "prio3" | "due" | "estimate" | "tags" | "toHeading"
-  | "addTask" | "addHeading" | "remove" | "toIssue" | "lineUp" | "lineDown" | "escape";
+  | "addTask" | "addHeading" | "remove" | "toIssue" | "lineUp" | "lineDown" | "escape"
+  | "selectAll" | "search" | "dockPreview" | "dockLog" | "dockSync" | "dockConflicts" | "dockLabels";
 
 export interface KeyInput {
   key: string;
@@ -41,6 +43,10 @@ const PLAIN: Record<string, Command> = {
   // Delete only: Backspace is too easy to hit, and a removed line has no undo yet.
   Delete: "remove",
   i: "toIssue",
+  // Shift+letter (stage 4 Decision 21): select all shown, search, the dock's tabs.
+  X: "selectAll",
+  F: "search",
+  P: "dockPreview", L: "dockLog", S: "dockSync", C: "dockConflicts", B: "dockLabels",
 };
 
 const CTRL: Record<string, Command> = {
@@ -77,13 +83,22 @@ export function resolveKey(e: KeyInput): Command | null {
   return PLAIN[e.key] ?? null;
 }
 
-export type HintView = "todo" | "board" | "list" | "issue" | "none";
+export type HintView = "todo" | "board" | "list" | "issue" | "config" | "none";
 
 const GLOBAL: [string, string][] = [
   ["/", "filter"],
   ["g", "go to"],
+  ["n", "new"],
+  ["F", "search"],
+  ["Ctrl+Z", "undo"],
   ["Ctrl+1..3", "group"],
   ["Ctrl+J", "dock"],
+  ["P L S C B", "dock tab"],
+];
+
+const SELECTION: [string, string][] = [
+  ["X", "all"],
+  ["Esc", "clear"],
 ];
 
 const ISSUE_FIELDS: [string, string][] = [
@@ -98,6 +113,7 @@ const HINTS: Record<HintView, [string, string][]> = {
     ["j/k", "move"],
     ["Alt+↑↓", "reorder"],
     ["x", "select"],
+    ...SELECTION,
     ["Enter", "open"],
     ["m", "mark"],
     ["e", "edit"],
@@ -118,19 +134,18 @@ const HINTS: Record<HintView, [string, string][]> = {
     ["e", "edit"],
     ["c", "close"],
     ...ISSUE_FIELDS,
-    ["n", "new"],
     ...GLOBAL,
   ],
   list: [
     ["j/k", "move"],
     ["x", "select"],
+    ...SELECTION,
     ["Enter", "open"],
     ["t/T", "to TODO"],
     ["m", "column"],
     ["e", "edit"],
     ["c", "close"],
     ...ISSUE_FIELDS,
-    ["n", "new"],
     ...GLOBAL,
   ],
   issue: [
@@ -142,7 +157,8 @@ const HINTS: Record<HintView, [string, string][]> = {
     ["Ctrl+\\", "split aside"],
     ...GLOBAL,
   ],
-  none: [["n", "new"], ...GLOBAL],
+  config: [...GLOBAL],
+  none: [...GLOBAL],
 };
 
 export function hints(v: HintView): [key: string, label: string][] {

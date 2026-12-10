@@ -1,9 +1,12 @@
 // The bottom dock (design 2.4): one tab strip, resizable from its top border, hideable (Ctrl+J).
 // Hidden, it keeps its strip so a tab click brings it back.
 import { createMemo, For, Match, Show, Switch } from "solid-js";
-import { Placeholder } from "../dock/Placeholder";
+import { ConflictsPanel } from "../dock/ConflictsPanel";
+import { LabelsPanel } from "../dock/LabelsPanel";
+import { LogPanel } from "../dock/LogPanel";
 import { Preview } from "../dock/Preview";
-import { useIssues } from "../data/queries";
+import { SyncPanel } from "../dock/SyncPanel";
+import { useIssues, useServerState } from "../data/queries";
 import { setDock, type DockTab } from "../lib/layout";
 import { layoutStore } from "../state/layoutStore";
 import { Splitter } from "./Splitter";
@@ -18,6 +21,8 @@ const TABS: { id: DockTab; name: string }[] = [
 
 export function Dock() {
   const issues = useIssues();
+  const state = useServerState();
+  const syncing = () => state.data?.sync.running === true;
   const dock = () => layoutStore.layout().dock;
   const conflicts = createMemo(() => (issues.data?.issues ?? []).filter((s) => s.conflict).length);
   let startHeight = 0;
@@ -46,6 +51,12 @@ export function Dock() {
               onClick={() => pick(t.id)}
             >
               {t.name}
+              <Show when={t.id === "sync" && syncing()}>
+                {" "}
+                <span class="dim" title="Sync running">
+                  ●
+                </span>
+              </Show>
               <Show when={t.id === "conflicts" && conflicts() > 0}>
                 {" "}
                 <span class="bubble">{conflicts()}</span>
@@ -69,8 +80,17 @@ export function Dock() {
             <Match when={dock().tab === "preview"}>
               <Preview />
             </Match>
-            <Match when={dock().tab !== "preview"}>
-              <Placeholder name={TABS.find((t) => t.id === dock().tab)?.name ?? ""} />
+            <Match when={dock().tab === "log"}>
+              <LogPanel />
+            </Match>
+            <Match when={dock().tab === "sync"}>
+              <SyncPanel />
+            </Match>
+            <Match when={dock().tab === "conflicts"}>
+              <ConflictsPanel />
+            </Match>
+            <Match when={dock().tab === "labels"}>
+              <LabelsPanel />
             </Match>
           </Switch>
         </div>

@@ -65,6 +65,30 @@ describe("resolveKey", () => {
     expect(resolveKey(k("ą", { ctrl: true, alt: true, inText: true }))).toBeNull();
   });
 
+  test("stage 4 keys resolve", () => {
+    const table: [KeyInput, Command][] = [
+      [k("X", { shift: true }), "selectAll"],
+      [k("F", { shift: true }), "search"],
+      [k("P", { shift: true }), "dockPreview"],
+      [k("L", { shift: true }), "dockLog"],
+      [k("S", { shift: true }), "dockSync"],
+      [k("C", { shift: true }), "dockConflicts"],
+      [k("B", { shift: true }), "dockLabels"],
+      [k("n"), "new"],
+      [k("z", { ctrl: true }), "undo"],
+    ];
+    for (const [input, cmd] of table) expect([input, resolveKey(input)]).toEqual([input, cmd]);
+  });
+
+  test("shift letters are off in text fields", () => {
+    for (const key of ["X", "F", "P", "L", "S", "C", "B"]) expect(resolveKey(k(key, { shift: true, inText: true }))).toBeNull();
+  });
+
+  test("ctrl z in a text field stays the field's", () => {
+    expect(resolveKey(k("z", { ctrl: true, inText: true }))).toBeNull();
+    expect(resolveKey(k("Z", { ctrl: true, inText: true }))).toBeNull();
+  });
+
   test("composition ignored", () => {
     expect(resolveKey(k("t", { composing: true }))).toBeNull();
     expect(resolveKey(k("Escape", { composing: true }))).toBeNull();
@@ -97,6 +121,21 @@ describe("hints", () => {
     for (const v of ["todo", "board", "list", "issue", "none"] as HintView[]) {
       expect(hints(v)).toContainEqual(["Ctrl+1..3", "group"]);
       expect(hints(v).some(([k]) => k.startsWith("Alt+1"))).toBe(false);
+    }
+  });
+
+  test("hints list n and Ctrl+Z for every view", () => {
+    for (const v of ["todo", "board", "list", "issue", "none"] as HintView[]) {
+      const h = hints(v);
+      expect(h).toContainEqual(["n", "new"]);
+      expect(h).toContainEqual(["Ctrl+Z", "undo"]);
+      expect(h).toContainEqual(["F", "search"]);
+      expect(h).toContainEqual(["P L S C B", "dock tab"]);
+      expect(h.filter(([key]) => key === "n").length).toBe(1);
+    }
+    for (const v of ["todo", "list"] as HintView[]) {
+      expect(hints(v)).toContainEqual(["X", "all"]);
+      expect(hints(v)).toContainEqual(["Esc", "clear"]);
     }
   });
 

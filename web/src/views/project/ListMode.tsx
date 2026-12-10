@@ -80,7 +80,13 @@ const COLS: Col[] = [
   { id: "todo", label: "on TODO", title: "Heading on the TODO" },
 ];
 
-export function ListMode(props: { tab: Tab; focused: boolean; issues: IssueSummary[] }) {
+export function ListMode(props: {
+  tab: Tab;
+  focused: boolean;
+  issues: IssueSummary[];
+  /** A line shown after the title (search snippets). */
+  note?: (address: string) => string | undefined;
+}) {
   const qc = useQueryClient();
   const config = useConfig();
   const todo = useTodo();
@@ -347,6 +353,7 @@ export function ListMode(props: { tab: Tab; focused: boolean; issues: IssueSumma
                         selected={selected(tabId()).has(s().address)}
                         edit={editOf(s())}
                         headings={todo.data ? headings(todo.data.lines) : []}
+                        note={props.note?.(s().address)}
                         onEditEnd={endEdit}
                         onClick={(e) => onRowClick(s(), e)}
                         onCheck={(e) => onCheck(s(), e)}
@@ -379,6 +386,7 @@ function ListRow(props: {
   selected: boolean;
   edit: Editing["field"] | null;
   headings: string[];
+  note?: string;
   onEditEnd(): void;
   onClick(e: MouseEvent): void;
   onCheck(e: MouseEvent): void;
@@ -444,6 +452,17 @@ function ListRow(props: {
           <span style={{ color: "var(--special)" }} title="conflict">
             !
           </span>
+        </Show>
+        <Show when={props.note}>
+          {(n) => (
+            <span
+              class="dim list-note"
+              style={{ "min-width": 0, overflow: "hidden", "text-overflow": "ellipsis", "white-space": "nowrap" }}
+              title={n()}
+            >
+              {n()}
+            </span>
+          )}
         </Show>
       </span>
       <span class="list-clip">

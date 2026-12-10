@@ -227,6 +227,13 @@ describe("layout", () => {
     expect(normalize(JSON.parse(JSON.stringify(d)), "work")).toEqual(d);
   });
 
+  it("config view survives normalize", () => {
+    const l = openView(defaultLayout("work"), { kind: "config" });
+    const back = normalize(JSON.parse(JSON.stringify(l)), "work");
+    expect(back).toEqual(l);
+    expect(Object.values(back.tabs).some((t) => viewKey(t.view) === "config")).toBe(true);
+  });
+
   it("normalize falls back to default on garbage", () => {
     for (const raw of ["x", null, { v: 2 }, 3, [], { v: 1, tabs: {}, groups: [] }]) {
       expect(normalize(raw, "work")).toEqual(defaultLayout("work"));

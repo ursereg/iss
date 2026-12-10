@@ -1,6 +1,7 @@
 // Per-tab cursor and selection (not persisted). A cursor is an issue address, or
 // `"line:" + JSON.stringify(LineRef)` for a TODO row that isn't an issue (see cursorRef).
 import { createSignal, type Signal } from "solid-js";
+import { renameIds } from "../lib/selection";
 import type { LineRef } from "../lib/todo";
 
 interface TabSelection {
@@ -39,4 +40,16 @@ export const setAnchor = (tabId: string, a: string | null): void => void get(tab
 /** Forget a closed tab's selection. */
 export function dropTab(tabId: string): void {
   byTab.delete(tabId);
+}
+
+/** Follow `renamed` addresses in every tab's selection, cursor and anchor. */
+export function renameInSelections(map: Record<string, string>): void {
+  if (Object.keys(map).length === 0) return;
+  const follow = (id: string | null) => (id !== null && Object.hasOwn(map, id) ? map[id] : id);
+  for (const s of byTab.values()) {
+    const sel = s.selected[0]();
+    if ([...sel].some((id) => Object.hasOwn(map, id))) s.selected[1](renameIds(sel, map));
+    s.cursor[1](follow(s.cursor[0]()));
+    s.anchor[1](follow(s.anchor[0]()));
+  }
 }

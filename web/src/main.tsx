@@ -13,10 +13,14 @@ import { router, startUrlSync } from "./router";
 import { StreamStatusContext } from "./shell/StatusLine";
 import { installKeyboard } from "./shell/keyboard";
 import { layoutStore } from "./state/layoutStore";
+import { renameInSelections } from "./state/selectionStore";
 import "./state/settingsStore";
 
 const qc = createIssQueryClient();
-const followRenames = (map: Record<string, string>) => layoutStore.update((l) => renameAddresses(l, map));
+const followRenames = (map: Record<string, string>) => {
+  layoutStore.update((l) => renameAddresses(l, map));
+  renameInSelections(map);
+};
 onRenamed(followRenames);
 const events = connectEvents(qc, { renamed: followRenames });
 installKeyboard();
