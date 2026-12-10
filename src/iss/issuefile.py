@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from dataclasses import dataclass
@@ -303,3 +304,81 @@ def update_frontmatter(path: Path, updates: dict):
     fm.update(updates)
     head = yaml.safe_dump(fm, sort_keys=False, allow_unicode=True, default_flow_style=None, width=1000)
     path.write_text(f"---\n{head}---\n{body}", encoding="utf-8")
+
+
+def revision(path: Path) -> str:
+    """An issue's revision: a hash of its file's bytes."""
+    return hashlib.sha256(path.read_bytes()).hexdigest()[:16]
+
+
+def _split_raw(path: Path) -> tuple[str, str]:
+    """The file as (front matter with its closing ---, body), bytes kept as they are (no newline translation)."""
+    text = path.read_bytes().decode("utf-8")
+    if not text.startswith("---\n"):
+        raise ValueError(f"{path.name}: missing front matter (file must start with ---)")
+    end = text.find("\n---\n", 4)
+    if end >= 0:
+        return text[: end + 5], text[end + 5 :]
+    if text.rstrip().endswith("\n---"):
+        return text, ""
+    raise ValueError(f"{path.name}: front matter is not closed with ---")
+
+
+def _write_raw(path: Path, head: str, body: str) -> None:
+    path.write_bytes((head + body).encode("utf-8"))
+
+
+def set_description(path: Path, text: str) -> None:
+    """Replace the description (from the front matter to the first marker or the end); keep every other byte."""
+    head, body = _split_raw(path)
+    found = [i for i in (body.find(MARK_COMMENTS), body.find(MARK_NEW)) if i >= 0]
+    if found:
+        cut = min(found)
+        body = "\n" + text + "\n\n" + body[cut:]
+    else:
+        body = "\n" + text + "\n"
+    _write_raw(path, head, body)
+
+
+def set_new_comment(path: Path, text: str) -> None:
+    """Replace the text under `## New comment` (as render_issue writes it); keep every other byte."""
+    head, body = _split_raw(path)
+    i = body.find(MARK_NEW)
+    if i < 0:
+        if not text:
+            return  # nothing waiting and nothing to write
+        sep = "" if not body or body.endswith("\n") else "\n"
+        _write_raw(path, head, body + sep + "\n" + MARK_NEW + "\n## New comment\n\n" + text + "\n")
+        return
+    after = i + len(MARK_NEW)
+    m = re.compile(r"[ \t\r]*\n?\s*## New comment[ \t\r]*(\n|$)").match(body, after)
+    if m:
+        keep = body[: m.end()]
+        if not m.group(1):
+            keep += "\n"
+    else:  # marker without its heading: put the heading back
+        keep = body[:after] + "\n## New comment\n"
+    _write_raw(path, head, keep + ("\n" + text + "\n" if text else "\n"))
+
+
+def append_comment(path: Path, author: str, when: str, body: str) -> None:
+    """File a comment under `## Comments` in render_issue's format; keep every other byte."""
+    head, text = _split_raw(path)
+    block = f"### @{author} · {when[:16].replace('T', ' ')}\n\n{body}\n"
+    i_new = text.find(MARK_NEW)
+    stop = i_new if i_new >= 0 else len(text)
+    i_com = text.find(MARK_COMMENTS)
+    if 0 <= i_com < stop:
+        section = re.sub(r"\r?\n_none_[ \t]*\r?\n", "", text[i_com:stop], count=1)
+        text = text[:i_com] + section + text[stop:]
+        stop = i_com + len(section)
+    else:
+        block = f"{MARK_COMMENTS}\n## Comments\n\n{block}"
+    if i_new >= 0:
+        # same bytes as inserting "\n" + block before "\n" + MARK_NEW, without splitting a "\r\n"
+        lead = "" if stop > 0 and text[stop - 1] == "\n" else "\n"
+        text = text[:stop] + lead + block + "\n" + text[stop:]
+    else:
+        lead = "" if not text or text.endswith("\n") else "\n"
+        text = text + lead + "\n" + block
+    _write_raw(path, head, text)
