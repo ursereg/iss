@@ -2,15 +2,19 @@ import { describe, expect, it } from "vitest";
 import type { ColumnView, ConfigView, IssueSummary, WorkspaceView } from "../api/types";
 import {
   boardColumns,
+  columnChoices,
   inScope,
+  newProjectView,
   remoteColorVar,
   scopeExists,
   scopeFromString,
   scopeToString,
+  selectedWorkspace,
   viewFromLocation,
   viewKey,
   viewTitle,
   viewToLocation,
+  workspaceMarks,
   type Scope,
   type View,
 } from "./views";
@@ -138,5 +142,52 @@ describe("views", () => {
     expect(remoteColorVar("home", config)).toBe("var(--warn)");
     expect(remoteColorVar("work", config)).toBe("var(--accent)");
     expect(remoteColorVar("oss", config)).toBe("var(--ok)");
+  });
+
+  it("selected workspace: the setting when the config has it, else the first", () => {
+    expect(selectedWorkspace(config, "oss")).toBe("oss");
+    expect(selectedWorkspace(config, "gone")).toBe("work");
+    expect(selectedWorkspace(config, null)).toBe("work");
+    expect(selectedWorkspace(undefined, "oss")).toBeNull();
+    expect(selectedWorkspace({ ...config, workspaces: [] }, "oss")).toBeNull();
+  });
+
+  it("new project views take the selected workspace as their scope", () => {
+    expect(newProjectView(config, "home", "board")).toEqual({
+      kind: "project",
+      scope: { kind: "workspace", ws: "home" },
+      mode: "board",
+      closed: "recent",
+    });
+    expect(newProjectView(config, "gone", "list").scope).toEqual({ kind: "workspace", ws: "work" });
+    // No workspace: all issues, as a list (no board columns).
+    expect(newProjectView({ ...config, workspaces: [] }, "oss", "board")).toEqual({
+      kind: "project",
+      scope: { kind: "all" },
+      mode: "list",
+      closed: "recent",
+    });
+  });
+
+  it("column choices show the column name with its mark, never the GitLab label", () => {
+    const cols: ColumnView[] = [
+      { name: "todo", label: "status::todo", mark: " " },
+      { name: "doing", label: "status::doing", mark: "/" },
+      { name: "open", label: null, mark: " " },
+    ];
+    expect(columnChoices(cols)).toEqual([
+      { key: "todo", label: "todo", hint: "[ ]" },
+      { key: "doing", label: "doing", hint: "[/]" },
+      { key: "open", label: "open", hint: "[ ]" },
+    ]);
+  });
+
+  it("workspace marks are labelled by column name, never the GitLab label", () => {
+    const c: ConfigView = {
+      ...config,
+      workspaces: [{ ...config.workspaces[0], columns: [{ name: "doing", label: "status::doing", mark: "/" }] }],
+    };
+    expect(workspaceMarks(c, "work")).toEqual([{ mark: "/", label: "doing" }]);
+    expect(workspaceMarks(c, "gone")).toEqual([]);
   });
 });

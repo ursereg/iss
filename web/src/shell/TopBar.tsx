@@ -8,6 +8,7 @@ import { useConfig, useIssues, useServerState } from "../data/queries";
 import { parseFilter } from "../lib/filter";
 import { focusedTab, setFilter } from "../lib/layout";
 import { toggledTheme, type Density, type ThemeSetting } from "../lib/settings";
+import { selectedWorkspace } from "../lib/views";
 import { layoutStore } from "../state/layoutStore";
 import { osDark, setSettings, settings, shownTheme } from "../state/settingsStore";
 import { GoTo } from "./GoTo";
@@ -78,11 +79,7 @@ export function TopBar() {
   const bad = createMemo(() => parseFilter(tab()?.filter ?? "").bad);
 
   const workspaces = () => config.data?.workspaces ?? [];
-  const selectedWs = () => {
-    const ws = workspaces();
-    const s = settings().workspace;
-    return ws.some((w) => w.name === s) ? s : (ws[0]?.name ?? null);
-  };
+  const selectedWs = () => selectedWorkspace(config.data, settings().workspace);
 
   const toPush = createMemo(() => (issues.data?.issues ?? []).filter((s) => !s.local && s.unpushed.length > 0));
   const pending = () => state.data?.pending ?? 0;

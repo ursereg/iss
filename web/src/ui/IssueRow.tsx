@@ -5,7 +5,7 @@ import { useQueryClient } from "@tanstack/solid-query";
 import { Show, createMemo, createSignal } from "solid-js";
 import type { ConfigView, IssueSummary } from "../api/types";
 import { applyIssueField, type QuickField } from "../data/actions";
-import { remoteColorVar } from "../lib/views";
+import { remoteColorVar, workspaceMarks } from "../lib/views";
 import { DueCell } from "./quick/DueCell";
 import { EstCell } from "./quick/EstCell";
 import { InlineEdit } from "./quick/InlineEdit";
@@ -27,10 +27,7 @@ export function IssueRow(props: {
   const qc = useQueryClient();
   const [titleEdit, setTitleEdit] = createSignal(false);
 
-  const marks = createMemo(() => {
-    const ws = props.config.workspaces.find((w) => w.name === props.s.workspace);
-    return (ws?.columns ?? []).map((c) => ({ mark: c.mark, label: c.label ?? c.name }));
-  });
+  const marks = createMemo(() => workspaceMarks(props.config, props.s.workspace));
   const apply = (field: QuickField, value: string | number) =>
     void applyIssueField(qc, props.s, field, value, props.config);
   const opened = (f: QuickField) => props.edit === f;

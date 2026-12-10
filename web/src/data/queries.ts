@@ -1,20 +1,63 @@
 // Solid hooks over the query cache, one per stage 3 read.
-import { useQuery } from "@tanstack/solid-query";
-import { createMemo } from "solid-js";
+import {
+  QueryObserver,
+  useQueryClient,
+  type QueryClient,
+  type QueryKey,
+  type QueryObserverOptions,
+  type QueryObserverResult,
+} from "@tanstack/solid-query";
+import { createComputed, createMemo, on, onCleanup } from "solid-js";
+import { createStore } from "solid-js/store";
 import * as api from "../api/client";
 import type { IssueSummary } from "../api/types";
 import { qk } from "./queryClient";
 
 export { qk };
 
-export const useConfig = () => useQuery(() => ({ queryKey: qk.config, queryFn: api.getConfig }));
-export const useServerState = () => useQuery(() => ({ queryKey: qk.state, queryFn: api.getState }));
-export const useIssues = () => useQuery(() => ({ queryKey: qk.issues, queryFn: api.getIssues }));
-export const useTodo = () => useQuery(() => ({ queryKey: qk.todo, queryFn: api.getTodo }));
-export const usePending = () => useQuery(() => ({ queryKey: qk.pending, queryFn: api.getPending }));
+type Options<T> = QueryObserverOptions<T, Error, T, T, QueryKey>;
+
+/**
+ * solid-query's `useQuery` without Suspense. Its `.data` is a resource read: in a component that
+ * has just mounted, or right after the key changed to one not yet cached, the read suspends, and
+ * the nearest <Suspense> is the router's root one, so the whole app was taken out of the page and
+ * put back (scroll reset, a click in progress lost) each time the Preview moved to another
+ * issue. Here the result is a plain store, updated by a query-core observer: `.data` is just
+ * undefined until it is fetched. Top-level fields are tracked one by one (the store merges).
+ */
+export function createQuery<T>(options: () => Options<T>, client?: QueryClient): QueryObserverResult<T, Error> {
+  const qc = client ?? useQueryClient();
+  const defaulted = (o: Options<T>) => {
+    const d = qc.defaultQueryOptions(o);
+    d._optimisticResults = "optimistic";
+    return d;
+  };
+  const first = defaulted(options());
+  const observer = new QueryObserver<T, Error, T, T, QueryKey>(qc, first);
+  const [result, setResult] = createStore<QueryObserverResult<T, Error>>(observer.getOptimisticResult(first));
+  createComputed(
+    on(
+      options,
+      (o) => {
+        const d = defaulted(o);
+        observer.setOptions(d);
+        setResult(observer.getOptimisticResult(d));
+      },
+      { defer: true },
+    ),
+  );
+  onCleanup(observer.subscribe((r) => setResult(r)));
+  return result;
+}
+
+export const useConfig = () => createQuery(() => ({ queryKey: qk.config, queryFn: api.getConfig }));
+export const useServerState = () => createQuery(() => ({ queryKey: qk.state, queryFn: api.getState }));
+export const useIssues = () => createQuery(() => ({ queryKey: qk.issues, queryFn: api.getIssues }));
+export const useTodo = () => createQuery(() => ({ queryKey: qk.todo, queryFn: api.getTodo }));
+export const usePending = () => createQuery(() => ({ queryKey: qk.pending, queryFn: api.getPending }));
 
 export function useIssue(address: () => string | null) {
-  return useQuery(() => {
+  return createQuery(() => {
     const a = address();
     return {
       queryKey: qk.issue(a ?? ""),

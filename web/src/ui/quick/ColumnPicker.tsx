@@ -1,5 +1,7 @@
-// Pick a board column (`m` in board and list). Digits 1–9 pick, letters jump.
+// Pick a board column (`m` in board and list) by its name, mark as the hint. Digits 1–9 pick,
+// letters jump.
 import type { ColumnView } from "../../api/types";
+import { columnChoices } from "../../lib/views";
 import { Picker } from "./Picker";
 
 export function ColumnPicker(props: {
@@ -11,7 +13,7 @@ export function ColumnPicker(props: {
 }) {
   return (
     <Picker
-      items={props.columns.map((c) => ({ key: c.name, label: c.label ?? c.name, hint: `[${c.mark}]` }))}
+      items={columnChoices(props.columns)}
       open={props.open}
       current={props.current}
       digits

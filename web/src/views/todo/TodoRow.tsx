@@ -8,7 +8,7 @@ import { Show, createMemo, createSignal, onCleanup, onMount, type JSX } from "so
 import type { ConfigView, IssueSummary, TodoLineView } from "../../api/types";
 import type { QuickField } from "../../data/actions";
 import { isItem } from "../../lib/todo";
-import { remoteColorVar } from "../../lib/views";
+import { remoteColorVar, workspaceMarks } from "../../lib/views";
 import { dragData, readDrag, type DragData } from "../../shell/dnd";
 import { DueCell } from "../../ui/quick/DueCell";
 import { EstCell } from "../../ui/quick/EstCell";
@@ -95,8 +95,7 @@ export function TodoRow(props: {
 
   const marks = createMemo(() => {
     if (issue() && props.summary) {
-      const ws = props.config.workspaces.find((w) => w.name === props.summary?.workspace);
-      return (ws?.columns ?? []).map((c) => ({ mark: c.mark, label: c.label ?? c.name }));
+      return workspaceMarks(props.config, props.summary.workspace);
     }
     return Object.entries(props.config.marks).map(([m, cols]) => ({ mark: m, label: cols[0] ?? `[${m}]` }));
   });

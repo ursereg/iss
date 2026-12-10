@@ -126,6 +126,34 @@ export function scopeExists(scope: Scope, config: ConfigView): boolean {
   return scope.kind === "all" || scopeWorkspaces(scope, config).length > 0;
 }
 
+/** The workspace switch's choice (design 2.4): the setting if the config has it, else the first. */
+export function selectedWorkspace(config: ConfigView | undefined, setting: string | null | undefined): string | null {
+  const all = config?.workspaces ?? [];
+  return all.some((w) => w.name === setting) ? (setting as string) : (all[0]?.name ?? null);
+}
+
+/** A new project view (design 2.4): the selected workspace is its default scope; no workspace, all issues. */
+export function newProjectView(
+  config: ConfigView | undefined,
+  setting: string | null | undefined,
+  mode: "board" | "list",
+): Extract<View, { kind: "project" }> {
+  const ws = selectedWorkspace(config, setting);
+  const scope: Scope = ws === null ? { kind: "all" } : { kind: "workspace", ws };
+  return { kind: "project", scope, mode: ws === null ? "list" : mode, closed: "recent" };
+}
+
+/** Column picker entries: the column's name (as board and list show it), its mark as the hint. */
+export function columnChoices(columns: ColumnView[]): { key: string; label: string; hint: string }[] {
+  return columns.map((c) => ({ key: c.name, label: c.name, hint: `[${c.mark}]` }));
+}
+
+/** Mark menu entries of a workspace: each column's mark, labelled by the column's name. */
+export function workspaceMarks(config: ConfigView, workspace: string | undefined): { mark: string; label: string }[] {
+  const ws = config.workspaces.find((w) => w.name === workspace);
+  return (ws?.columns ?? []).map((c) => ({ mark: c.mark, label: c.name }));
+}
+
 /** Board columns of a scope, or null when it has none in common (design 2.5: List mode only). */
 export function boardColumns(scope: Scope, config: ConfigView): ColumnView[] | null {
   const ws = scopeWorkspaces(scope, config);

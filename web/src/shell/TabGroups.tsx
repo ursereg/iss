@@ -50,7 +50,11 @@ function GroupBody(props: { groupId: string; index: number; focused: boolean }) 
     <div ref={el} class="group-body">
       <Show when={activeId()} keyed>
         {(id) => {
-          const tab = () => layoutStore.layout().tabs[id];
+          // A memo: the view sees a new tab only when that tab changes. Read straight from the
+          // layout, every layout change (a group focused by the first click in it, a resize)
+          // re-ran the view's memos; the board rebuilt its rows from the fresh arrays, so the row
+          // under the pointer was replaced between pointerdown and click and the click was lost.
+          const tab = createMemo(() => layoutStore.layout().tabs[id]);
           const kind = createMemo(() => tab()?.view.kind);
           const component = createMemo(() => {
             const t = tab();

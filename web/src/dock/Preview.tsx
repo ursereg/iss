@@ -13,7 +13,7 @@ import { qk, useConfig, useIssue, useIssueMap, useTodo } from "../data/queries";
 import { focusedTab, openView } from "../lib/layout";
 import { excerpt, renderMarkdown } from "../lib/markdown";
 import { findLine, lineRef, type LineRef } from "../lib/todo";
-import { remoteColorVar } from "../lib/views";
+import { remoteColorVar, workspaceMarks } from "../lib/views";
 import { layoutStore } from "../state/layoutStore";
 import { cursor, cursorRef, setCursor } from "../state/selectionStore";
 import { DueCell } from "../ui/quick/DueCell";
@@ -68,12 +68,6 @@ export function Preview() {
 
 function Nothing() {
   return <div class="view-empty dim">Select an issue or task to preview it.</div>;
-}
-
-/** Marks of a workspace labelled by its column names. */
-function workspaceMarks(config: ConfigView, workspace: string) {
-  const ws = config.workspaces.find((w) => w.name === workspace);
-  return (ws?.columns ?? []).map((c) => ({ mark: c.mark, label: c.label ?? c.name }));
 }
 
 /** An issue: header, quick fields, description and comments. `full` is the issue tab's variant. */
