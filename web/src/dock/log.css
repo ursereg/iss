@@ -1,0 +1,119 @@
+/* Dock: Log. One row per entry; details indented under it; no cards. */
+
+.log-panel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.log-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  height: var(--row);
+  padding: 0 6px;
+  border-bottom: var(--line-w) solid var(--line);
+}
+
+.log-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.log-row {
+  cursor: pointer;
+}
+
+.log-time {
+  flex: none;
+  width: 84px;
+  font-variant-numeric: tabular-nums;
+}
+
+.log-origin {
+  flex: none;
+  width: 52px;
+}
+
+.log-kind {
+  flex: none;
+  width: 70px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.log-refs {
+  display: inline-flex;
+  flex: none;
+  gap: 4px;
+}
+
+.log-ref {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+}
+
+button.log-ref {
+  cursor: pointer;
+}
+
+button.log-ref:hover {
+  text-decoration: underline;
+}
+
+.log-summary {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.log-actions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+
+.log-entry.is-undone .log-summary {
+  color: var(--dim);
+}
+
+.log-details {
+  padding: 2px 6px 4px 142px;
+  border-bottom: var(--line-w) solid var(--line);
+}
+
+.log-change,
+.log-report {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+  min-height: var(--row);
+  line-height: var(--row);
+}
+
+.log-add,
+.log-diff-add {
+  color: var(--ok);
+}
+
+.log-del,
+.log-diff-del {
+  color: var(--warn);
+}
+
+.log-diff {
+  margin: 0 0 2px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: "IBM Plex Mono", monospace;
+}
+
+.log-more {
+  padding: 2px 6px;
+}
