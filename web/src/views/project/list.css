@@ -7,17 +7,6 @@
   min-height: 0;
 }
 
-.list-selbar {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  height: 20px;
-  padding: 0 6px;
-  background: var(--sel);
-  border-bottom: var(--line-w) solid var(--line);
-}
-
 .list-scroll {
   flex: 1;
   min-height: 0;

@@ -1,5 +1,5 @@
 // List mode of the project view (design 2.5): a virtualised table of the issues in scope with
-// sortable columns, checkboxes and the selection bar (bulk actions come with stage 4, design 2.7).
+// sortable columns, checkboxes and the bulk edit bar on the selection (design 2.7).
 // Rows are this table's own grid of the Task 11 quick cells, so every column lines up with its
 // header; edits go through the same actions as the board's IssueRow.
 import { useQueryClient } from "@tanstack/solid-query";
@@ -25,6 +25,7 @@ import { registerCommands } from "../../state/commands";
 import { layoutStore } from "../../state/layoutStore";
 import { anchor, cursor, selected, setAnchor, setCursor, setSelected } from "../../state/selectionStore";
 import { settings } from "../../state/settingsStore";
+import { BulkBar } from "../../ui/BulkBar";
 import { ColumnPicker } from "../../ui/quick/ColumnPicker";
 import { DueCell } from "../../ui/quick/DueCell";
 import { EstCell } from "../../ui/quick/EstCell";
@@ -264,6 +265,8 @@ export function ListMode(props: {
         due: field("due"),
         estimate: field("estimate"),
         tags: field("tags"),
+        // X: select all shown, or clear when all are (2.7 "select all filtered").
+        selectAll: () => setSelected(tabId(), allSelected() ? new Set() : all(order())),
         escape: () => {
           if (selCount() > 0) setSelected(tabId(), new Set());
           else {
@@ -305,12 +308,7 @@ export function ListMode(props: {
 
   return (
     <div class="list-mode" data-list-tab={tabId()}>
-      <Show when={selCount() > 0}>
-        <div class="list-selbar">
-          <span>{selCount()} selected</span>
-          <span class="dim">Bulk edit comes with the next stage.</span>
-        </div>
-      </Show>
+      <BulkBar tabId={tabId()} context="list" ids={selected(tabId())} onClear={() => setSelected(tabId(), new Set())} />
       <div class="list-scroll" ref={scrollRef}>
         <div class="list-head list-grid" role="row">
           <span class="list-check">

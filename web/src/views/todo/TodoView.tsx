@@ -35,6 +35,7 @@ import type { DragData } from "../../shell/dnd";
 import { registerCommands } from "../../state/commands";
 import { layoutStore } from "../../state/layoutStore";
 import { anchor, cursor, cursorRef, selected, setAnchor, setCursor, setSelected } from "../../state/selectionStore";
+import { BulkBar } from "../../ui/BulkBar";
 import { HeadingPicker } from "../../ui/quick/HeadingPicker";
 import { InlineEdit } from "../../ui/quick/InlineEdit";
 import { RepoPicker } from "../../ui/quick/RepoPicker";
@@ -456,6 +457,22 @@ export function TodoView(props: { tab: Tab; focused: boolean }) {
       if (localRepos().length === 0) return notify("no local repo to put the issue in", "error");
       openPicker("repo");
     }),
+    // X: select every shown issue and task line, or clear when they all are (2.7 "select all filtered").
+    selectAll: () => {
+      const ids = rows()
+        .filter((i) => isItem(lines()[i]))
+        .map(idOf);
+      const sel = selected(tabId());
+      const allIn = ids.length > 0 && ids.every((id) => sel.has(id));
+      setSelected(tabId(), allIn ? new Set() : new Set(ids));
+    },
+    escape: () => {
+      if (selected(tabId()).size > 0) setSelected(tabId(), new Set());
+      else {
+        const el = document.activeElement;
+        if (el instanceof HTMLElement && el !== document.body) el.blur();
+      }
+    },
     lineUp: () => reorder("up"),
     lineDown: () => reorder("down"),
   };
@@ -525,13 +542,11 @@ export function TodoView(props: { tab: Tab; focused: boolean }) {
     <div class="view todo-view" data-tab-view={tabId()}>
       <div class="view-head">
         <span class="view-title">TODO</span>
-        <Show when={selected(tabId()).size > 0}>
-          <span class="dim">{selected(tabId()).size} selected</span>
-        </Show>
         <span class="dim count">
           {itemCount()} {itemCount() === 1 ? "item" : "items"}
         </span>
       </div>
+      <BulkBar tabId={tabId()} context="todo" ids={selected(tabId())} onClear={() => setSelected(tabId(), new Set())} />
       <Show when={kept()}>
         {(k) => (
           <div class="row todo-kept" role="alert">

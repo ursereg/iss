@@ -1,0 +1,62 @@
+/* Bulk edit bar (design 2.7): one row of actions on the selection, the result line under it. */
+
+.bulk {
+  flex: none;
+  border-bottom: var(--line-w) solid var(--line);
+}
+
+.bulk-bar,
+.bulk-line {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: var(--row);
+  padding: 0 6px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.bulk-bar {
+  background: var(--sel);
+}
+
+.bulk-count {
+  margin-right: 4px;
+}
+
+.bulk-anchor {
+  display: inline-flex;
+  align-items: center;
+}
+
+.bulk-input {
+  width: 6.5em;
+  font: inherit;
+}
+
+.bulk-fill {
+  flex: 1;
+}
+
+.bulk-x {
+  padding: 0 5px;
+}
+
+.bulk-confirm {
+  color: var(--warn);
+}
+
+.bulk-summary {
+  margin-right: 4px;
+}
+
+.bulk-skipped {
+  margin: 0;
+  padding: 0 6px 2px 18px;
+  max-height: 8em;
+  overflow: auto;
+}
+
+.bulk-skipped li {
+  line-height: var(--row);
+}
