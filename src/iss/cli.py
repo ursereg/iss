@@ -65,7 +65,7 @@ def cmd_new(args):
 
 
 def cmd_delete(args):
-    ops.delete_issue(find_root(), args.address).report.show()
+    ops.delete_issue(find_root(), args.address, cwd=Path.cwd()).report.show()
 
 
 def cmd_boards(args):

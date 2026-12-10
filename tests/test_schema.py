@@ -53,3 +53,10 @@ def test_project_schema_allows_short_repo_form():
     schema = RepoSpec.model_json_schema()
     kinds = [s.get("type") for s in schema["anyOf"]]
     assert kinds == ["string", "object"] and schema["anyOf"][0]["pattern"] == "^[^:]+:.+$"
+
+
+def test_remote_schema_requires_url_unless_local():
+    remote = RootConfig.model_json_schema()["$defs"]["Remote"]
+    assert remote["if"] == {"properties": {"local": {"const": True}}, "required": ["local"]}
+    assert remote["else"] == {"required": ["url"]}
+    assert "unless `local: true`" in remote["properties"]["url"]["description"]

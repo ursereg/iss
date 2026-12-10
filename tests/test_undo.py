@@ -1,7 +1,9 @@
+import os
+
 import pytest
 from helpers import fm_edit, issue_file, run
 
-from iss import lock, oplog, ops
+from iss import lock, oplog, ops, remote_ops
 from iss.config import Root
 from iss.errors import Refused
 from iss.issuefile import read_local
@@ -405,3 +407,23 @@ def test_bulk_undo_delete_and_todo(local_env):
     undo(root, res.entry_id)
     assert {p: p.read_bytes() for p in files} == files
     assert todo.read_bytes() == before_todo
+
+
+def test_undo_refused_after_push_that_stopped_before_logging(env, monkeypatch):
+    root, _ = pulled(env)
+    res = ops.edit_issue(root, "a:group/api#1", {"title": "New"})
+    assert res.entry_id is not None
+
+    def stop(*a, **k):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(remote_ops, "_log", stop)
+    with pytest.raises(KeyboardInterrupt):
+        remote_ops.sync(root, push=True, remotes=["a"])
+    monkeypatch.undo()
+    assert lock.holder_info(root) is None
+    base = root / ".sync" / "base" / "work" / "example" / "api" / "1.json"
+    t = base.stat().st_mtime + 5  # the sync ran after the entry's second
+    os.utime(base, (t, t))
+    with pytest.raises(Refused, match="a:group/api#1: title is pushed already; no undo after a sync"):
+        undo(root, res.entry_id)

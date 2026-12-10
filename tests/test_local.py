@@ -8,6 +8,7 @@ from iss.config import Root
 from iss.errors import UserError
 from iss.issuefile import set_new_comment, split_file, update_frontmatter
 from iss.lists import all_items
+from iss.ops import ChangeSet
 
 MGMT = ("work", "mgmt", "mgmt")
 
@@ -255,3 +256,42 @@ def test_local_list_edits_apply(local_env):
     run("board")
     fm, _ = split_file(res.item.path.read_text())
     assert fm["column"] == "doing"
+
+
+MARKERS = "how to fix:\n<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> branch\n"
+
+
+def test_local_issue_with_markers_never_conflicts(local_env, capsys):
+    root, _, _ = local_env
+    run("new", "work/mgmt/mgmt", "Notes", "-b", MARKERS)
+    it = next(i for i in all_items(Root(root)).values() if i.rec["title"] == "Notes")
+    assert it.rec["description"].startswith("how to fix:") and not it.conflict
+    st = ops.status(root)
+    assert st.conflicts == []
+    capsys.readouterr()
+    run("status")
+    assert "conflict" not in capsys.readouterr().out
+    ops.edit_issue(root, "me:mgmt#1", {"priority": 2})
+    out = ops.bulk_edit(root, ["me:mgmt#1"], ChangeSet(fields={"priority": 3}))
+    assert all(p.ok for p in out.results)
+    run("board")
+    assert "⚠" not in (root / "work" / "BOARD.md").read_text()
+
+
+def test_number_skips_unreadable_files(local_env):
+    root, _, _ = local_env
+    d = mgmt_dir(root)
+    d.mkdir(parents=True)
+    (d / "1-a.md").write_text("---\niid: 1\ntitle: A\n---\n\nx\n")
+    (d / "2-b.md").write_text("---\niid: 2\ntitle: [unclosed\n---\n\nx\n")
+    (d / "5-notes.md").write_text("not front matter at all\n")
+    assert ops.new_issue(root, "work/mgmt/mgmt", "C").address == "me:mgmt#6"
+
+
+def test_delete_relative_path_from_cwd(local_env, monkeypatch):
+    root, _, _ = local_env
+    res = ops.new_issue(root, "work/mgmt/mgmt", "Task")
+    assert res.item is not None
+    monkeypatch.chdir(mgmt_dir(root))
+    run("delete", res.item.path.name)
+    assert not res.item.path.exists()

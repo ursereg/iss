@@ -76,8 +76,19 @@ class Inbox(ConfigModel):
 class Remote(ConfigModel):
     """A GitLab server, or a local remote (`local: true`) with no server."""
 
+    # editors: `url` is required unless `local: true` (the validator below checks it)
+    model_config = ConfigDict(
+        extra="forbid",
+        json_schema_extra={
+            "if": {"properties": {"local": {"const": True}}, "required": ["local"]},
+            "else": {"required": ["url"]},
+        },
+    )
+
     local: bool = Field(False, description="A remote with no server: issues live only in these files.")
-    url: str | None = Field(None, description="Base URL of the server, e.g. https://gitlab.example.com.")
+    url: str | None = Field(
+        None, description="Base URL of the server, e.g. https://gitlab.example.com. Required unless `local: true`."
+    )
     token_env: str | None = Field(None, description="Environment variable that holds the access token.")
     token_cmd: str | None = Field(
         None, description='Shell command that prints the access token, e.g. "pass show gitlab/work".'

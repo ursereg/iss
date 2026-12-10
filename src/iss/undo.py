@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -77,7 +78,17 @@ def _synced_since(root_dir: Path, entry: OpEntry) -> set[str]:
     return {a for e in later if e.kind in ("sync-push", "sync-pull") for a in e.addresses}
 
 
-def _plan_fields(root: Root, t: Target, synced: set[str]) -> _FieldUndo:
+def _base_written_after(root: Root, it: Item, time: str) -> bool:
+    """The issue's base snapshot was written in a later second than `time` (a sync that pushed
+    but stopped before logging)."""
+    iid = it.meta.get("iid")
+    if iid in (None, ""):
+        return False
+    p = root.base_dir(it.repo) / f"{iid}.json"
+    return p.exists() and int(p.stat().st_mtime) > int(datetime.fromisoformat(time).timestamp())
+
+
+def _plan_fields(root: Root, t: Target, synced: set[str], time: str) -> _FieldUndo:
     if t.comment_filed:
         raise Refused(f"{t.address}: a filed comment can't be taken back")
     it = _find(root, t)
@@ -85,9 +96,10 @@ def _plan_fields(root: Root, t: Target, synced: set[str]) -> _FieldUndo:
     if it.conflict:
         raise Refused(f"{address}: conflict open; resolve it first")
     plan = _FieldUndo(it)
-    # pushed: equal to the base snapshot, and a sync touched the issue after the operation (an edit
-    # that set a field back to its base value is not pushed until then)
-    synced_since = not it.repo.local and bool({t.address, address} & synced)
+    # pushed: equal to the base snapshot, and a sync touched the issue after the operation (logged,
+    # or seen by the snapshot's time); an edit that set a field back to its base value is not
+    # pushed until then
+    synced_since = not it.repo.local and (bool({t.address, address} & synced) or _base_written_after(root, it, time))
     unpushed = set(unpushed_fields(root, it)) if synced_since else None
     for f, ch in t.fields.items():
         if f == "new_comment":
@@ -165,7 +177,7 @@ def _plan(root: Root, entry: OpEntry) -> _Plan:
             elif entry.kind == "delete" or t.content is not None:
                 plan.restore.append((t, _plan_delete(root, t)))
             elif t.fields or t.comment_filed:
-                plan.fields.append(_plan_fields(root, t, synced))
+                plan.fields.append(_plan_fields(root, t, synced, entry.time))
         except Refused as e:
             reasons.append(str(e))
     if entry.todo_diff:

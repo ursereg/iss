@@ -6,6 +6,7 @@ operation's own write, `refresh_lists`, save state, the operation's log entry, u
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -26,6 +27,7 @@ from iss.textpatch import make_patch
 from iss.util import slug
 
 Origin = Literal["cli", "app"]
+NUMBERED = re.compile(r"^(\d+)-")
 
 
 @dataclass
@@ -42,10 +44,12 @@ def utc_now() -> str:
 
 def next_local_iid(root: Root, repo: Repo) -> int:
     """The number a new issue of the local repo gets: above every number its files use and never
-    one handed out before (kept in the repo's state, so a deleted issue's number isn't reused)."""
+    one handed out before (kept in the repo's state, so a deleted issue's number isn't reused).
+    The `<n>-` prefix of every file name counts too, so an unreadable file's number isn't taken."""
     by_iid, _, _ = load_locals(repo)
+    named = [int(m[1]) for p in repo.dir.iterdir() if (m := NUMBERED.match(p.name))] if repo.dir.is_dir() else []
     st = root.state.repos.setdefault(repo.key, RepoState())
-    n = max(max(by_iid, default=0) + 1, st.next_iid or 1)
+    n = max(max([*by_iid, *named], default=0) + 1, st.next_iid or 1)
     st.next_iid = n + 1
     return n
 
@@ -164,9 +168,10 @@ def session(
     workspaces: list[str] | None = None,
     before_external: Callable[[Root], None] | None = None,
 ) -> Generator[Session]:
-    """Run a writing operation in the shared order. On `Refused` the steps after the operation
-    still run (files may hold list edits applied before it) and the exception is re-raised; on
-    any other exception only the lock is released. `workspaces`: names checked before anything
+    """Run a writing operation in the shared order. On any exception the steps after the
+    operation still run (files may hold list edits applied before it; on `Refused` its entry is
+    logged if set, otherwise not) and the exception is re-raised, never masked by an error in
+    those steps. `workspaces`: names checked before anything
     is written (an unknown one raises `UserError` with nothing applied or logged).
     `before_external`: called with the fresh `Root` under the lock, before list edits are
     applied (e.g. a revision check); if it raises, nothing is applied or logged."""
@@ -189,7 +194,12 @@ def session(
             s.todo_before = _todo_text(root)
         try:
             yield s
-        except Refused:
-            _finish(root_dir, s, track_todo)
+        except BaseException as e:
+            if not isinstance(e, Refused):
+                s.entry = None  # the failed operation isn't logged
+            try:
+                _finish(root_dir, s, track_todo)
+            except Exception as err:  # the operation's error is the one to see
+                e.add_note(f"finishing after it also failed: {err!r}")
             raise
         _finish(root_dir, s, track_todo)

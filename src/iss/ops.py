@@ -33,6 +33,7 @@ from iss.layout import report_unmapped, unmapped_dirs, write_gitignore
 from iss.lists import (
     Item,
     all_items,
+    in_conflict,
     item_at,
     label_names,
     render_line,
@@ -40,7 +41,7 @@ from iss.lists import (
     tag_label,
     warn_unknown_tags,
 )
-from iss.merge import changed_fields, has_markers
+from iss.merge import changed_fields
 from iss.oplog import Target
 from iss.report import Report
 from iss.session import Origin, next_local_iid, session, utc_now
@@ -112,7 +113,7 @@ def status(
                     rec = L.rec
                     assert rec is not None  # load_locals keeps only files that parse
                     addr = repo_address(root, repo, iid)
-                    if L.conflict or has_markers(rec["description"]):
+                    if in_conflict(repo, L):
                         rep.add(repo.key, f"#{iid}: ⚠ conflict to resolve ({L.path.name})", "conflict", addr)
                         res.conflicts.append(addr)
                         continue
@@ -372,8 +373,8 @@ class EditResult(ItemResult):
     pass
 
 
-def _resolve_item(root: Root, address: str) -> Item:
-    r = root.resolve(address)
+def _resolve_item(root: Root, address: str, cwd: Path | None = None) -> Item:
+    r = root.resolve(address, cwd)
     if r.key is None:
         if r.candidates:
             raise Refused(f"{address}: {r.problem or 'fits several issues'} ({', '.join(r.candidates)})")
@@ -397,7 +398,8 @@ def edit_issue(
     wait: float | None = None,
 ) -> EditResult:
     """Change an issue's fields and/or its new comment (filed at once on a local repo). With
-    `revision`, refused if the file changed since the caller read it."""
+    `revision`, refused if the file changed since the caller read it, also by an edit typed on a
+    BOARD.md / TODO.md line (applied and logged as `external`; the operation's edit is not)."""
     rev_given = revision
 
     def check_revision(root: Root) -> None:
@@ -409,6 +411,8 @@ def edit_issue(
         root, rep = s.root, s.rep
         it = _resolve_item(root, address)
         addr = root.address_of(it)
+        if rev_given is not None and _file_revision(it.path) != rev_given:  # a list edit just applied
+            raise Refused(f"{address} changed outside the app; reload it")
         new = check_changes(root, it, change, label_names(root))
         target = write_changes(root, it, new)
         if new_comment is not None:
@@ -434,12 +438,15 @@ def edit_issue(
     return EditResult(rep, entry_id, item_at(root, it.path), addr, _file_revision(it.path))
 
 
-def delete_issue(root_dir: Path, address: str, *, origin: Origin = "cli", wait: float | None = None) -> OpResult:
+def delete_issue(
+    root_dir: Path, address: str, *, origin: Origin = "cli", wait: float | None = None, cwd: Path | None = None
+) -> OpResult:
     """Delete a local repo's issue or one not yet created in GitLab: its TODO.md lines, then its
-    file. GitLab issues are refused (close them instead)."""
+    file. GitLab issues are refused (close them instead). A relative file path is tried against
+    `cwd` first, then the root."""
     with session(root_dir, origin, "delete", wait=wait, track_todo=True) as s:
         root, rep = s.root, s.rep
-        it = _resolve_item(root, address)
+        it = _resolve_item(root, address, cwd)
         if not it.repo.local and it.meta.get("iid") not in (None, ""):
             raise Refused(f"{address} is a GitLab issue: close it instead (GitLab issues are never deleted)")
         addr = root.address_of(it)

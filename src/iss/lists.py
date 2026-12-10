@@ -9,7 +9,7 @@ from typing import Any
 
 from iss.address import repo_address
 from iss.config import Repo, Root, Workspace
-from iss.issuefile import load_locals, read_local, update_frontmatter
+from iss.issuefile import Local, load_locals, read_local, update_frontmatter
 from iss.merge import has_markers
 from iss.report import Report
 from iss.state import LineAttrs
@@ -82,13 +82,21 @@ class Item:
     conflict: bool
 
 
+def in_conflict(repo: Repo, L: Local) -> bool:
+    """A conflict to resolve: the `conflict:` key or conflict markers in the description. Never
+    for a local repo's issue (design 1.1: nothing is merged, so markers are just text)."""
+    if repo.local or L.rec is None:
+        return False
+    return bool(L.conflict) or has_markers(L.rec["description"])
+
+
 def collect(root: Root, ws: Workspace) -> dict[str, Item]:
     items = {}
     for repo in ws.repos:
         by_iid, new, _ = load_locals(repo)
         for L in [*by_iid.values(), *new]:
             k = root.key(L.path)
-            items[k] = Item(k, L.path, repo, L.rec, L.meta, bool(L.conflict) or has_markers(L.rec["description"]))
+            items[k] = Item(k, L.path, repo, L.rec, L.meta, in_conflict(repo, L))
     return items
 
 
@@ -106,8 +114,7 @@ def item_at(root: Root, path: Path) -> Item | None:
     L = read_local(path, repo.ws)
     if L.rec is None:
         return None
-    conflict = bool(L.conflict) or has_markers(L.rec["description"])
-    return Item(root.key(path), path, repo, dict(L.rec), dict(L.meta), conflict)
+    return Item(root.key(path), path, repo, dict(L.rec), dict(L.meta), in_conflict(repo, L))
 
 
 def all_items(root: Root) -> dict[str, Item]:

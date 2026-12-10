@@ -410,11 +410,13 @@ def test_revision_checked_under_lock_before_list_edits(env, monkeypatch):
 
     monkeypatch.setattr(ops, "_file_revision", spy)
     bump_priority_on_board(root)  # a list edit waiting; the file's bytes are as the caller saw them
-    res = ops.edit_issue(root, "a:group/api#1", {"title": "Mine"}, revision=rev)
+    with pytest.raises(Refused, match="changed outside the app"):  # the list edit changed the file
+        ops.edit_issue(root, "a:group/api#1", {"title": "Mine"}, revision=rev)
     assert held and held[0] is not None and "cli edit" in held[0]
+    assert "priority: 2" in f.read_text() and "title: Thing" in f.read_text()
+    assert [(e.origin, e.kind) for e in oplog.read(root)[:1]] == [("external", "edit")]
+    res = ops.edit_issue(root, "a:group/api#1", {"title": "Mine"}, revision=revision(f))
     assert res.item is not None and res.item.rec["title"] == "Mine" and res.item.rec["priority"] == 2
-    kinds = [(e.origin, e.kind) for e in oplog.read(root)[:2]]
-    assert kinds == [("cli", "edit"), ("external", "edit")]
     # stale revision: refused before the waiting list edit (priority 3) is applied, nothing logged
     board = root / "work" / "BOARD.md"
     board.write_text(board.read_text().replace(" !!", " !!!"))
@@ -642,3 +644,47 @@ def test_bulk_delete_skips_gitlab_issues(local_env):
     assert all(t.content for t in e.targets) and e.todo_diff
     with pytest.raises(Refused, match="can't be combined"):
         ops.bulk_edit(root, addrs, ops.ChangeSet(delete=True, todo_remove=True))
+
+
+def test_edit_refused_when_list_edit_changed_issue(env):
+    root, _ = pulled(env)
+    f = issue_file(root, "api", 1)
+    rev = revision(f)
+    board = root / "work" / "BOARD.md"
+    board.write_text(board.read_text().replace("Thing", "Typed in editor"))
+    with pytest.raises(Refused, match="changed outside the app; reload it"):
+        ops.edit_issue(root, "a:group/api#1", {"title": "From app"}, revision=rev, origin="app")
+    assert "title: Typed in editor" in f.read_text()
+    e = oplog.read(root)[0]
+    assert e.origin == "external" and e.targets[0].fields["title"]["new"] == "Typed in editor"
+    assert lock.holder_info(root) is None
+
+
+def test_other_exception_still_finishes_after_list_edits(env, monkeypatch):
+    root, _ = pulled(env)
+    bump_priority_on_board(root)
+    n = len(oplog.read(root))
+    key = "work/example/api/1-thing.md"
+    with pytest.raises(RuntimeError, match="boom"), session(root, "app", "edit") as s:
+        s.entry = oplog.new_entry("app", "edit")
+        raise RuntimeError("boom")
+    state = json.loads((root / ".sync" / "state.json").read_text())
+    assert state["rendered"][key]["priority"] == 2
+    after = oplog.read(root)
+    assert [e.origin for e in after[: len(after) - n]] == ["external"]
+    assert lock.holder_info(root) is None
+
+
+def test_finish_error_does_not_mask_original(env, monkeypatch):
+    root, _ = pulled(env)
+    bump_priority_on_board(root)
+
+    def broken(*a, **k):
+        raise OSError("disk full")
+
+    monkeypatch.setattr("iss.session.refresh_lists", broken)
+    with pytest.raises(RuntimeError, match="boom"), session(root, "app", "edit"):
+        raise RuntimeError("boom")
+    with pytest.raises(Refused, match="not today"), session(root, "app", "edit"):
+        raise Refused("not today")
+    assert lock.holder_info(root) is None
