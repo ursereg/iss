@@ -1,19 +1,484 @@
-// List mode of the project view (Task 14 fills this in).
-import { For } from "solid-js";
-import type { IssueSummary } from "../../api/types";
-import type { Tab } from "../../lib/layout";
+// List mode of the project view (design 2.5): a virtualised table of the issues in scope with
+// sortable columns, checkboxes and the selection bar (bulk actions come with stage 4, design 2.7).
+// Rows are this table's own grid of the Task 11 quick cells, so every column lines up with its
+// header; edits go through the same actions as the board's IssueRow.
+import { useQueryClient } from "@tanstack/solid-query";
+import {
+  createSolidTable,
+  getCoreRowModel,
+  getSortedRowModel,
+  type ColumnDef,
+  type SortingState,
+} from "@tanstack/solid-table";
+import { createVirtualizer } from "@tanstack/solid-virtual";
+import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount } from "solid-js";
+import type { ColumnView, ConfigView, IssueSummary } from "../../api/types";
+import { applyIssueCloseToggle, applyIssueField, sendToTodo, todoHeadingFor, type QuickField } from "../../data/actions";
+import { editIssue } from "../../data/mutations";
+import { notify } from "../../data/notices";
+import { useConfig, useTodo } from "../../data/queries";
+import { openView, setSort, type Tab } from "../../lib/layout";
+import { all, range, toggle } from "../../lib/selection";
+import { headings } from "../../lib/todo";
+import { remoteColorVar } from "../../lib/views";
+import { registerCommands } from "../../state/commands";
+import { layoutStore } from "../../state/layoutStore";
+import { anchor, cursor, selected, setAnchor, setCursor, setSelected } from "../../state/selectionStore";
+import { settings } from "../../state/settingsStore";
+import { ColumnPicker } from "../../ui/quick/ColumnPicker";
+import { DueCell } from "../../ui/quick/DueCell";
+import { EstCell } from "../../ui/quick/EstCell";
+import { HeadingPicker } from "../../ui/quick/HeadingPicker";
+import { InlineEdit } from "../../ui/quick/InlineEdit";
+import { MarkCell } from "../../ui/quick/MarkCell";
+import { PriorityCell } from "../../ui/quick/PriorityCell";
+import { TagsCell } from "../../ui/quick/TagsCell";
+import "./list.css";
+
+type Editing = { address: string; field: QuickField | "column" | "heading" };
+
+const OVERSCAN = 10;
+
+/** Board column index of the issue in its own workspace (unknown columns last). */
+function columnIndex(s: IssueSummary, config: ConfigView | undefined): number {
+  const ws = config?.workspaces.find((w) => w.name === s.workspace);
+  const i = ws ? ws.columns.findIndex((c) => c.name === s.column) : -1;
+  return i < 0 ? Number.MAX_SAFE_INTEGER : i;
+}
+
+/** The default order: board column, then priority (high first), then repo and number. */
+function defaultOrder(issues: IssueSummary[], config: ConfigView | undefined): IssueSummary[] {
+  const idx = new Map(issues.map((s) => [s.address, columnIndex(s, config)]));
+  return issues.slice().sort(
+    (a, b) =>
+      idx.get(a.address)! - idx.get(b.address)! ||
+      b.priority - a.priority ||
+      a.key.localeCompare(b.key) ||
+      (a.iid ?? 0) - (b.iid ?? 0) ||
+      a.address.localeCompare(b.address),
+  );
+}
+
+const orNone = <T,>(v: T | null): T | undefined => (v === null ? undefined : v);
+
+interface Col {
+  id: string;
+  label: string;
+  title: string;
+}
+
+// Header labels; widths are the grid template in list.css (same order, after the checkbox).
+const COLS: Col[] = [
+  { id: "ref", label: "ref", title: "Repo and number" },
+  { id: "title", label: "title", title: "Title" },
+  { id: "tags", label: "tags", title: "Tags" },
+  { id: "column", label: "column", title: "Board column (board order)" },
+  { id: "priority", label: "pri", title: "Priority" },
+  { id: "due", label: "due", title: "Due date" },
+  { id: "estimate", label: "est", title: "Estimate" },
+  { id: "updated", label: "updated", title: "Last updated" },
+  { id: "todo", label: "on TODO", title: "Heading on the TODO" },
+];
 
 export function ListMode(props: { tab: Tab; focused: boolean; issues: IssueSummary[] }) {
+  const qc = useQueryClient();
+  const config = useConfig();
+  const todo = useTodo();
+  const tabId = () => props.tab.id;
+  const cfg = () => config.data;
+
+  const columnDefs: ColumnDef<IssueSummary, unknown>[] = [
+    { id: "ref", accessorFn: (s) => `${s.key}#${String(s.iid ?? 0).padStart(9, "0")}`, sortingFn: "alphanumeric" },
+    { id: "title", accessorFn: (s) => s.title.toLowerCase(), sortingFn: "text" },
+    { id: "tags", accessorFn: (s) => orNone(s.tags.length ? s.tags.join(" ") : null), sortUndefined: "last" },
+    { id: "column", accessorFn: (s) => columnIndex(s, cfg()), sortingFn: "basic" },
+    { id: "priority", accessorFn: (s) => s.priority, sortingFn: "basic" },
+    { id: "due", accessorFn: (s) => orNone(s.due), sortingFn: "basic", sortUndefined: "last" },
+    { id: "estimate", accessorFn: (s) => (s.estimate > 0 ? s.estimate : undefined), sortingFn: "basic", sortUndefined: "last" },
+    { id: "updated", accessorFn: (s) => orNone(s.updated), sortingFn: "basic", sortUndefined: "last" },
+    { id: "todo", accessorFn: (s) => orNone(s.todo_heading ?? (s.on_todo ? "" : null)), sortingFn: "basic", sortUndefined: "last" },
+  ];
+
+  const sorting = createMemo<SortingState>(() => {
+    const s = props.tab.sort;
+    return s && COLS.some((c) => c.id === s.id) ? [{ id: s.id, desc: s.desc }] : [];
+  });
+
+  const data = createMemo(() => defaultOrder(props.issues, cfg()));
+
+  const table = createSolidTable<IssueSummary>({
+    get data() {
+      return data();
+    },
+    columns: columnDefs,
+    state: {
+      get sorting() {
+        return sorting();
+      },
+    },
+    getRowId: (s) => s.address,
+    getCoreRowModel: getCoreRowModel(),
+    getSortedRowModel: getSortedRowModel(),
+    enableMultiSort: false,
+  });
+
+  const rows = createMemo(() => {
+    sorting();
+    return table.getRowModel().rows.map((r) => r.original);
+  });
+  const order = createMemo(() => rows().map((s) => s.address));
+  const indexOf = createMemo(() => new Map(order().map((a, i) => [a, i])));
+
+  // Header click: ascending → descending → none (back to the default order).
+  const cycleSort = (id: string) => {
+    const cur = props.tab.sort;
+    const next = cur?.id !== id ? { id, desc: false } : cur.desc ? null : { id, desc: true };
+    layoutStore.update((l) => setSort(l, tabId(), next));
+  };
+
+  // Selection never holds an issue the list doesn't show (filter, scope, closed toggle).
+  createEffect(
+    on(indexOf, (idx) => {
+      const sel = selected(tabId());
+      if ([...sel].some((a) => !idx.has(a))) setSelected(tabId(), new Set([...sel].filter((a) => idx.has(a))));
+    }),
+  );
+  const selCount = () => selected(tabId()).size;
+  const allSelected = () => order().length > 0 && selCount() === order().length;
+
+  let scrollRef: HTMLDivElement | undefined;
+  // Handed to the virtualizer only once mounted: while the ref runs the element still belongs to
+  // the template's document (no window), and the virtualizer would keep that.
+  const [scrollEl, setScrollEl] = createSignal<HTMLDivElement | null>(null);
+  onMount(() => setScrollEl(scrollRef ?? null));
+  const rowPx = () => settings().density;
+  const virtualizer = createVirtualizer<HTMLDivElement, HTMLDivElement>({
+    get count() {
+      return rows().length;
+    },
+    get getScrollElement() {
+      const el = scrollEl();
+      return () => el;
+    },
+    get estimateSize() {
+      const px = rowPx();
+      return () => px;
+    },
+    // The sticky header sits above the rows inside the scroll box.
+    get scrollMargin() {
+      return rowPx();
+    },
+    get scrollPaddingStart() {
+      return rowPx();
+    },
+    overscan: OVERSCAN,
+    getItemKey: (i) => order()[i] ?? i,
+  });
+  createEffect(on(rowPx, () => virtualizer.measure(), { defer: true }));
+
+  const current = (): IssueSummary | null => {
+    const c = cursor(tabId());
+    const i = c === null ? undefined : indexOf().get(c);
+    return i === undefined ? null : rows()[i];
+  };
+
+  const moveCursor = (i: number) => {
+    const s = rows()[i];
+    if (!s) return;
+    setCursor(tabId(), s.address);
+    setAnchor(tabId(), s.address);
+    virtualizer.scrollToIndex(i, { align: "auto" });
+  };
+
+  const step = (d: number) => {
+    const n = rows().length;
+    if (n === 0) return;
+    const c = cursor(tabId());
+    const i = c === null ? undefined : indexOf().get(c);
+    moveCursor(i === undefined ? 0 : Math.max(0, Math.min(n - 1, i + d)));
+  };
+
+  const [editing, setEditing] = createSignal<Editing | null>(null);
+  const editOf = (s: IssueSummary) => {
+    const e = editing();
+    return e && e.address === s.address ? e.field : null;
+  };
+  const endEdit = () => setEditing(null);
+
+  const withCurrent = (fn: (s: IssueSummary) => void) => () => {
+    const s = current();
+    if (s) fn(s);
+  };
+  const field = (f: Editing["field"]) => withCurrent((s) => setEditing({ address: s.address, field: f }));
+  const prio = (p: number) => withCurrent((s) => cfg() && void applyIssueField(qc, s, "priority", p, cfg()!));
+
+  const send = async (s: IssueSummary, heading: string | null) => {
+    const t = todo.data;
+    if (!t) return notify("the TODO hasn't loaded yet", "error");
+    if ((await sendToTodo(qc, s, heading, t)) === "ask") setEditing({ address: s.address, field: "heading" });
+  };
+  const askHeading = (s: IssueSummary) => {
+    const t = todo.data;
+    if (!t) return notify("the TODO hasn't loaded yet", "error");
+    if (s.on_todo) return void sendToTodo(qc, s, null, t); // says where it already is
+    if (headings(t.lines).length === 0) return void send(s, null);
+    setEditing({ address: s.address, field: "heading" });
+  };
+
+  const moveToColumn = (s: IssueSummary, column: string) => {
+    endEdit();
+    if (column !== s.column)
+      void editIssue(qc, { address: s.address, revision: s.revision, changes: { column }, add_tags: [], remove_tags: [] });
+  };
+
+  const toggleOne = (s: IssueSummary) => {
+    setSelected(tabId(), toggle(selected(tabId()), s.address));
+    setAnchor(tabId(), s.address);
+  };
+
+  onMount(() => {
+    onCleanup(
+      registerCommands(tabId(), {
+        down: () => step(1),
+        up: () => step(-1),
+        select: withCurrent(toggleOne),
+        open: withCurrent((s) => layoutStore.update((l) => openView(l, { kind: "issue", address: s.address }))),
+        move: field("column"),
+        todo: withCurrent((s) => {
+          const t = todo.data;
+          void send(s, t ? todoHeadingFor(t) : null);
+        }),
+        todoPick: withCurrent(askHeading),
+        editTitle: field("title"),
+        close: withCurrent((s) => void applyIssueCloseToggle(qc, s)),
+        prio0: prio(0),
+        prio1: prio(1),
+        prio2: prio(2),
+        prio3: prio(3),
+        due: field("due"),
+        estimate: field("estimate"),
+        tags: field("tags"),
+        escape: () => {
+          if (selCount() > 0) setSelected(tabId(), new Set());
+          else {
+            const el = document.activeElement;
+            if (el instanceof HTMLElement && el !== document.body) el.blur();
+          }
+        },
+      }),
+    );
+  });
+
+  const onRowClick = (s: IssueSummary, e: MouseEvent) => {
+    const id = tabId();
+    if (e.shiftKey) {
+      setSelected(id, range(selected(id), order(), anchor(id), s.address));
+      setCursor(id, s.address);
+    } else if (e.ctrlKey || e.metaKey) {
+      toggleOne(s);
+      setCursor(id, s.address);
+    } else {
+      setCursor(id, s.address);
+      setAnchor(id, s.address);
+    }
+  };
+
+  const onCheck = (s: IssueSummary, e: MouseEvent) => {
+    e.stopPropagation();
+    const id = tabId();
+    if (e.shiftKey) setSelected(id, range(selected(id), order(), anchor(id), s.address));
+    else setSelected(id, toggle(selected(id), s.address));
+    setAnchor(id, s.address);
+    setCursor(id, s.address);
+  };
+
+  const sortMark = (id: string) => {
+    const s = props.tab.sort;
+    return s?.id === id ? (s.desc ? " ▾" : " ▴") : "";
+  };
+
   return (
-    <div class="view-empty">
-      <For each={props.issues}>
-        {(s) => (
-          <div class="row">
-            <span class="ref">{s.short_ref}</span>
-            <span>{s.title}</span>
-          </div>
-        )}
-      </For>
+    <div class="list-mode" data-list-tab={tabId()}>
+      <Show when={selCount() > 0}>
+        <div class="list-selbar">
+          <span>{selCount()} selected</span>
+          <span class="dim">Bulk edit comes with the next stage.</span>
+        </div>
+      </Show>
+      <div class="list-scroll" ref={scrollRef}>
+        <div class="list-head list-grid" role="row">
+          <span class="list-check">
+            <input
+              type="checkbox"
+              title="Select all shown"
+              checked={allSelected()}
+              ref={(el) => createEffect(() => (el.indeterminate = selCount() > 0 && !allSelected()))}
+              onClick={() => setSelected(tabId(), allSelected() ? new Set() : all(order()))}
+            />
+          </span>
+          <For each={COLS}>
+            {(c) => (
+              <span
+                class="list-th"
+                role="columnheader"
+                title={c.title}
+                aria-sort={props.tab.sort?.id === c.id ? (props.tab.sort.desc ? "descending" : "ascending") : "none"}
+                data-col={c.id}
+                onClick={() => cycleSort(c.id)}
+              >
+                {c.label}
+                {sortMark(c.id)}
+              </span>
+            )}
+          </For>
+        </div>
+        <div class="list-body" style={{ height: `${virtualizer.getTotalSize()}px` }}>
+          <For each={virtualizer.getVirtualItems()}>
+            {(item) => (
+              <Show when={rows()[item.index]}>
+                {(s) => (
+                  <Show when={cfg()}>
+                    {(conf) => (
+                      <ListRow
+                        s={s()}
+                        config={conf()}
+                        top={item.start - virtualizer.options.scrollMargin}
+                        cursor={cursor(tabId()) === s().address}
+                        selected={selected(tabId()).has(s().address)}
+                        edit={editOf(s())}
+                        headings={todo.data ? headings(todo.data.lines) : []}
+                        onEditEnd={endEdit}
+                        onClick={(e) => onRowClick(s(), e)}
+                        onCheck={(e) => onCheck(s(), e)}
+                        onColumn={(c) => moveToColumn(s(), c)}
+                        onHeading={(h) => {
+                          endEdit();
+                          void send(s(), h);
+                        }}
+                      />
+                    )}
+                  </Show>
+                )}
+              </Show>
+            )}
+          </For>
+        </div>
+        <Show when={rows().length === 0}>
+          <div class="view-empty dim">No issues.</div>
+        </Show>
+      </div>
+    </div>
+  );
+}
+
+function ListRow(props: {
+  s: IssueSummary;
+  config: ConfigView;
+  top: number;
+  cursor: boolean;
+  selected: boolean;
+  edit: Editing["field"] | null;
+  headings: string[];
+  onEditEnd(): void;
+  onClick(e: MouseEvent): void;
+  onCheck(e: MouseEvent): void;
+  onColumn(c: string): void;
+  onHeading(h: string): void;
+}) {
+  const qc = useQueryClient();
+  const [titleEdit, setTitleEdit] = createSignal(false);
+  const columns = createMemo<ColumnView[]>(
+    () => props.config.workspaces.find((w) => w.name === props.s.workspace)?.columns ?? [],
+  );
+  // A column's `label` is its GitLab label; the list shows the column's name.
+  const marks = createMemo(() => columns().map((c) => ({ mark: c.mark, label: c.name })));
+  const apply = (f: QuickField, v: string | number) => void applyIssueField(qc, props.s, f, v, props.config);
+  const opened = (f: Editing["field"]) => props.edit === f;
+  const end = () => props.onEditEnd();
+
+  return (
+    <div
+      class="row list-row list-grid"
+      classList={{ cursor: props.cursor, selected: props.selected }}
+      style={{ transform: `translateY(${props.top}px)` }}
+      data-address={props.s.address}
+      onClick={(e) => props.onClick(e)}
+    >
+      <span class="list-check">
+        <input type="checkbox" checked={props.selected} onClick={(e) => props.onCheck(e)} title="Select (x)" />
+      </span>
+      <span class="ref" style={{ "--ref-color": remoteColorVar(props.s.remote, props.config) }}>
+        {props.s.short_ref}
+      </span>
+      <span class="list-title">
+        <InlineEdit
+          value={props.s.title}
+          editing={titleEdit() || opened("title")}
+          grow
+          class="issue-title"
+          textClass={props.s.closed ? "struck" : ""}
+          onStart={(e) => {
+            if (props.cursor && !e.shiftKey && !e.ctrlKey && !e.metaKey) setTitleEdit(true);
+          }}
+          onCommit={(v) => {
+            setTitleEdit(false);
+            end();
+            apply("title", v);
+          }}
+          onCancel={() => {
+            setTitleEdit(false);
+            end();
+          }}
+        />
+        <Show when={props.s.bubble}>
+          <span class="bubble" title="new comment">
+            ◆
+          </span>
+        </Show>
+        <Show when={props.s.unpushed.length > 0}>
+          <span class="prio" title={`not pushed: ${props.s.unpushed.join(", ")}`}>
+            ·
+          </span>
+        </Show>
+        <Show when={props.s.conflict}>
+          <span style={{ color: "var(--special)" }} title="conflict">
+            !
+          </span>
+        </Show>
+      </span>
+      <span class="list-clip">
+        <TagsCell tags={props.s.tags} open={opened("tags")} onClose={end} onCommit={(v) => apply("tags", v)} />
+      </span>
+      <span class="list-clip list-column">
+        <MarkCell mark={props.s.mark} marks={marks()} onPick={(m) => apply("mark", m)} />
+        <span class="dim">{props.s.column}</span>
+        <ColumnPicker
+          columns={columns()}
+          current={props.s.column}
+          open={opened("column")}
+          onPick={props.onColumn}
+          onClose={end}
+        />
+      </span>
+      <span>
+        <PriorityCell value={props.s.priority} open={opened("priority")} onClose={end} onPick={(p) => apply("priority", p)} />
+      </span>
+      <span class="list-clip">
+        <DueCell value={props.s.due} open={opened("due")} onClose={end} onCommit={(v) => apply("due", v)} />
+      </span>
+      <span class="list-clip">
+        <EstCell value={props.s.estimate_text} open={opened("estimate")} onClose={end} onCommit={(v) => apply("estimate", v)} />
+      </span>
+      <span class="dim list-clip" title={props.s.updated ?? ""}>
+        {props.s.updated ? props.s.updated.slice(0, 10) : ""}
+      </span>
+      <span class="dim list-clip" title={props.s.todo_heading ?? ""}>
+        <Show when={props.s.on_todo}>
+          <span class="dot-todo" />
+        </Show>
+        {props.s.todo_heading ?? ""}
+        <HeadingPicker headings={props.headings} open={opened("heading")} onPick={props.onHeading} onClose={end} />
+      </span>
     </div>
   );
 }
