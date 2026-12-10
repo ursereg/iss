@@ -190,3 +190,34 @@ Notes from the build:
 Existing tests changed: none. `tests/test_undo.py` gained `undo_status` in its import line and new
 tests; `tests/test_issuefile.py` gained new tests. `tests/test_conflicts.py`,
 `tests/test_cli_serve.py` and `tests/server/` are new.
+
+Stage 2 review (fresh reviewer against the design; nine findings, all fixed in `f803c27` and
+`1df0d2c`):
+
+- **Writes queue in order.** One in-process FIFO write queue with a single writer thread; write
+  routes are async and await their job (shielded, so a client that disconnects doesn't drop a
+  queued write). Before, writes waiting behind a sync retried the lock in random order and filled
+  FastAPI's thread pool until reads and the event stream hung.
+- **Rescans are cheap.** A `.sync/state.json` change refreshes state only (Root rebuilt only when
+  group listings or inbox finds change); each changed file is parsed once; the pending-edits dry
+  run is skipped unless a list line differs from what was rendered, a local new-*/new-comment file
+  changed, or the last run found something.
+- **Edit latency** (stage 1 operation; front-matter YAML parse cached by text, fewer path
+  resolves; output files identical): 300 issues ~0.96 s → 0.16 s warm; 1500 issues ~5.3 s →
+  0.9 s warm. Left: caching resolved file paths (would go stale if a folder symlink changed while
+  the server runs).
+- **Remote states** reset only for remotes whose `iss.yaml` entry changed.
+- **Token redaction** in `/api/config/files` works on the YAML parser's positions; an unparsable
+  file has every `token` line and its continuation replaced by a comment.
+- **Renames** (sync numbering a new issue, or an operation numbering a hand-made local file) are
+  published as a `renamed` event and in the write's response, so an editor tab can follow.
+- **Go-to:** `GET /api/resolve?q=` returns `{address}` or `{candidates}`; ambiguous addresses
+  elsewhere give 409 with `candidates`.
+- **Bulk with plain TODO tasks:** `bulk_edit` takes `todo_lines` + `todo_revision` (strike,
+  unstrike, priority, due, estimate, tags, remove from TODO); still one log entry, one
+  all-or-none undo (design 2.7).
+- **Cross-site guard:** any `/api` request with `Sec-Fetch-Site` other than `same-origin`/`none`
+  gets 403; `/api/labels` and `/api/boards` (they call GitLab) also need header `X-Iss: 1`, which
+  the frontend sends. The server tests' client sends it too (`tests/server/conftest.py`).
+- Left as found: Starlette's TestClient warns that `httpx` should become `httpx2`
+  (third-party deprecation, no effect on behaviour).
