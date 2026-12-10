@@ -35,10 +35,10 @@ END = "# <<< iss"
 
 
 def ignore_lines(root: Root) -> list[str]:
-    """What `iss pull` rebuilds: issue folders, INDEX.md, .schema/, .sync/base/. Folders no repo maps
-    to any more stay listed, so their issues don't enter git. Not catch-all folders: their issues
-    aren't always fetched again."""
-    lines = {"/.schema/", "/.sync/base/"}
+    """What `iss pull` rebuilds: issue folders, INDEX.md, .schema/, .sync/base/; and the operation
+    log. Folders no repo maps to any more stay listed, so their issues don't enter git. Not catch-all
+    folders: their issues aren't always fetched again."""
+    lines = {"/.schema/", "/.sync/base/", "/.sync/oplog.jsonl"}
     for ws in root.workspaces.values():
         for p in ws.projects:
             if (ws.dir / p / "project.yaml").exists():
