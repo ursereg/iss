@@ -9,6 +9,7 @@ import { parseFilter } from "../lib/filter";
 import { focusedTab, setFilter } from "../lib/layout";
 import { toggledTheme, type Density, type ThemeSetting } from "../lib/settings";
 import { selectedWorkspace } from "../lib/views";
+import { showDock } from "../state/dockFocus";
 import { layoutStore } from "../state/layoutStore";
 import { osDark, setSettings, settings, shownTheme } from "../state/settingsStore";
 import { GoTo } from "./GoTo";
@@ -85,9 +86,10 @@ export function TopBar() {
   const pending = () => state.data?.pending ?? 0;
   const sync = () => state.data?.sync;
   const running = () => sync()?.running ?? false;
+  // The full progress lives in Dock: Sync; this is a link to it (stage 4 Decision 15).
   const progress = () => {
     const p = sync()?.progress;
-    return p ? `sync: ${p.phase} ${p.done}/${p.total}` : "sync: starting";
+    return p ? `syncing ${p.done}/${p.total}` : "syncing";
   };
 
   return (
@@ -148,7 +150,13 @@ export function TopBar() {
         </span>
       </Show>
       <Show when={running()}>
-        <span class="dim sync-progress">{progress()}</span>
+        <button
+          class="ctl dim sync-progress"
+          title={sync()?.progress ? `${sync()?.progress?.phase}: show in Dock: Sync` : "Show in Dock: Sync"}
+          onClick={() => showDock("sync")}
+        >
+          {progress()}
+        </button>
       </Show>
       <button
         class="ctl"

@@ -1,0 +1,114 @@
+/* Dock: Sync. One dense form row, progress, the last report as rows. */
+
+.sync-panel {
+  height: 100%;
+  overflow: auto;
+}
+
+.sy-form {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: var(--row);
+  padding: 0 6px;
+  border-bottom: var(--line-w) solid var(--line);
+  white-space: nowrap;
+}
+
+.sy-form label {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.sy-form input[type="checkbox"] {
+  margin: 0;
+}
+
+.sy-progress {
+  padding: 0 6px;
+}
+
+.sy-progress-text,
+.sy-head,
+.sy-entry,
+.sy-where,
+.sy-none,
+.sy-empty {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: var(--row);
+  padding: 0 6px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.sy-progress-text {
+  padding: 0;
+}
+
+.sy-bar {
+  height: 2px;
+  background: var(--line);
+}
+
+.sy-bar-fill {
+  height: 100%;
+  background: var(--accent);
+}
+
+.sy-head {
+  border-bottom: var(--line-w) solid var(--line);
+}
+
+.sy-badge {
+  padding: 0 4px;
+  border: var(--line-w) solid var(--warn);
+  border-radius: var(--radius);
+  color: var(--warn);
+  font-size: var(--fs-status);
+  line-height: 14px;
+}
+
+.sy-ok {
+  color: var(--ok);
+}
+
+.sy-error {
+  color: var(--warn);
+}
+
+.sy-where {
+  color: var(--dim);
+}
+
+.sy-entry {
+  padding-left: 18px;
+}
+
+.sy-entry.conflict {
+  color: var(--special);
+}
+
+.sy-entry.warn {
+  color: var(--warn);
+}
+
+.sy-msg {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sy-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.sy-link:hover {
+  text-decoration: underline;
+}
