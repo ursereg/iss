@@ -37,6 +37,54 @@ export type TodoEditTaskRequest = S["TodoEditTaskRequest"];
 export type TodoToIssueRequest = S["TodoToIssueRequest"];
 export type SyncStartRequest = S["SyncStartRequest"];
 
+// stage 4
+export type NewRequest = S["NewRequest"];
+export type AddressRequest = S["AddressRequest"];
+export type BulkRequest = S["BulkRequest"];
+export type ChangeSetModel = S["ChangeSetModel"];
+export type BulkResponse = S["BulkResponse"];
+export type PartResultView = S["PartResultView"];
+export type LogPage = S["LogPage"];
+export type LogEntryView = S["LogEntryView"];
+export type UndoRequest = S["UndoRequest"];
+export type ConflictView = S["ConflictView"];
+export type ConflictFieldView = S["ConflictFieldView"];
+export type ResolveRequest = S["ResolveRequest"];
+export type SearchResponse = S["SearchResponse"];
+export type SearchHit = S["SearchHit"];
+export type LabelsView = S["LabelsView"];
+export type RepoLabelsView = S["RepoLabelsView"];
+export type CreateGroupRequest = S["CreateGroupRequest"];
+export type ConfigFile = S["ConfigFile"];
+export type SyncOutcomeView = S["SyncOutcomeView"];
+export type SyncProgressView = S["SyncProgressView"];
+
+// The API types these as `dict`; shapes from iss.oplog (Target, Entry.as_dict) and textpatch.
+export type LogFilter = "all" | "unpushed" | "sync" | "issue";
+export interface Hunk {
+  start: number;
+  old: string[];
+  new: string[];
+}
+export type FieldChange = { old: unknown; new: unknown } | { diff: Hunk[]; old_hash: string; new_hash: string };
+/** One entry of `LogEntryView.targets` (iss.oplog.Target). */
+export interface LogTarget {
+  address: string;
+  key: string;
+  repo: string;
+  fields: Record<string, FieldChange>;
+  content?: string | null;
+  revision?: string | null;
+  comment_filed?: boolean;
+}
+/** One entry of `LogEntryView.report` (Entry.as_dict). */
+export interface ReportDict {
+  where: string;
+  msg: string;
+  kind: string;
+  address: string | null;
+}
+
 // Server-sent events (src/iss/server/events.py, published from context.py and jobs.py).
 export type EventType = "hello" | "issues" | "lists" | "config" | "log" | "sync" | "remotes" | "renamed";
 

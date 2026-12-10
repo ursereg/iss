@@ -5,7 +5,13 @@ import type { QueryClient } from "@tanstack/query-core";
 import * as api from "../api/client";
 import { ApiError } from "../api/client";
 import type {
+  BulkRequest,
+  BulkResponse,
   EditRequest,
+  LabelsView,
+  NewRequest,
+  ResolveRequest,
+  SyncStartRequest,
   IssueList,
   IssueResponse,
   OpResponse,
@@ -91,24 +97,27 @@ export const todoTaskToIssue = todoWrite<TodoToIssueRequest>(api.todoTaskToIssue
 
 // --- issue writes ------------------------------------------------------------------------------
 
+/** Sets the list and the full issue from an issue response (renamed addresses dropped first). */
+function setIssueCaches(qc: QueryClient, res: IssueResponse): void {
+  const old = Object.keys(res.renamed ?? {});
+  if (old.length > 0)
+    qc.setQueryData<IssueList>(qk.issues, (l) =>
+      l ? { ...l, issues: l.issues.filter((s) => !old.includes(s.address)) } : l,
+    );
+  if (res.issue) {
+    const issue = res.issue;
+    qc.setQueryData<IssueList>(qk.issues, (l) => (l ? upsertIssue(l, issue) : l));
+    qc.setQueryData(qk.issue(res.address), issue);
+  } else {
+    void qc.invalidateQueries({ queryKey: qk.issues });
+    void qc.invalidateQueries({ queryKey: qk.issue(res.address), exact: true });
+  }
+}
+
 export function editIssue(qc: QueryClient, req: EditRequest): Promise<Result<IssueResponse>> {
   return run(
     () => api.editIssue(req),
-    (res) => {
-      const old = Object.keys(res.renamed ?? {});
-      if (old.length > 0)
-        qc.setQueryData<IssueList>(qk.issues, (l) =>
-          l ? { ...l, issues: l.issues.filter((s) => !old.includes(s.address)) } : l,
-        );
-      if (res.issue) {
-        const issue = res.issue;
-        qc.setQueryData<IssueList>(qk.issues, (l) => (l ? upsertIssue(l, issue) : l));
-        qc.setQueryData(qk.issue(res.address), issue);
-      } else {
-        void qc.invalidateQueries({ queryKey: qk.issues });
-        void qc.invalidateQueries({ queryKey: qk.issue(res.address), exact: true });
-      }
-    },
+    (res) => setIssueCaches(qc, res),
     (e) => {
       const current = e.status === 409 && e.body && "issue" in e.body ? e.body.issue : null;
       if (current) {
@@ -119,6 +128,72 @@ export function editIssue(qc: QueryClient, req: EditRequest): Promise<Result<Iss
         void qc.invalidateQueries({ queryKey: qk.issue(req.address), exact: true });
       }
       notify(e.message, "error");
+    },
+  );
+}
+
+export function newIssue(qc: QueryClient, req: NewRequest): Promise<Result<IssueResponse>> {
+  return run(() => api.newIssue(req), (res) => setIssueCaches(qc, res), genericError);
+}
+
+export function deleteIssue(qc: QueryClient, address: string): Promise<Result<OpResponse>> {
+  return run(
+    () => api.deleteIssue({ address }),
+    () => {
+      qc.setQueryData<IssueList>(qk.issues, (l) =>
+        l ? { ...l, issues: l.issues.filter((s) => s.address !== address) } : l,
+      );
+      qc.removeQueries({ queryKey: qk.issue(address), exact: true });
+      void qc.invalidateQueries({ queryKey: qk.todo });
+    },
+    genericError,
+  );
+}
+
+/** Summaries arrive as `issues` events; TODO lines may have changed. A 409 (stale TODO or issue
+ * revision) wrote nothing: both are refetched and the user decides again. */
+export function bulkEdit(qc: QueryClient, req: BulkRequest): Promise<Result<BulkResponse>> {
+  return run(
+    () => api.bulkEdit(req),
+    () => void qc.invalidateQueries({ queryKey: qk.todo }),
+    (e) => {
+      if (e.status === 409) {
+        void qc.invalidateQueries({ queryKey: qk.todo });
+        void qc.invalidateQueries({ queryKey: qk.issues });
+        notify("Nothing changed: " + e.message, "error");
+      } else genericError(e);
+    },
+  );
+}
+
+export function resolveConflict(qc: QueryClient, req: ResolveRequest): Promise<Result<IssueResponse>> {
+  return run(
+    () => api.resolveConflict(req),
+    (res) => {
+      setIssueCaches(qc, res);
+      void qc.invalidateQueries({ queryKey: qk.conflicts });
+    },
+    (e) => {
+      if (e.status === 409) void qc.invalidateQueries({ queryKey: qk.conflicts });
+      notify(e.message, "error");
+    },
+  );
+}
+
+// --- log ---------------------------------------------------------------------------------------
+
+export function undoEntry(qc: QueryClient, entryId: string): Promise<Result<OpResponse>> {
+  return run(
+    () => api.undo({ entry_id: entryId }),
+    (res) => {
+      const msgs = res.report.map((r) => r.msg).filter((m) => m !== "");
+      notify(msgs.length > 0 ? "Undone: " + msgs.join("; ") : "Undone");
+      void qc.invalidateQueries({ queryKey: ["log"] });
+      void qc.invalidateQueries({ queryKey: qk.todo });
+    },
+    (e) => {
+      if (e.status === 409) notify("Can't undo: " + e.message, "error");
+      else genericError(e);
     },
   );
 }
@@ -134,11 +209,16 @@ export function applyListEdits(qc: QueryClient): Promise<Result<OpResponse>> {
 
 // --- remotes -----------------------------------------------------------------------------------
 
-export function startSync(qc: QueryClient, opts: { push: boolean }): Promise<Result<SyncStateView>> {
+export function startSync(qc: QueryClient, req: SyncStartRequest): Promise<Result<SyncStateView>> {
   return run(
-    () => api.startSync({ push: opts.push, dry_run: false, all_closed: false }),
+    () => api.startSync(req),
     // Progress arrives as `sync` events; the response is the first state.
     (sync) => qc.setQueryData<StateView>(qk.state, (s) => (s ? { ...s, sync } : s)),
     genericError,
   );
+}
+
+/** Calls GitLab; the answer is the fresh labels report. */
+export function createGroupLabels(remote: string): Promise<Result<LabelsView>> {
+  return run(() => api.labelsCreateGroup({ remote }), () => undefined, genericError);
 }

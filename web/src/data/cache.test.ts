@@ -63,7 +63,7 @@ describe("cache", () => {
     const l = qc.getQueryData<IssueList>(qk.issues)!;
     expect(l.issues.map((s) => [s.address, s.title])).toEqual([["a", "A2"]]);
     const keys = spy.mock.calls.map((c) => (c[0] as { queryKey: unknown }).queryKey);
-    expect(keys).toEqual([qk.issue("a"), qk.issue("b")]);
+    expect(keys).toEqual([qk.issue("a"), qk.issue("b"), qk.conflicts, ["search"]]);
   });
 
   test("lists event refetches todo only when revision changed", () => {

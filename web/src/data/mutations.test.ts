@@ -1,7 +1,9 @@
 import { QueryClient } from "@tanstack/query-core";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { IssueFull, IssueList, IssueSummary, TodoView } from "../api/types";
-import { editIssue, onRenamed, todoMove } from "./mutations";
+import {
+  bulkEdit, deleteIssue, editIssue, newIssue, onRenamed, resolveConflict, startSync, todoMove, undoEntry,
+} from "./mutations";
 import { dismiss, notices } from "./notices";
 import { qk } from "./queryClient";
 
@@ -105,5 +107,85 @@ describe("mutations", () => {
     vi.stubGlobal("fetch", respond(200, { todo: { lines: [], revision: "t2" }, renamed: { x: "y" }, report: [] }));
     await todoMove(new QueryClient(), { revision: "t1", line: 0 } as never);
     expect(hook).toHaveBeenCalledWith({ x: "y" });
+  });
+
+  const keysOf = (spy: { mock: { calls: unknown[][] } }) =>
+    spy.mock.calls.map((c) => (c[0] as { queryKey: unknown }).queryKey);
+
+  test("bulk 409 refetches todo and issues, no retry", async () => {
+    const fetchMock = respond(409, { error: "TODO.md has changed", candidates: [], config_error: false });
+    vi.stubGlobal("fetch", fetchMock);
+    const qc = new QueryClient();
+    const spy = vi.spyOn(qc, "invalidateQueries");
+    const r = await bulkEdit(qc, { addresses: ["a"], change: {} as never, todo_lines: [3], todo_revision: "t1" });
+    expect(r.ok).toBe(false);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(keysOf(spy)).toEqual(expect.arrayContaining([qk.todo, qk.issues]));
+    expect(notices()).toHaveLength(1);
+    expect(notices()[0].text.startsWith("Nothing changed")).toBe(true);
+  });
+
+  test("delete removes the issue from the list", async () => {
+    vi.stubGlobal("fetch", respond(200, { renamed: {}, report: [] }));
+    const qc = new QueryClient();
+    qc.setQueryData<IssueList>(qk.issues, { issues: [summary("a"), summary("b")], problems: [] });
+    qc.setQueryData(qk.issue("a"), full("a", "a"));
+    const spy = vi.spyOn(qc, "invalidateQueries");
+    const r = await deleteIssue(qc, "a");
+    expect(r.ok).toBe(true);
+    expect(qc.getQueryData<IssueList>(qk.issues)!.issues.map((s) => s.address)).toEqual(["b"]);
+    expect(qc.getQueryData(qk.issue("a"))).toBeUndefined();
+    expect(keysOf(spy)).toContainEqual(qk.todo);
+  });
+
+  test("new issue is upserted", async () => {
+    const issue = full("n", "new one");
+    vi.stubGlobal("fetch", respond(200, { address: "n", issue, revision: "r1", renamed: {}, report: [] }));
+    const qc = new QueryClient();
+    qc.setQueryData<IssueList>(qk.issues, { issues: [summary("a")], problems: [] });
+    const r = await newIssue(qc, { where: "me:api", line: "new one", body: "" });
+    expect(r.ok).toBe(true);
+    expect(qc.getQueryData<IssueList>(qk.issues)!.issues.map((s) => s.address)).toEqual(["a", "n"]);
+    expect(qc.getQueryData(qk.issue("n"))).toEqual(issue);
+  });
+
+  test("undo refused reports the reason", async () => {
+    vi.stubGlobal("fetch", respond(409, { error: "a: title has changed since", candidates: [], config_error: false }));
+    const r = await undoEntry(new QueryClient(), "e1");
+    expect(r.ok).toBe(false);
+    expect(notices().map((n) => n.text)).toEqual(["Can't undo: a: title has changed since"]);
+  });
+
+  test("undo ok reports and refetches log and todo", async () => {
+    const fetchMock = respond(200, { renamed: {}, report: [{ where: "a", msg: "title restored", kind: "info" }] });
+    vi.stubGlobal("fetch", fetchMock);
+    const qc = new QueryClient();
+    const spy = vi.spyOn(qc, "invalidateQueries");
+    const r = await undoEntry(qc, "e1");
+    expect(r.ok).toBe(true);
+    const init = (fetchMock.mock.calls as unknown[][])[0][1] as RequestInit;
+    expect(JSON.parse(init.body as string)).toEqual({ entry_id: "e1" });
+    expect(notices().map((n) => n.text)).toEqual(["Undone: title restored"]);
+    expect(keysOf(spy)).toEqual(expect.arrayContaining([["log"], qk.todo]));
+  });
+
+  test("resolve 409 refetches conflicts", async () => {
+    vi.stubGlobal("fetch", respond(409, { error: "issue changed", candidates: [], config_error: false }));
+    const qc = new QueryClient();
+    const spy = vi.spyOn(qc, "invalidateQueries");
+    const r = await resolveConflict(qc, { address: "a", field: "title", take: "theirs", revision: "r1" });
+    expect(r.ok).toBe(false);
+    expect(keysOf(spy)).toContainEqual(qk.conflicts);
+    expect(notices()).toHaveLength(1);
+  });
+
+  test("startSync sends the whole request", async () => {
+    const fetchMock = respond(202, { running: true });
+    vi.stubGlobal("fetch", fetchMock);
+    const req = { push: true, dry_run: true, all_closed: true, new_labels: "group" as const, workspaces: ["home"] };
+    const r = await startSync(new QueryClient(), req);
+    expect(r.ok).toBe(true);
+    const init = (fetchMock.mock.calls as unknown[][])[0][1] as RequestInit;
+    expect(JSON.parse(init.body as string)).toEqual(req);
   });
 });

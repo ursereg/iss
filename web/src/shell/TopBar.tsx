@@ -154,7 +154,7 @@ export function TopBar() {
         class="ctl"
         disabled={running()}
         title="Fetch from the remotes, push nothing"
-        onClick={() => void startSync(qc, { push: false })}
+        onClick={() => void startSync(qc, { push: false, dry_run: false, all_closed: false })}
       >
         Pull
       </button>
@@ -162,7 +162,7 @@ export function TopBar() {
         class="ctl"
         disabled={running()}
         title="Fetch from the remotes and push local edits"
-        onClick={() => void startSync(qc, { push: true })}
+        onClick={() => void startSync(qc, { push: true, dry_run: false, all_closed: false })}
       >
         Sync
       </button>

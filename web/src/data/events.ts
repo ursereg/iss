@@ -38,6 +38,8 @@ export function applyEvent(qc: QueryClient, type: EventType, data: unknown, hook
       qc.setQueryData<IssueList>(qk.issues, (l) => (l ? patchIssues(l, ev.changed, ev.removed) : l));
       for (const a of new Set([...ev.changed, ...ev.removed].map((x) => x.address)))
         void qc.invalidateQueries({ queryKey: qk.issue(a), exact: true });
+      void qc.invalidateQueries({ queryKey: qk.conflicts });
+      void qc.invalidateQueries({ queryKey: ["search"] });
       return;
     }
     case "lists": {
@@ -49,7 +51,8 @@ export function applyEvent(qc: QueryClient, type: EventType, data: unknown, hook
       return;
     }
     case "config":
-      for (const key of [qk.config, qk.state, qk.issues, qk.todo]) void qc.invalidateQueries({ queryKey: key });
+      for (const key of [qk.config, qk.state, qk.issues, qk.todo, qk.configFiles])
+        void qc.invalidateQueries({ queryKey: key });
       return;
     case "sync":
       patchState(qc, { sync: data as SyncEvent });

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
+import * as client from "./client";
 import { ApiError, getIssue, getJson, postJson } from "./client";
 
 function respond(status: number, body: string, contentType = "application/json") {
@@ -67,5 +68,53 @@ describe("client", () => {
     expect(err).toBeInstanceOf(ApiError);
     expect((err as ApiError).status).toBe(0);
     expect((err as ApiError).message).toBe("server not reachable");
+  });
+
+  test("stage 4 endpoints use their paths and methods", async () => {
+    const fetchMock = respond(200, "{}");
+    vi.stubGlobal("fetch", fetchMock);
+    const table: [() => Promise<unknown>, string, string, unknown?][] = [
+      [() => client.newIssue({ where: "w", line: "t", body: "" }), "POST", "/api/issue/new", { where: "w", line: "t", body: "" }],
+      [() => client.deleteIssue({ address: "me:api#1" }), "POST", "/api/issue/delete", { address: "me:api#1" }],
+      [
+        () => client.bulkEdit({ addresses: ["a"], change: {} as never, todo_lines: [2], todo_revision: "t1" }),
+        "POST", "/api/issues/bulk", { addresses: ["a"], change: {}, todo_lines: [2], todo_revision: "t1" },
+      ],
+      [() => client.getLog({ filter: "issue", address: "me:api#1" }), "GET", "/api/log?filter=issue&address=me%3Aapi%231"],
+      [() => client.getLog({ filter: "all", before: "e9", limit: 100 }), "GET", "/api/log?filter=all&before=e9&limit=100"],
+      [() => client.undo({ entry_id: "e1" }), "POST", "/api/undo", { entry_id: "e1" }],
+      [() => client.getConflicts(), "GET", "/api/conflicts"],
+      [
+        () => client.resolveConflict({ address: "a", field: "title", take: "mine", revision: "r1" }),
+        "POST", "/api/issue/resolve", { address: "a", field: "title", take: "mine", revision: "r1" },
+      ],
+      [() => client.search("a b"), "GET", "/api/search?q=a+b&limit=500"],
+      [() => client.getLabels({}), "GET", "/api/labels"],
+      [() => client.labelsCreateGroup({ remote: "work" }), "POST", "/api/labels/create-group", { remote: "work" }],
+      [() => client.getConfigFiles(), "GET", "/api/config/files"],
+      [
+        () => client.startSync({ push: true, dry_run: true, all_closed: false, remotes: ["work"] }),
+        "POST", "/api/sync", { push: true, dry_run: true, all_closed: false, remotes: ["work"] },
+      ],
+    ];
+    for (const [call, method, path, body] of table) {
+      fetchMock.mockClear();
+      await call();
+      const [u, init] = (fetchMock.mock.calls as unknown[][])[0] as [string, RequestInit];
+      expect([u, init.method]).toEqual([path, method]);
+      if (body !== undefined) expect(JSON.parse(init.body as string)).toEqual(body);
+      else expect(init.body).toBeUndefined();
+    }
+  });
+
+  test("labels repeats list params and sends X-Iss", async () => {
+    const fetchMock = respond(200, "{}");
+    vi.stubGlobal("fetch", fetchMock);
+    await client.getLabels({ remote: ["work", "oss"] });
+    await client.getLabels({ workspace: ["home"], remote: [] });
+    const calls = fetchMock.mock.calls as unknown[][];
+    expect(calls[0][0]).toBe("/api/labels?remote=work&remote=oss");
+    expect(calls[1][0]).toBe("/api/labels?workspace=home");
+    expect(headersOf(calls[0]).get("X-Iss")).toBe("1");
   });
 });

@@ -1,4 +1,4 @@
-// Solid hooks over the query cache, one per stage 3 read.
+// Solid hooks over the query cache, one per read.
 import {
   QueryObserver,
   useQueryClient,
@@ -10,7 +10,7 @@ import {
 import { createComputed, createMemo, on, onCleanup } from "solid-js";
 import { createStore } from "solid-js/store";
 import * as api from "../api/client";
-import type { IssueSummary } from "../api/types";
+import type { IssueSummary, LogFilter } from "../api/types";
 import { qk } from "./queryClient";
 
 export { qk };
@@ -64,6 +64,29 @@ export function useIssue(address: () => string | null) {
       queryFn: () => api.getIssue(a as string),
       enabled: a !== null,
     };
+  });
+}
+
+/** The first log page (100 entries); "This issue" waits for an address. */
+export function useLog(filter: () => LogFilter, address: () => string | null) {
+  return createQuery(() => {
+    const f = filter();
+    const a = address();
+    return {
+      queryKey: qk.log(f, a),
+      queryFn: () => api.getLog({ filter: f, address: a ?? undefined, limit: 100 }),
+      enabled: f !== "issue" || a !== null,
+    };
+  });
+}
+
+export const useConflicts = () => createQuery(() => ({ queryKey: qk.conflicts, queryFn: api.getConflicts }));
+export const useConfigFiles = () => createQuery(() => ({ queryKey: qk.configFiles, queryFn: api.getConfigFiles }));
+
+export function useSearch(q: () => string) {
+  return createQuery(() => {
+    const text = q();
+    return { queryKey: qk.search(text), queryFn: () => api.search(text), enabled: text.trim() !== "" };
   });
 }
 

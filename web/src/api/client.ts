@@ -1,7 +1,20 @@
-// fetch wrapper and one function per endpoint stage 3 uses. Every request sends `X-Iss: 1`;
+// fetch wrapper and one function per endpoint the app uses. Every request sends `X-Iss: 1`;
 // addresses go in query strings and JSON bodies, never in paths.
 import type {
+  AddressRequest,
+  BulkRequest,
+  BulkResponse,
+  ConfigFile,
   ConfigView,
+  ConflictView,
+  CreateGroupRequest,
+  LabelsView,
+  LogFilter,
+  LogPage,
+  NewRequest,
+  ResolveRequest,
+  SearchResponse,
+  UndoRequest,
   EditRequest,
   ErrorBody,
   IssueFull,
@@ -39,12 +52,17 @@ export class ApiError extends Error {
   }
 }
 
-type Query = Record<string, string | number | undefined>;
+/** A `string[]` value is sent as the same key repeated. */
+type Query = Record<string, string | number | string[] | undefined>;
 
 function url(path: string, query?: Query): string {
   if (!query) return path;
   const params = new URLSearchParams();
-  for (const [k, v] of Object.entries(query)) if (v !== undefined) params.append(k, String(v));
+  for (const [k, v] of Object.entries(query)) {
+    if (v === undefined) continue;
+    if (Array.isArray(v)) for (const x of v) params.append(k, x);
+    else params.append(k, String(v));
+  }
   const qs = params.toString();
   return qs ? `${path}?${qs}` : path;
 }
@@ -98,10 +116,22 @@ export const getIssue = (address: string) => getJson<IssueFull>("/api/issue", { 
 export const getTodo = () => getJson<TodoView>("/api/todo");
 export const getPending = () => getJson<PendingView>("/api/pending");
 export const resolve = (q: string) => getJson<ResolveResponse>("/api/resolve", { q });
+export const getLog = (q: { filter: LogFilter; address?: string; before?: string; limit?: number }) =>
+  getJson<LogPage>("/api/log", { filter: q.filter, address: q.address, before: q.before, limit: q.limit });
+export const getConflicts = () => getJson<ConflictView[]>("/api/conflicts");
+export const search = (q: string, limit = 500) => getJson<SearchResponse>("/api/search", { q, limit });
+export const getConfigFiles = () => getJson<ConfigFile[]>("/api/config/files");
 
 // issue writes
 export const editIssue = (req: EditRequest) => postJson<IssueResponse>("/api/issue/edit", req);
 export const applyListEdits = () => postJson<OpResponse>("/api/apply-list-edits");
+export const newIssue = (req: NewRequest) => postJson<IssueResponse>("/api/issue/new", req);
+export const deleteIssue = (req: AddressRequest) => postJson<OpResponse>("/api/issue/delete", req);
+export const bulkEdit = (req: BulkRequest) => postJson<BulkResponse>("/api/issues/bulk", req);
+export const resolveConflict = (req: ResolveRequest) => postJson<IssueResponse>("/api/issue/resolve", req);
+
+// log
+export const undo = (req: UndoRequest) => postJson<OpResponse>("/api/undo", req);
 
 // TODO writes (each carries the TODO revision the user saw)
 export const todoAdd = (req: TodoAddRequest) => postJson<TodoResponse>("/api/todo/add", req);
@@ -116,3 +146,7 @@ export const todoTaskToIssue = (req: TodoToIssueRequest) => postJson<TodoRespons
 
 // remotes
 export const startSync = (req: SyncStartRequest) => postJson<SyncStateView>("/api/sync", req);
+export const getLabels = (q: { workspace?: string[]; remote?: string[] }) =>
+  getJson<LabelsView>("/api/labels", { workspace: q.workspace, remote: q.remote });
+export const labelsCreateGroup = (req: CreateGroupRequest) =>
+  postJson<LabelsView>("/api/labels/create-group", req);
