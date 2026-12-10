@@ -1,0 +1,61 @@
+/* Editor comments box, read-only facts, Delete confirmation (stage 4 Task 17). */
+
+.cm-waiting {
+  margin-top: 4px;
+  padding-left: 4px;
+}
+
+.cm-waiting .row:hover,
+.cm-bar:hover,
+.ed-confirm:hover {
+  background: none;
+}
+
+.cm-spacer {
+  flex: 1 1 auto;
+}
+
+.cm-new {
+  margin-top: 4px;
+  border-top: var(--line-w) solid var(--line);
+  padding-top: 4px;
+}
+
+textarea.cm-box {
+  display: block;
+  width: 100%;
+  height: auto;
+  min-height: calc(3 * var(--row));
+  line-height: 1.4;
+  padding: 2px 6px;
+  resize: vertical;
+  font: inherit;
+}
+
+.cm-hint {
+  font-size: var(--fs-status);
+}
+
+.ed-copy {
+  flex: none;
+  height: calc(var(--ctl-h) - 4px);
+  line-height: calc(var(--ctl-h) - 6px);
+  font-size: var(--fs-status);
+}
+
+.ed-actions {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+}
+
+.ed-confirm {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  z-index: 10;
+  width: max-content;
+  max-width: 80vw;
+  background: var(--raised);
+  border: var(--line-w) solid var(--line);
+}
