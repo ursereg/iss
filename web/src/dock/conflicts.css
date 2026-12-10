@@ -1,0 +1,112 @@
+/* Dock: Conflicts. A head row per issue, a row per field, the description diff under its row. */
+
+.conflicts-panel {
+  height: 100%;
+  overflow: auto;
+}
+
+.cf-issue {
+  border-bottom: var(--line-w) solid var(--line);
+}
+
+.cf-issue.cf-focus {
+  outline: var(--line-w) solid var(--special);
+  outline-offset: calc(-1 * var(--line-w));
+}
+
+.cf-ref {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  cursor: pointer;
+}
+
+.cf-ref:hover {
+  text-decoration: underline;
+}
+
+.cf-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cf-row {
+  padding-left: 18px;
+}
+
+.cf-name {
+  flex: none;
+  width: 72px;
+  color: var(--special);
+}
+
+.cf-note {
+  flex: none;
+}
+
+.cf-values {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cf-mine,
+.cf-theirs {
+  margin-right: 10px;
+}
+
+.cf-actions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.cf-diff {
+  margin: 0 6px 2px 96px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: "IBM Plex Mono", monospace;
+}
+
+.cf-diff-add {
+  color: var(--ok);
+}
+
+.cf-diff-del {
+  color: var(--warn);
+}
+
+.cf-editor {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 6px 2px 96px;
+}
+
+.cf-editor.is-text {
+  align-items: flex-start;
+}
+
+input.cf-edit {
+  flex: 1;
+  min-width: 0;
+}
+
+textarea.cf-edit {
+  flex: 1;
+  min-width: 0;
+  min-height: 6em;
+  padding: 2px 4px;
+  border: var(--line-w) solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--text);
+  font-family: "IBM Plex Mono", monospace;
+  font-size: var(--fs);
+  resize: vertical;
+}
