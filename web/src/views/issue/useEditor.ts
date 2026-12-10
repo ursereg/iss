@@ -145,19 +145,36 @@ export function useEditor(tab: () => Tab): Editor & EditorQuery {
       }
     });
 
-  const save = (f: EditField) =>
-    write(
+  const save = (f: EditField) => {
+    let sent: Value = null; // the text the request carried, for `saved`
+    return write(
       f,
-      (s) => saveRequest(s, f),
-      (s, res) => saved(s, f, res),
+      (s) => {
+        sent = s.drafts[f]?.text ?? null;
+        return saveRequest(s, f);
+      },
+      (s, res) => saved(s, f, res, sent),
       (s) => !s.clashes[f],
     );
+  };
+
+  /** Writes `f` and then drops its draft if the file now holds it. */
+  const saveAndLeave = (f: EditField) =>
+    void save(f).then(() => {
+      const s = state();
+      if (s) set(leaveDraft(s, f));
+    });
 
   const answer = (s: EditorState, res: IssueResponse): EditorState =>
     res.issue ? incoming(s, res.issue) : { ...s, revision: res.revision };
 
   const pause = debounce(DESCRIPTION_PAUSE_MS, () => void save("description"));
-  onCleanup(() => pause.flush());
+  // Closing the tab (or switching away: inactive tabs unmount) writes every field still typed,
+  // not only the description: a closed tab's input may never see its blur.
+  onCleanup(() => {
+    pause.cancel();
+    for (const f of Object.keys(untrack(state)?.drafts ?? {}) as EditField[]) saveAndLeave(f);
+  });
 
   const ed: Editor & EditorQuery = {
     tabId,
@@ -178,10 +195,7 @@ export function useEditor(tab: () => Tab): Editor & EditorQuery {
     },
     leave(f) {
       if (f === "description") pause.cancel();
-      void save(f).then(() => {
-        const s = state();
-        if (s) set(leaveDraft(s, f));
-      });
+      saveAndLeave(f);
     },
     commit(f, v) {
       ed.edit(f, v);

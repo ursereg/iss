@@ -19,6 +19,7 @@ import { PriorityCell } from "../../ui/quick/PriorityCell";
 import { TagInput } from "../../ui/quick/TagInput";
 import { BothVersions } from "./BothVersions";
 import { EditorActions } from "./EditorActions";
+import { tagChoices } from "./issueExtras";
 import type { Editor } from "./useEditor";
 
 const ROW_FIELDS: EditField[] = ["title", "column", "tags", "priority", "due", "estimate"];
@@ -42,16 +43,7 @@ export function EditorFields(props: { ed: Editor }) {
     () => config.data?.workspaces.find((w) => w.name === issue().workspace)?.columns ?? [],
   );
   const repo = createMemo(() => repoOf(config.data, issue().repo));
-  const known = createMemo(() => {
-    const out = new Set(repo()?.labels ?? []);
-    for (const s of map().values()) if (s.repo === issue().repo) for (const t of s.tags) out.add(t);
-    for (const t of issue().unknown_tags) out.delete(t);
-    return [...out];
-  });
-  const flag = () => {
-    const r = repo();
-    return (!!r && !r.local && r.labels !== null) || issue().unknown_tags.length > 0;
-  };
+  const tagRule = createMemo(() => tagChoices(repo(), map().values()));
 
   // --- single-line inputs ---
   const text = (f: EditField) => {
@@ -144,8 +136,8 @@ export function EditorFields(props: { ed: Editor }) {
           <TagInput
             id={`tags-${ed.tabId}`}
             value={text("tags")}
-            known={known()}
-            flag={flag()}
+            known={tagRule().known}
+            flag={tagRule().flag}
             onInput={(v) => ed.edit("tags", v.split(/\s+/).map((t) => t.replace(/^#+/, "")).filter((t) => t !== ""))}
             onCommit={() => (document.getElementById(`tags-${ed.tabId}`) as HTMLInputElement | null)?.blur()}
           />

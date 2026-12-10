@@ -130,18 +130,43 @@ describe("saves", () => {
   it("server-normalised save keeps the typed text and raises no clash", () => {
     let s = edit(initEditor(issue()), "description", "x\n");
     expect(saveRequest(s, "description")?.changes).toEqual({ description: "x\n" });
-    s = saved(s, "description", response(issue({ revision: "r2", description: "x" })));
+    s = saved(s, "description", response(issue({ revision: "r2", description: "x" })), "x\n");
     expect(s.drafts.description?.text).toBe("x\n");
     expect(s.clashes.description).toBeUndefined();
     expect(saveRequest(s, "description")).toBeNull();
     expect(s.revision).toBe("r2");
   });
 
+  it("an estimate the server reformats is adopted, so an undo shows without a clash", () => {
+    let s = edit(initEditor(issue({ estimate_text: null })), "estimate", "1d");
+    const sent = s.drafts.estimate?.text ?? null;
+    expect(saveRequest(s, "estimate")?.changes).toEqual({ estimate: "1d" });
+    s = saved(s, "estimate", response(issue({ revision: "r2", estimate: 8, estimate_text: "8h" })), sent);
+    expect(s.drafts.estimate).toBeUndefined();
+    expect(valueOf(s.issue, "estimate")).toBe("8h");
+    expect(leave(s, "estimate").drafts.estimate).toBeUndefined();
+    // The undo (or any outside change) puts the old value back: shown, no clash.
+    s = incoming(s, issue({ revision: "r3", estimate: 0, estimate_text: null }));
+    expect(s.clashes.estimate).toBeUndefined();
+    expect(s.drafts.estimate).toBeUndefined();
+    expect(valueOf(s.issue, "estimate")).toBe("");
+  });
+
+  it("a field typed in while its save was in flight keeps the typed text", () => {
+    let s = edit(initEditor(issue()), "estimate", "1d");
+    const sent = s.drafts.estimate?.text ?? null;
+    s = edit(s, "estimate", "1d 2h");
+    s = saved(s, "estimate", response(issue({ revision: "r2", estimate: 8, estimate_text: "8h" })), sent);
+    expect(s.drafts.estimate).toEqual({ base: "8h", text: "1d 2h" });
+    expect(s.clashes.estimate).toBeUndefined();
+    expect(saveRequest(s, "estimate")?.changes).toEqual({ estimate: "1d 2h" });
+  });
+
   it("saveRequest uses the revision of the latest response", () => {
     let s = edit(initEditor(issue()), "title", "T2");
     s = edit(s, "description", "more");
     expect(saveRequest(s, "title")?.revision).toBe("r1");
-    s = saved(s, "title", response(issue({ revision: "r2", title: "T2" })));
+    s = saved(s, "title", response(issue({ revision: "r2", title: "T2" })), "T2");
     const req = saveRequest(s, "description");
     expect(req?.revision).toBe("r2");
     expect(req?.changes).toEqual({ description: "more" });

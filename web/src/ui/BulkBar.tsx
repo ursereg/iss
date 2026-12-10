@@ -1,17 +1,27 @@
 // Bulk edit bar (design 2.7, stage 4 Decisions 7, 10, 11) on a List-mode or TODO selection: one
 // row of actions, each one `/api/issues/bulk` request (one log entry, one undo). The result stays
-// under the bar — changed and skipped counts, the skipped with reasons, Undo — until the next bulk
-// action or `×`. While the selection is non-empty the bar's keys win over the view's.
+// under the bar — changed, unchanged and skipped counts, the skipped with reasons, Undo — until
+// the next bulk action or `×`. While the selection is non-empty the bar's keys win over the view's.
 import { useQueryClient } from "@tanstack/solid-query";
-import { For, Show, createEffect, createMemo, createSignal, on, onCleanup } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, untrack } from "solid-js";
 import type { PartResultView, TodoView } from "../api/types";
 import { bulkEdit, undoEntry } from "../data/mutations";
 import { notify } from "../data/notices";
 import { useConfig, useIssueMap, useTodo } from "../data/queries";
-import { bulkOutcome, bulkRequest, closeOrReopen, columnChoicesFor, tagsInSelection, type BulkAction } from "../lib/bulk";
+import {
+  bulkOutcome,
+  bulkRequest,
+  closeOrReopen,
+  columnChoicesFor,
+  outcomeSummary,
+  rekeyLines,
+  tagsInSelection,
+  type BulkAction,
+} from "../lib/bulk";
 import type { Command } from "../lib/keys";
 import { headings } from "../lib/todo";
 import { registerCommands } from "../state/commands";
+import { anchor, cursor, selected, setAnchor, setCursor, setSelected } from "../state/selectionStore";
 import { HeadingPicker } from "./quick/HeadingPicker";
 import { Picker } from "./quick/Picker";
 import "./bulk.css";
@@ -27,6 +37,7 @@ type Pick = "column" | "removeTag" | "priority" | "heading";
 
 interface Result {
   changed: number;
+  unchanged: number;
   skipped: { label: string; reason: string }[];
   ignored: string[];
   entryId: string | null;
@@ -95,10 +106,41 @@ export function BulkBar(props: {
     const r = await bulkEdit(qc, req);
     setBusy(false);
     if (!r.ok) return setResult(null); // 409: refetched and said why; nothing was written
+    // Task lines are selected by their text, which the write changed: re-key them once the TODO
+    // shows the new revision (lines the action removes leave the selection without a note).
+    if (t && req.todo_lines.length > 0 && r.value.entry_id)
+      setRekey({ from: t, quiet: a.kind === "removeFromTodo" || a.kind === "delete" });
     const out = bulkOutcome(r.value, labelOf(t));
     setShowSkipped(false);
     setResult({ ...out, ignored, entryId: r.value.entry_id ?? null });
   };
+
+  const [rekey, setRekey] = createSignal<{ from: TodoView; quiet: boolean } | null>(null);
+  createEffect(() => {
+    const k = rekey();
+    const now = todo.data;
+    if (!k || !now || now.revision === k.from.revision) return;
+    setRekey(null);
+    const tab = props.tabId;
+    const map = untrack(() => rekeyLines(selected(tab), k.from, now));
+    if (map.size === 0) return;
+    const follow = (id: string | null) => (id !== null && map.has(id) ? map.get(id)! : id);
+    const next = new Set<string>();
+    let lost = 0;
+    for (const id of untrack(() => selected(tab))) {
+      const n = follow(id);
+      if (n === null) lost++;
+      else next.add(n);
+    }
+    setSelected(tab, next);
+    // A cursor or anchor whose line is gone stays as it is: the view keeps its place for it.
+    untrack(() => {
+      setCursor(tab, follow(cursor(tab)) ?? cursor(tab));
+      setAnchor(tab, follow(anchor(tab)) ?? anchor(tab));
+    });
+    if (lost > 0 && !k.quiet)
+      notify(`${lost} selected ${lost === 1 ? "line is" : "lines are"} no longer in TODO.md as they were; left out of the selection`);
+  });
 
   const undo = async () => {
     const id = result()?.entryId;
@@ -118,7 +160,6 @@ export function BulkBar(props: {
     if (what === "addTag") return focusInput(tagInput);
     if (what === "due") return focusInput(dueInput);
     if (what === "estimate") return focusInput(estInput);
-    if (what === "column" && !isList()) return;
     if (what === "heading") {
       if (!isList()) return;
       if (todoHeadings().length === 0) return notify("TODO.md has no heading yet", "error");
@@ -157,9 +198,10 @@ export function BulkBar(props: {
           prio3: prio(3),
           close: () => void run({ kind: closeOrReopen(props.ids, issueMap(), todo.data) }),
           escape: clear,
+          // On the TODO too: issue lines move, plain tasks are listed as skipped (design 2.7).
+          move: () => open("column"),
         };
         if (isList()) {
-          handlers.move = () => open("column");
           handlers.todo = () => open("heading");
           handlers.todoPick = () => open("heading");
           handlers.remove = askDelete;
@@ -186,11 +228,7 @@ export function BulkBar(props: {
 
   const summary = () => {
     const r = result();
-    if (!r) return "";
-    const parts = [`${r.changed} changed`];
-    if (r.skipped.length) parts.push(`${r.skipped.length} skipped`);
-    if (r.ignored.length) parts.push(`${r.ignored.length} ignored`);
-    return parts.join(" · ");
+    return r ? outcomeSummary(r) : "";
   };
 
   return (
@@ -199,21 +237,23 @@ export function BulkBar(props: {
         <Show when={count() > 0}>
           <div class="bulk-bar" role="toolbar" aria-label="Bulk edit">
             <span class="bulk-count">{count()} selected</span>
-            <Show when={isList()}>
-              <span class="bulk-anchor">
-                <button class="ctl" title="Move to column (m)" onClick={() => open("column")}>
-                  Column ▾
-                </button>
-                <Picker
-                  items={columns().map((c) => ({ key: c.name, label: c.name, hint: c.mark }))}
-                  open={pick() === "column"}
-                  digits
-                  empty="no column"
-                  onPick={(c) => void run({ kind: "column", column: c })}
-                  onClose={() => setPick(null)}
-                />
-              </span>
-            </Show>
+            <span class="bulk-anchor">
+              <button
+                class="ctl"
+                title={isList() ? "Move to column (m)" : "Move the issues to a column (m); plain tasks are skipped"}
+                onClick={() => open("column")}
+              >
+                Column ▾
+              </button>
+              <Picker
+                items={columns().map((c) => ({ key: c.name, label: c.name, hint: c.mark }))}
+                open={pick() === "column"}
+                digits
+                empty="no issue in the selection"
+                onPick={(c) => void run({ kind: "column", column: c })}
+                onClose={() => setPick(null)}
+              />
+            </span>
             <input
               ref={tagInput}
               class="ctl bulk-input"

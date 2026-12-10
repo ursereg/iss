@@ -3,6 +3,7 @@
 // nothing may leave the server's origin and nothing may log an error. A spec that provokes an error
 // on purpose (a mocked 409) lists the expected console lines with `test.use({ allowErrors: [...] })`.
 import { expect, test as pwTest, type Locator, type Page } from "@playwright/test";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -49,6 +50,25 @@ export const test = pwTest.extend<{ allowErrors: RegExp[] }>({
     expect(errors, "console errors").toEqual([]);
   },
 });
+
+/** Waits until the server reads TODO.md as `text` (its revision is the text's sha256, cut to 16):
+ *  after a raw write the watcher may not have seen the file yet, and a page loaded before it has
+ *  would show the old lines. */
+export async function serverSeesTodo(page: Page, text: string): Promise<void> {
+  const want = createHash("sha256").update(text, "utf8").digest("hex").slice(0, 16);
+  await expect
+    .poll(async () => ((await (await page.request.get(`${base}/api/todo`)).json()) as { revision: string }).revision, {
+      message: "the server reads TODO.md as written",
+      timeout: 10_000,
+    })
+    .toBe(want);
+}
+
+/** Writes TODO.md raw (as an outside editor would) and waits until the server has read it. */
+export async function writeTodo(page: Page, text: string): Promise<void> {
+  write("TODO.md", text);
+  await serverSeesTodo(page, text);
+}
 
 /** TODO.md is unchanged except for lines `changed` picks out (in either version). */
 export function sameOutside(before: string, after: string, changed: (line: string) => boolean): void {

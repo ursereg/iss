@@ -1,5 +1,5 @@
 // Pure helpers of the editor's comments, read-only facts and Delete (stage 4 Task 17).
-import type { Comment, IssueFull, TodoLineView } from "../../api/types";
+import type { Comment, IssueFull, IssueSummary, RepoView, TodoLineView } from "../../api/types";
 
 /** Comments oldest first (the file's order breaks ties). */
 export function sortComments(cs: readonly Comment[]): Comment[] {
@@ -27,4 +27,19 @@ export function todoLinesOf(lines: readonly TodoLineView[] | undefined, address:
 
 export function deletePrompt(shortRef: string, todoLines: number): string {
   return `Delete ${shortRef}? Removes the file and its ${todoLines} TODO line(s). Ctrl+Z undoes.`;
+}
+
+/** The tag field's completion and flagging, as `iss` decides unknown tags (`lists.warn_unknown_tags`,
+ *  the index's `unknown_tags`): with the repo's labels known from the last sync (not a local repo),
+ *  a tag is unknown unless it is one of them, and completion offers them. Tags other issues use
+ *  don't make a tag known. Without labels (a local repo, or never synced) nothing is flagged and
+ *  completion offers the tags the repo's issues use. */
+export function tagChoices(
+  repo: Pick<RepoView, "key" | "local" | "labels"> | undefined,
+  issues: Iterable<Pick<IssueSummary, "repo" | "tags">>,
+): { known: string[]; flag: boolean } {
+  if (repo && !repo.local && repo.labels != null) return { known: [...new Set(repo.labels)], flag: true };
+  const used = new Set<string>();
+  if (repo) for (const s of issues) if (s.repo === repo.key) for (const t of s.tags) used.add(t);
+  return { known: [...used], flag: false };
 }

@@ -43,6 +43,10 @@ describe("pickUndo", () => {
     expect(picked(pickUndo(log))).toBe("e2");
   });
 
+  test("skips entries this client has undone", () => {
+    expect(picked(pickUndo([entry("e2"), entry("e1")], new Set(["e2"])))).toBe("e1");
+  });
+
   test("none gives the message", () => {
     expect(picked(pickUndo([entry("c1", { origin: "cli" })]))).toBe(
       "Nothing of yours to undo in the last 200 operations",
@@ -85,5 +89,29 @@ describe("undoLast", () => {
     await undoLast(new QueryClient());
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(notices().map((n) => n.text)).toEqual(["Nothing of yours to undo in the last 200 operations"]);
+  });
+
+  test("a second Ctrl+Z while the first runs is ignored; the next one skips the undone entry", async () => {
+    // The log never shows the undo (as right after one): only the client's memory stops a repeat.
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url === "/api/undo") await gate;
+      const body = url.startsWith("/api/log")
+        ? { entries: [entry("d2"), entry("d1")], next_before: null }
+        : { renamed: {}, report: [] };
+      return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const qc = new QueryClient();
+    const first = undoLast(qc);
+    await vi.waitFor(() => expect(fetchMock.mock.calls.length).toBe(2)); // log read, undo posted
+    await undoLast(qc); // in flight: ignored, nothing fetched
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    release();
+    await first;
+    await undoLast(qc);
+    const posts = (fetchMock.mock.calls as unknown[][]).filter((c) => c[0] === "/api/undo");
+    expect(posts.map((c) => JSON.parse((c[1] as RequestInit).body as string).entry_id)).toEqual(["d2", "d1"]);
   });
 });

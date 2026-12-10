@@ -182,10 +182,15 @@ export function resolveConflict(qc: QueryClient, req: ResolveRequest): Promise<R
 
 // --- log ---------------------------------------------------------------------------------------
 
+/** Entries this client has undone, by id. The server writes the files before the undo's log
+ *  entry, so a log read right after an undo may not show it yet; Ctrl+Z skips these. */
+export const undoneHere = new Set<string>();
+
 export function undoEntry(qc: QueryClient, entryId: string): Promise<Result<OpResponse>> {
   return run(
     () => api.undo({ entry_id: entryId }),
     (res) => {
+      undoneHere.add(entryId);
       const msgs = res.report.map((r) => r.msg).filter((m) => m !== "");
       notify(msgs.length > 0 ? "Undone: " + msgs.join("; ") : "Undone");
       void qc.invalidateQueries({ queryKey: ["log"] });

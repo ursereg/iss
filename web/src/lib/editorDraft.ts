@@ -116,15 +116,23 @@ export function saveRequest(s: EditorState, f: EditField): EditRequest | null {
   return { address: s.address, revision: s.revision, changes: { [f]: wire(f, d.text) }, add_tags: [], remove_tags: [] };
 }
 
-/** After a save of `f`: the other fields follow the answer; `f` keeps the typed
- *  text (the server may have normalised it) on the saved value as its base. */
-export function saved(s: EditorState, f: EditField, res: IssueResponse): EditorState {
+/** After a save of `f`: the other fields follow the answer. `sent`: the text the request carried.
+ *  When `f` wasn't typed in since it was sent and the server stored it in another form
+ *  (`1d` → `8h`, `90m` → `1h30m`), the server's value is adopted: the draft goes, so a later
+ *  outside change or undo isn't read as a clash. Otherwise `f` keeps the typed text (still being
+ *  typed, or only normalised the way `sameValue` reads it, e.g. a trailing newline) on the saved
+ *  value as its base. */
+export function saved(s: EditorState, f: EditField, res: IssueResponse, sent: Value): EditorState {
   if (!res.issue) return { ...s, revision: res.revision };
   const issue = res.issue;
   const d = s.drafts[f];
-  // Re-base f before `incoming` so the saved value isn't read as an outside change.
-  const pre: EditorState = d ? { ...s, drafts: { ...s.drafts, [f]: { base: valueOf(issue, f), text: d.text } } } : s;
-  return incoming(pre, issue);
+  if (!d) return incoming(s, issue);
+  const now = valueOf(issue, f);
+  const untouched = JSON.stringify(d.text) === JSON.stringify(sent);
+  // Re-base or drop f before `incoming` so the saved value isn't read as an outside change.
+  const drafts =
+    untouched && !sameValue(f, d.text, now) ? without(s.drafts, f) : { ...s.drafts, [f]: { base: now, text: d.text } };
+  return incoming({ ...s, drafts }, issue);
 }
 
 export function refused(s: EditorState, _f: EditField, current: IssueFull | null): EditorState {

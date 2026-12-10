@@ -4,37 +4,51 @@
 import type { QueryClient } from "@tanstack/query-core";
 import * as api from "../api/client";
 import type { LogEntryView } from "../api/types";
-import { undoEntry } from "./mutations";
+import { undoEntry, undoneHere } from "./mutations";
 import { notify } from "./notices";
 
 const WINDOW = 200;
 const NONE = `Nothing of yours to undo in the last ${WINDOW} operations`;
 
-/** `entries` newest first. The picked entry is returned even when it is not undoable. */
-export function pickUndo(entries: LogEntryView[]): { entry: LogEntryView } | { none: string } {
-  const undone = new Set(entries.flatMap((e) => (e.undoes ? [e.undoes] : [])));
+/** `entries` newest first. The picked entry is returned even when it is not undoable. `skip`:
+ *  entries this client has undone (the log may not show their undo yet). */
+export function pickUndo(
+  entries: LogEntryView[],
+  skip: ReadonlySet<string> = new Set(),
+): { entry: LogEntryView } | { none: string } {
+  const undone = new Set([...skip, ...entries.flatMap((e) => (e.undoes ? [e.undoes] : []))]);
   const entry = entries.find(
     (e) => e.origin === "app" && e.kind !== "undo" && !undone.has(e.id) && e.undo_refusal !== "already undone",
   );
   return entry ? { entry } : { none: NONE };
 }
 
+let inFlight = false;
+
+/** Ctrl+Z. Ignored while an earlier Ctrl+Z is still running (a fast double press would read the
+ *  log before the first undo is in it and pick the same entry again). */
 export async function undoLast(qc: QueryClient): Promise<void> {
-  let entries: LogEntryView[];
+  if (inFlight) return;
+  inFlight = true;
   try {
-    entries = (await api.getLog({ filter: "all", limit: WINDOW })).entries;
-  } catch (e) {
-    notify(e instanceof Error ? e.message : String(e), "error");
-    return;
+    let entries: LogEntryView[];
+    try {
+      entries = (await api.getLog({ filter: "all", limit: WINDOW })).entries;
+    } catch (e) {
+      notify(e instanceof Error ? e.message : String(e), "error");
+      return;
+    }
+    const pick = pickUndo(entries, undoneHere);
+    if ("none" in pick) {
+      notify(pick.none);
+      return;
+    }
+    if (pick.entry.undoable === false) {
+      notify("Can't undo: " + (pick.entry.undo_refusal ?? "not undoable"), "error");
+      return;
+    }
+    await undoEntry(qc, pick.entry.id);
+  } finally {
+    inFlight = false;
   }
-  const pick = pickUndo(entries);
-  if ("none" in pick) {
-    notify(pick.none);
-    return;
-  }
-  if (pick.entry.undoable === false) {
-    notify("Can't undo: " + (pick.entry.undo_refusal ?? "not undoable"), "error");
-    return;
-  }
-  await undoEntry(qc, pick.entry.id);
 }

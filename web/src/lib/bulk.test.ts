@@ -4,6 +4,7 @@ import type {
   ChangeSetModel,
   ConfigView,
   IssueSummary,
+  PartResultView,
   TodoLineView,
   TodoView,
   WorkspaceView,
@@ -15,6 +16,8 @@ import {
   changeSet,
   closeOrReopen,
   columnChoicesFor,
+  outcomeSummary,
+  rekeyLines,
   tagsInSelection,
 } from "./bulk";
 import { cursorRef } from "../state/selectionStore";
@@ -196,7 +199,11 @@ test("outcome counts and lists skipped", () => {
   const res: BulkResponse = {
     entry_id: "e1",
     renamed: {},
-    report: [],
+    report: [
+      { where: "api", msg: "api#1: column", kind: "info", address: "api#1" },
+      { where: "web", msg: "web#2: skipped: workspace web has no column doing", kind: "refused", address: "web#2" },
+      { where: "TODO.md", msg: "line 2: struck", kind: "info", address: null },
+    ],
     results: [
       { address: "api#1", ok: true },
       {
@@ -210,10 +217,74 @@ test("outcome counts and lists skipped", () => {
   };
   const out = bulkOutcome(res, (p) => p.address || `line ${p.line}`);
   expect(out.changed).toBe(2);
+  expect(out.unchanged).toBe(0);
   expect(out.skipped).toEqual([
     { label: "web#2", reason: "workspace web has no column doing" },
     { label: "line 3", reason: "" },
   ]);
+});
+
+test("parts that already had the value count as unchanged", () => {
+  const label = (p: PartResultView) => p.address || `line ${p.line}`;
+  // Reopen on two open issues and an unstruck task: applied, nothing written, no log entry.
+  const none: BulkResponse = {
+    entry_id: null,
+    renamed: {},
+    report: [],
+    results: [
+      { address: "api#1", ok: true },
+      { address: "api#2", ok: true },
+      { address: "", line: 2, ok: true },
+    ],
+  };
+  const out = bulkOutcome(none, label);
+  expect(out).toEqual({ changed: 0, unchanged: 3, skipped: [] });
+  expect(outcomeSummary({ ...out, ignored: [] })).toBe("3 unchanged");
+  // One written, one already so, one skipped.
+  const some: BulkResponse = {
+    entry_id: "e2",
+    renamed: {},
+    report: [
+      { where: "api", msg: "api#1: closed", kind: "info", address: "api#1" },
+      { where: "api", msg: "api#3: skipped: conflict open", kind: "refused", address: "api#3" },
+    ],
+    results: [
+      { address: "api#1", ok: true },
+      { address: "api#2", ok: true },
+      { address: "api#3", ok: false, reason: "conflict open" },
+    ],
+  };
+  const mixed = bulkOutcome(some, label);
+  expect(mixed.changed).toBe(1);
+  expect(mixed.unchanged).toBe(1);
+  expect(outcomeSummary({ ...mixed, ignored: ["x"] })).toBe("1 changed · 1 unchanged · 1 skipped · 1 ignored");
+  expect(outcomeSummary({ changed: 2, unchanged: 0, skipped: [], ignored: [] })).toBe("2 changed");
+  expect(outcomeSummary({ changed: 0, unchanged: 0, skipped: [1], ignored: [] })).toBe("0 changed · 1 skipped");
+});
+
+test("column choices on a TODO selection come from its issue lines", () => {
+  const ws = (name: string, cols: string[]): WorkspaceView => ({
+    name,
+    closed_days: 7,
+    default_column: cols[0],
+    priorities: {},
+    projects: [],
+    columns: cols.map((n) => ({ name: n, mark: n[0], label: null })),
+  });
+  const config: ConfigView = {
+    ignore_synced: false,
+    marks: {},
+    remotes: [],
+    workspaces: [ws("home", ["todo", "doing"]), ws("work", ["backlog", "review"])],
+  };
+  const issues = new Map([["api#1", issue("api#1", { workspace: "work" })]]);
+  // The issue line (api#1) and a plain task: the issue's workspace's columns only.
+  expect(columnChoicesFor(new Set([id(4), id(2)]), issues, config).map((c) => c.name)).toEqual([
+    "backlog",
+    "review",
+  ]);
+  // Only plain tasks: nothing to offer.
+  expect(columnChoicesFor(new Set([id(2), id(3)]), issues, config)).toEqual([]);
 });
 
 test("close or reopen", () => {
@@ -282,4 +353,23 @@ test("tags in selection", () => {
   expect(
     tagsInSelection(new Set(["api#1", id(2), id(1)]), issues, todo),
   ).toEqual(["bug", "errand", "ui"]);
+});
+
+test("selected task lines follow a bulk write", () => {
+  const struck = todoLines.map((l) =>
+    l.index === 2 ? { ...l, text: "- [ ] ~~buy milk~~ #errand", struck: true } : l,
+  );
+  const after: TodoView = { revision: "todo-rev2", lines: struck };
+  const map = rekeyLines(["api#1", id(2), id(3)], todo, after);
+  expect(map.has("api#1")).toBe(false);
+  expect(map.get(id(2))).toBe(cursorRef(lineRef(struck[2])));
+  expect(map.get(id(3))).toBe(id(3));
+  // A line removed: the others are found by their text, the removed one is lost.
+  const removed: TodoView = {
+    revision: "todo-rev3",
+    lines: todoLines.filter((l) => l.index !== 2).map((l, i) => ({ ...l, index: i })),
+  };
+  const m2 = rekeyLines([id(2), id(3)], todo, removed);
+  expect(m2.get(id(2))).toBeNull();
+  expect(m2.get(id(3))).toBe(cursorRef(lineRef(removed.lines[2])));
 });

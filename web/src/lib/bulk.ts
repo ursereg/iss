@@ -10,7 +10,7 @@ import type {
   TodoLineView,
   TodoView,
 } from "../api/types";
-import { findLine, type LineRef } from "./todo";
+import { findLine, lineRef, type LineRef } from "./todo";
 
 export type BulkAction =
   | { kind: "column"; column: string }
@@ -124,17 +124,44 @@ export function bulkRequest(
   return { req, ignored };
 }
 
+/** Whether an applied part wrote anything. The response says so only through its report: a
+ * written issue has an entry `<address>: <what was done>` on its address, a written task line
+ * one `line <n>: <what was done>` on TODO.md; a part that already had the value has none (and
+ * with nothing written at all there is no log entry). */
+function wrote(res: BulkResponse, p: PartResultView): boolean {
+  if (!res.entry_id) return false;
+  return res.report.some((e) =>
+    e.kind !== "refused" &&
+    (p.line != null
+      ? e.where === "TODO.md" && e.msg.startsWith(`line ${p.line}: `)
+      : e.address === p.address && e.msg.startsWith(`${p.address}: `)),
+  );
+}
+
 export function bulkOutcome(
   res: BulkResponse,
   labelOf: (p: PartResultView) => string,
-): { changed: number; skipped: { label: string; reason: string }[] } {
+): { changed: number; unchanged: number; skipped: { label: string; reason: string }[] } {
   let changed = 0;
+  let unchanged = 0;
   const skipped: { label: string; reason: string }[] = [];
   for (const p of res.results) {
-    if (p.ok) changed++;
-    else skipped.push({ label: labelOf(p), reason: p.reason ?? "" });
+    if (!p.ok) skipped.push({ label: labelOf(p), reason: p.reason ?? "" });
+    else if (wrote(res, p)) changed++;
+    else unchanged++;
   }
-  return { changed, skipped };
+  return { changed, unchanged, skipped };
+}
+
+/** The result line: `2 changed · 1 unchanged · 1 skipped · 1 ignored` (zero counts left out,
+ * except `0 changed` when nothing else is said about the applied parts). */
+export function outcomeSummary(r: { changed: number; unchanged: number; skipped: unknown[]; ignored: unknown[] }): string {
+  const parts: string[] = [];
+  if (r.changed || !r.unchanged) parts.push(`${r.changed} changed`);
+  if (r.unchanged) parts.push(`${r.unchanged} unchanged`);
+  if (r.skipped.length) parts.push(`${r.skipped.length} skipped`);
+  if (r.ignored.length) parts.push(`${r.ignored.length} ignored`);
+  return parts.join(" · ");
 }
 
 /** `close` if any selected issue is open or any selected task is not struck, else `reopen`. */
@@ -164,6 +191,7 @@ export function columnChoicesFor(
   const seenWs = new Set<string>();
   const seenCol = new Set<string>();
   for (const id of ids) {
+    // A TODO selection's issue lines are named by their address; plain tasks have no column.
     const it = issues.get(id);
     if (!it || seenWs.has(it.workspace)) continue;
     seenWs.add(it.workspace);
@@ -195,4 +223,30 @@ export function tagsInSelection(
     for (const t of list ?? []) tags.add(t);
   }
   return [...tags].sort();
+}
+
+/** After a bulk write changed TODO.md, the selection's task-line ids (which carry the line's
+ * text) are moved to the lines as they are now: with the same number of lines, line for line
+ * (a bulk edit rewrites task lines in place); otherwise by the old text, nearest the old place.
+ * Returns old id → new id, or null for a line that can't be found any more. Address ids and ids
+ * that didn't name a line of `before` are not in the map. */
+export function rekeyLines(ids: Iterable<string>, before: TodoView, after: TodoView): Map<string, string | null> {
+  const out = new Map<string, string | null>();
+  const sameShape = before.lines.length === after.lines.length;
+  for (const id of ids) {
+    if (!id.startsWith(LINE)) continue;
+    const old = lineOf(id, before);
+    if (!old) continue;
+    let now: TodoLineView | undefined;
+    if (sameShape) {
+      const l = after.lines[old.index];
+      if (l && l.kind === old.kind) now = l;
+    } else {
+      const i = findLine(after.lines, { kind: old.kind, text: old.text, index: old.index });
+      if (i !== null) now = after.lines[i];
+    }
+    const ref = now ? lineRef(now) : null;
+    out.set(id, ref === null ? null : "address" in ref ? ref.address : LINE + JSON.stringify(ref));
+  }
+  return out;
 }

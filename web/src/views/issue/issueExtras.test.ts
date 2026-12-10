@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Comment, TodoLineView } from "../../api/types";
-import { canDelete, commentIso, deletePrompt, sortComments, todoLinesOf } from "./issueExtras";
+import { canDelete, commentIso, deletePrompt, sortComments, tagChoices, todoLinesOf } from "./issueExtras";
 
 const c = (created: string, body: string): Comment => ({
   author: "me",
@@ -43,5 +43,31 @@ describe("issueExtras", () => {
 
   it("says what Delete removes", () => {
     expect(deletePrompt("api#16", 1)).toBe("Delete api#16? Removes the file and its 1 TODO line(s). Ctrl+Z undoes.");
+  });
+});
+
+describe("tagChoices", () => {
+  const issues = [
+    { repo: "api", tags: ["backend", "wip"] },
+    { repo: "web", tags: ["ui"] },
+  ];
+
+  it("with the repo's labels, only labels are known: a tag other issues use is still flagged", () => {
+    const out = tagChoices({ key: "api", local: false, labels: ["backend", "bug"] }, issues);
+    expect(out.flag).toBe(true);
+    expect(out.known.sort()).toEqual(["backend", "bug"]);
+    expect(out.known).not.toContain("wip");
+  });
+
+  it("a local repo or labels not read yet flags nothing and completes from the repo's tags", () => {
+    for (const repo of [
+      { key: "api", local: true, labels: ["backend"] },
+      { key: "api", local: false, labels: null },
+    ]) {
+      const out = tagChoices(repo, issues);
+      expect(out.flag).toBe(false);
+      expect(out.known.sort()).toEqual(["backend", "wip"]);
+    }
+    expect(tagChoices(undefined, issues)).toEqual({ known: [], flag: false });
   });
 });
