@@ -24,16 +24,22 @@ class LabelGate:
             # pull never needs labels: whatever went wrong, it goes on without them
             if e.status in (401, 403):
                 gl.labels_unreadable = True
-                rep.add(f"remote {gl.name}", "can't read labels (token needs Label: Read); new labels not checked")
+                rep.add(
+                    f"remote {gl.name}",
+                    "can't read labels (token needs Label: Read); new labels not checked",
+                    "warning",
+                )
             elif e.status == 404:
                 rep.add(
                     repo.key,
                     f"can't read labels: {repo.path} not found, or the token can't see it; new labels not checked",
+                    "warning",
                 )
             else:
-                rep.add(repo.key, f"can't read labels ({e}); new labels not checked")
+                rep.add(repo.key, f"can't read labels ({e}); new labels not checked", "warning")
 
-    def admit(self, names: set[str], what: str) -> bool:
+    def admit(self, names: set[str], what: str, address: str | None = None) -> bool:
+        """`address`: the issue being pushed or created, set on the report lines."""
         if self.known is None:
             return True
         unknown = sorted(set(names) - self.known)
@@ -47,24 +53,36 @@ class LabelGate:
         if self.policy == "group":
             group = path.rpartition("/")[0]
             if not group:
-                self.rep.add(key, f"{what}: ✗ can't create group label {lst}: {path} isn't in a group; nothing pushed")
+                self.rep.add(
+                    key,
+                    f"{what}: ✗ can't create group label {lst}: {path} isn't in a group; nothing pushed",
+                    "refused",
+                    address,
+                )
                 return False
             if self.dry:
-                self.rep.add(key, f"{what}: would create group label {lst} in {group}")
+                self.rep.add(key, f"{what}: would create group label {lst} in {group}", address=address)
                 return True
             for n in unknown:
                 try:
                     self.gl.create_group_label(group, n)
                 except ApiError as e:
-                    self.rep.add(key, f"{what}: ✗ couldn't create group label {n} in {group} ({e}); nothing pushed")
+                    self.rep.add(
+                        key,
+                        f"{what}: ✗ couldn't create group label {n} in {group} ({e}); nothing pushed",
+                        "refused",
+                        address,
+                    )
                     return False
                 self.known.add(n)
-                self.rep.add(key, f"created group label {n} in {group}")
+                self.rep.add(key, f"created group label {n} in {group}", address=address)
             return True
         self.rep.add(
             key,
             f"{what}: ✗ label {lst} doesn't exist in {path} or its groups; nothing pushed. "
             "Create it in GitLab, fix the tag, or sync with --project-labels / --group-labels",
+            "refused",
+            address,
         )
         return False
 

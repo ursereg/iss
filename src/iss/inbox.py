@@ -127,7 +127,9 @@ def apply_inbox(root: Root, events: list[InboxEvent], rep: Report, dry: bool):
             if all(e.first for e in evs):
                 continue  # a first run reports what matches now; you already have these listed
             if k not in root.state.bubbles:
-                rep.add("TODO.md", f"{'would flag' if dry else BUBBLE} {ref} ({reasons})")
+                rep.add(
+                    "TODO.md", f"{'would flag' if dry else BUBBLE} {ref} ({reasons})", address=root.address_of(items[k])
+                )
                 if not dry:
                     root.state.bubbles.append(k)
             continue
@@ -135,7 +137,7 @@ def apply_inbox(root: Root, events: list[InboxEvent], rep: Report, dry: bool):
             continue
         reasons = ", ".join(dict.fromkeys(e.reason for e in evs if e.reason not in BUBBLE_ONLY))
         heading = IMPORT_HEADING if all(e.first for e in evs) else INBOX_HEADING
-        rep.add("TODO.md", f"{'would add' if dry else '+'} {ref} ({reasons})")
+        rep.add("TODO.md", f"{'would add' if dry else '+'} {ref} ({reasons})", address=root.address_of(items[k]))
         add[heading].append(line)
         listed.add(k)
     if dry:

@@ -25,9 +25,9 @@ def report_unmapped(root: Root, wss: list[Workspace], rep: Report) -> None:
     """Folders no repo maps to, and group repos skipped because their folder is taken."""
     for ws in wss:
         for c in ws.clashes:
-            rep.add(ws.name, c)
+            rep.add(ws.name, c, "warning")
         for d in unmapped_dirs(ws):
-            rep.add(ws.name, f"{rel(d, ws.dir)}/: not mapped to any repo; not synced (move or delete it)")
+            rep.add(ws.name, f"{rel(d, ws.dir)}/: not mapped to any repo; not synced (move or delete it)", "warning")
 
 
 BEGIN = "# >>> iss: generated, edits here are overwritten"

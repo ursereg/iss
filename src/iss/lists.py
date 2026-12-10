@@ -6,6 +6,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from iss.address import repo_address
 from iss.config import Repo, Root, Workspace
 from iss.issuefile import load_locals, update_frontmatter
 from iss.merge import has_markers
@@ -199,7 +200,7 @@ def ingest(root: Root, rep: Report, write=True) -> set[str]:
     known = label_names(root, items)
     for w in root.workspaces.values():
         if (w.dir / "TODO.md").exists():
-            rep.add(f"{w.name}/TODO.md", f"{w.name}/TODO.md is no longer used; move its lines to TODO.md")
+            rep.add(f"{w.name}/TODO.md", f"{w.name}/TODO.md is no longer used; move its lines to TODO.md", "warning")
     docs = [(w.dir / "BOARD.md", w) for w in root.workspaces.values()] + [(root.dir / "TODO.md", None)]
     proposals: dict[str, list[tuple[str, dict, Item]]] = {}
     for doc, board_ws in docs:
@@ -221,12 +222,13 @@ def ingest(root: Root, rep: Report, write=True) -> set[str]:
             else:
                 key, problem = resolve_link(root, doc.parent, p["link"], items)
                 if key is None:
-                    rep.add(where, f"{p['link']}: {problem}")
+                    rep.add(where, f"{p['link']}: {problem}", "warning")
                     continue
             prev, it = rendered.get(key), items.get(key)
             if not prev or not it or "column" not in prev:  # "column": skip state from before phase 1
                 continue
             ws, name = it.repo.ws, root.key(it.path)
+            addr = root.address_of(it)
             up = {}
             if p["title"] and p["title"] != " ".join(prev["title"].split()):
                 up["title"] = p["title"]
@@ -239,11 +241,13 @@ def ingest(root: Root, rep: Report, write=True) -> set[str]:
             elif p["mark"] != prev["mark"]:
                 col = ws.columns.for_mark(p["mark"], ws.marks)
                 if col is None:
-                    rep.add(where, f"{name}: this workspace has no column for [{p['mark']}]; left as is")
+                    rep.add(
+                        where, f"{name}: this workspace has no column for [{p['mark']}]; left as is", "refused", addr
+                    )
                 elif col != prev["column"]:
                     up["column"] = col
             if p["struck"] is None:
-                rep.add(where, f"{name}: ~~ doesn't wrap the whole line; open/closed left as is")
+                rep.add(where, f"{name}: ~~ doesn't wrap the whole line; open/closed left as is", "warning", addr)
             elif p["struck"] != prev["closed"]:
                 up["closed"] = p["struck"]
             tags = set()
@@ -252,7 +256,7 @@ def ingest(root: Root, rep: Report, write=True) -> set[str]:
                     continue
                 lab, problem = tag_label(ws, t, known)
                 if problem:
-                    rep.add(where, f"{name}: {problem}")
+                    rep.add(where, f"{name}: {problem}", "warning", addr)
                 else:
                     tags.add(lab)
             tags = sorted(tags)
@@ -276,13 +280,15 @@ def ingest(root: Root, rep: Report, write=True) -> set[str]:
                 where,
                 f"{key}: edited differently in {', '.join(sorted({w for w, _, _ in props}))}; "
                 "nothing applied, make the copies agree",
+                "refused",
+                root.address_of(it),
             )
             continue
         if write:
             update_frontmatter(it.path, up)
         else:
             it.repo.ws.pending.setdefault(it.path.resolve(), {}).update(up)
-        rep.add(where, f"{key}: {', '.join(up)} edited on the list")
+        rep.add(where, f"{key}: {', '.join(up)} edited on the list", address=root.address_of(it))
     return held
 
 
@@ -442,11 +448,15 @@ def warn_unknown_tags(root: Root, rep: Report, wss: list):
                 continue
             by_iid, new, _ = load_locals(repo)
             for L in [*by_iid.values(), *new]:
+                iid = L.meta.get("iid")
+                ident = int(iid) if iid not in (None, "") else "new-" + L.path.stem.removeprefix("new-")
                 for t in L.rec["tags"]:
                     if t not in cached:
                         rep.add(
                             repo.key,
                             f"{root.key(L.path)}: #{tagify(t)} isn't a label in {repo.path} yet (as of the last sync)",
+                            "warning",
+                            repo_address(root, repo, ident),
                         )
 
 

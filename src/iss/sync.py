@@ -5,6 +5,7 @@ import re
 import shutil
 from pathlib import Path
 
+from iss.address import repo_address
 from iss.config import CATCHALL, LabelPolicy, Repo, Root, Workspace, add_catchall
 from iss.errors import ApiError
 from iss.gitlab import GitLab, issue_ref
@@ -30,7 +31,7 @@ def refresh_groups(root: Root, gl: GitLab, remote: str, wss: list[Workspace], re
                 paths = gl.group_projects(g.spec.path)
             except ApiError as e:
                 kept = "using its last listing" if g.ref in root.state.groups else "not mirrored until it can be listed"
-                rep.add(where, f"✗ can't list group {g.ref} ({e}); {kept}")
+                rep.add(where, f"✗ can't list group {g.ref} ({e}); {kept}", "warning")
                 continue
             before = {r.path: r.name for r in ws.repos if r.group == g.ref}
             root.state.groups[g.ref] = paths
@@ -77,7 +78,10 @@ def sync_repo(
     last = st.last_sync
     locals_, new_locals, errors = load_locals(repo)
     for e in errors:
-        rep.add(repo.key, f"skipped (can't read) {e}")
+        m = re.match(r"(\d+)-", e)
+        rep.add(
+            repo.key, f"skipped (can't read) {e}", "warning", repo_address(root, repo, int(m.group(1))) if m else None
+        )
     # issues whose file can't be read are left completely alone: writing GitLab's version
     # to that path would throw away whatever the user has in it
     unreadable = {int(m.group(1)) for e in errors if (m := re.match(r"(\d+)-", e))}
@@ -104,22 +108,28 @@ def sync_repo(
             try:
                 fetched[iid] = gl.issue(repo.path, iid)
             except ApiError as e:
-                rep.add(repo.key, f"#{iid}: can't fetch from GitLab ({e}); left alone")
+                rep.add(
+                    repo.key,
+                    f"#{iid}: can't fetch from GitLab ({e}); left alone",
+                    "warning",
+                    repo_address(root, repo, iid),
+                )
 
     for iid in sorted(set(fetched) - unreadable):
         sync_issue(root, gl, repo, fetched[iid], locals_.get(iid), bases.get(iid), push, dry, rep, gate, trig)
 
     for L in new_locals:
+        new_addr = repo_address(root, repo, "new-" + L.path.stem.removeprefix("new-"))
         if root.key(L.path) in held:
-            rep.add(repo.key, f"{L.path.name}: not created while its list copies disagree")
+            rep.add(repo.key, f"{L.path.name}: not created while its list copies disagree", "refused", new_addr)
             continue
         if not push:
-            rep.add(repo.key, f"{L.path.name}: new, will be created on `iss sync`")
+            rep.add(repo.key, f"{L.path.name}: new, will be created on `iss sync`", address=new_addr)
             continue
-        if not gate.admit(set(new_issue_labels(ws, L.rec)), L.path.name):
+        if not gate.admit(set(new_issue_labels(ws, L.rec)), L.path.name, new_addr):
             continue
         if dry:
-            rep.add(repo.key, f"{L.path.name}: would create “{L.rec['title']}”")
+            rep.add(repo.key, f"{L.path.name}: would create “{L.rec['title']}”", address=new_addr)
             continue
         create_issue(root, gl, repo, L, rep, renames)
 
@@ -170,14 +180,14 @@ def inbox_server(
 
     def refused(e: ApiError, what: str, perm: str, trigger: str) -> bool:
         if e.status in (401, 403):
-            rep.add(where, f"can't list {what} (token needs {perm}); {trigger}: using mirrored repos only")
+            rep.add(where, f"can't list {what} (token needs {perm}); {trigger}: using mirrored repos only", "warning")
             return True
-        rep.add(where, f"✗ listing {what}: {e}")
+        rep.add(where, f"✗ listing {what}: {e}", "warning")
         return True
 
     if ib.assigned == "server":
         if not me:
-            rep.add(where, "inbox assigned: server needs username:; using mirrored repos only")
+            rep.add(where, "inbox assigned: server needs username:; using mirrored repos only", "warning")
         else:
             try:
                 lst = gl.assigned_issues()
@@ -233,7 +243,12 @@ def inbox_server(
                 try:
                     by_path[it.repo.path][it.meta["iid"]] = gl.issue(it.repo.path, it.meta["iid"])
                 except ApiError as e:
-                    rep.add(it.repo.key, f"#{it.meta['iid']}: can't fetch from GitLab ({e}); left alone")
+                    rep.add(
+                        it.repo.key,
+                        f"#{it.meta['iid']}: can't fetch from GitLab ({e}); left alone",
+                        "warning",
+                        repo_address(root, it.repo, it.meta["iid"]),
+                    )
     for path, listing in sorted(by_path.items()):
         repo = add_catchall(ws, rname, path)
         sync_repo(root, gl, repo, push, dry, rep, renames, held, policy, events, listing=listing)
@@ -311,7 +326,9 @@ def sync_issue(
     ws = repo.ws
     R = from_remote(js, ws)
     iid = R["meta"]["iid"]
+    assert iid is not None  # an issue fetched from GitLab always has one
     where = repo.key
+    addr = repo_address(root, repo, iid)
     # a new comment does not change updated_at on gitlab.com, so compare the count too
     if (
         B
@@ -332,24 +349,30 @@ def sync_issue(
             where,
             f"#{iid}: has {len(several)} board labels ({', '.join(several)}); treated as "
             f"“{R['column']}”, the others go when you next change its column",
+            address=addr,
         )
 
     if L is None:
         if dry:
-            rep.add(where, f"#{iid}: would download “{R['title']}”")
+            rep.add(where, f"#{iid}: would download “{R['title']}”", address=addr)
             return
         write_if_changed(path, render_issue(R, R["meta"], repo, notes))
         save_base(root, repo, R, notes)
         if not B or changed_fields(R, B):
-            rep.add(where, f"#{iid}: ↓ {'new' if not B else 'restored'} “{R['title']}”")
+            rep.add(where, f"#{iid}: ↓ {'new' if not B else 'restored'} “{R['title']}”", address=addr)
         elif new_notes:
-            rep.add(where, f"#{iid}: ↓ {new_notes}")
+            rep.add(where, f"#{iid}: ↓ {new_notes}", address=addr)
         return
 
     lrec = L.rec
     assert lrec is not None  # load_locals only hands over files that parsed
     if L.conflict or has_markers(lrec["description"]):
-        rep.add(where, f"#{iid}: ⚠ unresolved conflict in {path.name}; fix it and remove the `conflict:` key")
+        rep.add(
+            where,
+            f"#{iid}: ⚠ unresolved conflict in {path.name}; fix it and remove the `conflict:` key",
+            "conflict",
+            addr,
+        )
         return
 
     base = B or {}
@@ -358,7 +381,12 @@ def sync_issue(
     local_changed = changed_fields(lrec, B) if B else changed_fields(lrec, R)
 
     if conflicts:
-        rep.add(where, f"#{iid}: ⚠ conflict in {', '.join(conflicts)}, edited on both sides; see {path.name}")
+        rep.add(
+            where,
+            f"#{iid}: ⚠ conflict in {', '.join(conflicts)}, edited on both sides; see {path.name}",
+            "conflict",
+            addr,
+        )
         if not dry:
             write_if_changed(path, render_issue(merged, R["meta"], repo, notes, L.new_comment, conflicts))
             save_base(root, repo, R, notes)
@@ -368,13 +396,13 @@ def sync_issue(
     refused = False
     if push and (data or est or L.new_comment):
         adding = {l for l in data.get("add_labels", "").split(",") if l}
-        refused = bool(adding) and not gate.admit(adding, f"#{iid}")
+        refused = bool(adding) and not gate.admit(adding, f"#{iid}", addr)
     if push and not refused and (data or est or L.new_comment):
         what = describe_payload(data, est, merged)
         if L.new_comment:
             what = (what + ", " if what else "") + "comment"
         if dry:
-            rep.add(where, f"#{iid}: would push {what}")
+            rep.add(where, f"#{iid}: would push {what}", address=addr)
             return
         if data:
             gl.update(repo.path, iid, data)
@@ -386,24 +414,24 @@ def sync_issue(
         notes = gl.notes(repo.path, iid)
         write_if_changed(path, render_issue(R, R["meta"], repo, notes))
         save_base(root, repo, R, notes)
-        rep.add(where, f"#{iid}: ↑ {what}")
+        rep.add(where, f"#{iid}: ↑ {what}", address=addr)
         if remote_changed or new_notes:
             changed = [*remote_changed, new_notes] if new_notes else remote_changed
-            rep.add(where, f"#{iid}: ↓ merged remote change in {', '.join(changed)}")
+            rep.add(where, f"#{iid}: ↓ merged remote change in {', '.join(changed)}", address=addr)
         return
 
     down = remote_changed + ([new_notes] if new_notes else [])
     if dry:
         if down:
-            rep.add(where, f"#{iid}: would merge remote change in {', '.join(down)}")
+            rep.add(where, f"#{iid}: would merge remote change in {', '.join(down)}", address=addr)
         return
     meta = R["meta"].copy()
     write_if_changed(path, render_issue(merged, meta, repo, notes, L.new_comment))
     save_base(root, repo, R, notes)
     if down:
-        rep.add(where, f"#{iid}: ↓ {', '.join(down)}")
+        rep.add(where, f"#{iid}: ↓ {', '.join(down)}", address=addr)
     if local_changed and not push and not refused:
-        rep.add(where, f"#{iid}: local change in {', '.join(local_changed)} (push with `iss sync`)")
+        rep.add(where, f"#{iid}: local change in {', '.join(local_changed)} (push with `iss sync`)", address=addr)
 
 
 def create_issue(root, gl, repo, L: Local, rep, renames):
@@ -429,4 +457,8 @@ def create_issue(root, gl, repo, L: Local, rep, renames):
     if new_path != L.path:
         renames[root.key(L.path)] = root.key(new_path)
         L.path.unlink()
-    rep.add(repo.key, f"#{iid}: ↑ created “{R['title']}” ({L.path.name} → {new_path.name})")
+    rep.add(
+        repo.key,
+        f"#{iid}: ↑ created “{R['title']}” ({L.path.name} → {new_path.name})",
+        address=repo_address(root, repo, iid),
+    )
