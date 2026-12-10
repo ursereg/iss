@@ -221,3 +221,115 @@ Stage 2 review (fresh reviewer against the design; nine findings, all fixed in `
   the frontend sends. The server tests' client sends it too (`tests/server/conftest.py`).
 - Left as found: Starlette's TestClient warns that `httpx` should become `httpx2`
   (third-party deprecation, no effect on behaviour).
+
+## Stage 3: frontend shell
+
+Plan: `docs/superpowers/plans/2026-12-10-web-app-stage3-frontend-shell.md`. Its "Decisions"
+section has the full text and reasons of 1–23; in short:
+
+- **Libraries:** drag and drop with `@atlaskit/pragmatic-drag-and-drop` (framework-free, native
+  HTML5 drag across tab groups and virtualised rows) (1); `markdown-it` with `html: false` and a
+  link whitelist, so issue text from GitLab can't run code on a page that writes to the local
+  API (2); `@tanstack/solid-table@^8.21`, not 9 (v9 changed the API; only sorting is needed) (22).
+- **URLs:** TanStack Router follows the focused tab (`/todo`, `/project?…`, `/issue?address=…`);
+  opening a URL opens or focuses that tab; `/` keeps the remembered arrangement. Several views
+  are visible at once, so no route owns the page (3). One tab per view (15).
+- **API types** generated from `/openapi.json` (`npm run gen:api`, committed), so the frontend
+  can't drift from `models.py` silently; `typescript@~5.9` for `openapi-typescript` 7 (4).
+- **Filter:** priorities match exactly; `#x` also matches the column; free words match title and
+  short ref; unknown `key:value` is a word; bad dates and `is:` values are reported in the box and
+  ignored; `is:open`, `is:local` added; TODO issue lines filter on the issue's summary (5).
+- **TODO:** `Alt+↑/↓` crosses headings, sent as one stage 2 move (6); `t` uses the last heading,
+  `Shift+T` always asks; an issue already on the TODO is not sent again (7); rows show the line as
+  in the file with a pending mark, `#column` hidden since the mark shows it (12).
+- **Theme** stores an explicit choice ("system" by default, dark when the OS says nothing), applied
+  by a pre-paint script so there is no flash (8). **Remote colours:** `--accent`, `--ok`, then added
+  `--remote-3`/`--remote-4`, repeating; local remotes `--warn` (9).
+- **Keys** beyond those 2.8 names (it says "everything has a key"): `0`–`3`, `d`, `s`, `#`, `m`,
+  `h`, `a`/`A`, `Delete`, `i`, `Shift+T` (10); `Alt+1..3` as well as `Ctrl+1..3`, since browsers
+  keep `Ctrl+1..8` for their own tabs (11).
+- **Board:** order inside a column is priority, due, number (BOARD.md's hand order isn't in the
+  API) (13); columns not virtualised, so drag targets stay mounted; List mode is (14).
+- **No optimistic updates:** writes answer in ~0.2 s; the cache is set from responses and events;
+  a 409 refetches and says why, nothing is retried (16).
+- **Stage 4 hooks:** Enter opens an issue tab showing the Preview content full width; `n` and
+  `Ctrl+Z` say "not built yet" (17); Log, Sync, Conflicts (with its count), Labels are placeholder
+  dock tabs (18); list edits waiting show in the top bar with Apply (19).
+- **Fonts** latin + latin-ext, Plex Sans Condensed 400/500/600, Plex Mono 400 (20). **Browser test**
+  fixture made with the real CLI on two local remotes, no network; Playwright pinned to 1.65.2 for
+  its cached browser (21). **Dev server** proxies `/api` with `--allow-origin`, so the guard stays
+  on in development (23).
+
+Environment, found while building:
+
+- `/tmp` (and the scratchpad under it) is `noexec`: Vite's native binaries (rolldown) fail there,
+  so all npm work stays in `web/`.
+- `@kobalte/core` 2.x requires `solid-js` 2, while the `@tanstack/solid-*` adapters need
+  `solid-js` ^1.6: pinned `solid-js@^1.9` and `@kobalte/core@^0.13` (installed 0.13.15). Vite
+  installed as 8.4.2; Playwright uses the cached `chrome-headless-shell` in `~/.cache/ms-playwright`.
+
+Notes from the build (checked against `web/` as committed):
+
+- **Non-suspending queries** (`0ac6285`, `web/src/data/queries.ts` `createQuery`): solid-query's
+  `useQuery` reads `.data` as a resource, so a freshly mounted component, or a key not yet cached,
+  suspended up to the router's root `<Suspense>`; the whole app was unmounted and remounted each
+  time the Preview moved to another issue (scroll reset, a click in progress lost; this was the
+  "first click in an unfocused group does nothing" bug). `createQuery` drives a query-core
+  `QueryObserver` into a plain Solid store: `.data` is just undefined until fetched. Also in that
+  commit: the tab body reads its tab through a memo, so focusing a group no longer rebuilds the
+  board's rows between pointerdown and click (one click focuses and selects).
+- **Workspace switch as default scope** (design 2.4) was missing after the top-bar task; fixed in
+  `0ac6285`: the `+` menu's first project entries open the selected workspace (no workspace: all
+  issues, List mode).
+- **Column picker** showed the GitLab label instead of the column name; fixed in `0ac6285` (name,
+  mark as the hint), the same as board and list show.
+- **Review fixes** (`cf32c09`):
+  - TODO edits are pinned to the line and, for issue lines, the issue revision seen when the edit
+    started. Rows are keyed by line (`rowKeys`), not index, so a row and its open editor stay put
+    when TODO.md changes above them; a write goes to that line only if `relocate` finds it with
+    certainty (same text at the old index, or the only such line), else nowhere. Reason: Review
+    Focus 2, an action must never land on a line that moved.
+  - What was typed is kept: an open editor survives refetches; if its line changed or went away,
+    the text is kept in an alert row with Re-apply (opens the field on the cursor line with that
+    text), Copy and Dismiss, instead of being lost or written elsewhere.
+  - Board cards: the title wins. It keeps a minimum share; meta shrinks first, and as the card
+    narrows tags, then estimate, then due are hidden and priority collapses to `!` (container
+    queries). Before, meta squeezed titles to a few characters.
+  - TODO meta (tags, priority, due, estimate) sit in fixed-width right-aligned slots so they line
+    up down the file; List rows held to exactly one row height.
+  - `Backspace` no longer removes a TODO line, only `Delete`: too easy to hit, and removal has no
+    undo until stage 4.
+  - Project tabs whose scope is missing from the config are kept, showing "scope not found in
+    config" with a Close tab button, instead of being closed on config load: the gap may be
+    transient (a file mid-save). This reverses the plan's "prunes project tabs whose scope
+    vanished" (Review Focus 4); the test now says "keeps project tabs whose scope is missing".
+  - Key hints: `c` cross out added to the TODO hints; the global hint shows `Ctrl+1..3` (the
+    design's key) though `Alt+1..3` stays bound.
+  - Browser test extended: Enter opens the issue tab, edit lands on its own line when TODO.md
+    changes above it, typing kept and re-applied, board titles readable, list row height, TODO
+    columns aligned, missing-scope tab.
+
+Differences from the design (2.3–2.9, stage 3 parts):
+
+- **Sync progress** shows in the top bar beside Pull/Sync (`sync: <phase> n/m`); the status line
+  only says "syncing…" and the last sync time. Plan Decision 18 said status line; the top bar is
+  next to the buttons that start it. Moves to Dock: Sync in stage 4.
+- **`Alt+1..3`** focus groups as well as `Ctrl+1..3` (browsers swallow `Ctrl+1..8`).
+- **Keys beyond 2.8:** plan Decision 10's quick-field keys, `Alt+↑/↓`, and `←`/`→` across board
+  columns; the latter are handled in `BoardMode.tsx`, not in `lib/keys.ts`, since they only mean
+  something on a board.
+- **Kobalte** is used for menus and popovers; the tab strip is custom so tabs can be dragged
+  between groups (design 2.3 lists tabs under Kobalte).
+- **Filter** has `is:open` and `is:local` beyond 2.6's list.
+- **Tokens:** two colours added to 2.9 (`--remote-3`, `--remote-4`) for a third and fourth
+  GitLab remote; 2.9 names only two remote colours.
+- **List mode** has the selection checkboxes but no bulk bar actions (stage 4).
+
+Existing tests changed: none (outside `web/`, only README changed).
+
+Deferred to stage 4 (hooks in place): issue editor (`IssueTab.tsx` route; Enter and go-to
+already open it); description editing, comments, revert, delete, reload-on-change; bulk edit
+actions (selection and "n selected" exist in List mode and the TODO); Dock: Log and undo
+(`Ctrl+Z` resolves to `undo`); Dock: Sync (Pull/Sync and progress exist); Dock: Conflicts (count
+shown); Dock: Labels; new-issue dialog (`n` resolves to `new`); search view (server full-text
+search); config files view; the browser test's bulk-edit and undo steps.
