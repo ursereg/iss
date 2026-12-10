@@ -6,7 +6,7 @@ operation's own write, `refresh_lists`, save state, the operation's log entry, u
 
 from __future__ import annotations
 
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -90,14 +90,19 @@ def session(
     rep: Report | None = None,
     track_todo: bool = False,
     workspaces: list[str] | None = None,
+    before_external: Callable[[Root], None] | None = None,
 ) -> Generator[Session]:
     """Run a writing operation in the shared order. On `Refused` the steps after the operation
     still run (files may hold list edits applied before it) and the exception is re-raised; on
     any other exception only the lock is released. `workspaces`: names checked before anything
-    is written (an unknown one raises `UserError` with nothing applied or logged)."""
+    is written (an unknown one raises `UserError` with nothing applied or logged).
+    `before_external`: called with the fresh `Root` under the lock, before list edits are
+    applied (e.g. a revision check); if it raises, nothing is applied or logged."""
     with lock.hold(root_dir, f"{origin} {what}", wait):
         root = Root(root_dir)
         root.select(workspaces)
+        if before_external is not None:
+            before_external(root)
         rep = rep if rep is not None else Report()
         start = len(rep.entries)
         ext = apply_external(root, rep)

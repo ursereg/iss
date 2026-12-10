@@ -7,7 +7,7 @@ from iss import lock, oplog, ops
 from iss.cli import main
 from iss.config import Root
 from iss.errors import Refused, UserError
-from iss.issuefile import FIELDS, revision
+from iss.issuefile import FIELDS, read_local, revision
 from iss.lists import Item, item_at, repo_of
 from iss.session import session
 
@@ -73,9 +73,10 @@ def test_status_unmapped_folder(env):
 def test_list_edit_logged_as_external(env):
     root, _ = pulled(env)
     bump_priority_on_board(root)
+    n = len(oplog.read(root))
     run("board")
     entries = oplog.read(root)
-    assert len(entries) == 1
+    assert len(entries) == n + 1
     e = entries[0]
     assert e.origin == "external" and e.kind == "edit"
     assert e.addresses == ["a:group/api#1"]
@@ -85,7 +86,7 @@ def test_list_edit_logged_as_external(env):
     assert e.targets[0].fields["priority"] == {"old": 0, "new": 2}
     assert any("priority edited on the list" in r["msg"] for r in e.report)
     run("board")
-    assert len(oplog.read(root)) == 1
+    assert len(oplog.read(root)) == n + 1
 
 
 def test_ingest_applied_estimate_in_seconds(env):
@@ -112,6 +113,7 @@ def test_cli_waits_for_lock_then_says_who(env, capsys, monkeypatch):
 def test_refused_op_still_refreshes_and_unlocks(env):
     root, _ = pulled(env)
     bump_priority_on_board(root)
+    n = len(oplog.read(root))
     key = "work/example/api/1-thing.md"
     with pytest.raises(Refused, match="not today"), session(root, "app", "edit"):
         raise Refused("not today")
@@ -121,7 +123,8 @@ def test_refused_op_still_refreshes_and_unlocks(env):
     assert lock.holder_info(root) is None
     with lock.hold(root, "next", wait=0):
         pass
-    assert [e.origin for e in oplog.read(root)] == ["external"]
+    after = oplog.read(root)
+    assert [e.origin for e in after[: len(after) - n]] == ["external"]
 
 
 def test_other_exception_only_unlocks(env):
@@ -176,16 +179,18 @@ def test_unknown_workspace_refused_before_list_edits(env, capsys, cmd):
     root, _ = pulled(env)
     bump_priority_on_board(root)
     state_before = (root / ".sync" / "state.json").read_text()
+    log_before = oplog.read(root)
     assert main([cmd, "bogus"]) == 2
     assert "unknown workspace(s): bogus" in capsys.readouterr().err
     assert "priority: 2" not in issue_file(root, "api", 1).read_text()
     assert (root / ".sync" / "state.json").read_text() == state_before
-    assert oplog.read(root) == []
+    assert oplog.read(root) == log_before
     assert lock.holder_info(root) is None
 
 
 def test_new_issue_returns_item_and_logs(env):
     root, _ = pulled(env)
+    n = len(oplog.read(root))
     res = ops.new_issue(root, "work/example/api", "Write docs ! #bug", body="Some text")
     f = root / "work" / "example" / "api" / "new-write-docs.md"
     assert res.address == "a:group/api#new-write-docs"
@@ -193,7 +198,7 @@ def test_new_issue_returns_item_and_logs(env):
     assert res.item.rec["priority"] == 1 and res.item.rec["description"] == "Some text"
     assert res.revision == revision(f)
     entries = oplog.read(root)
-    assert len(entries) == 1 and entries[0].id == res.entry_id
+    assert len(entries) == n + 1 and entries[0].id == res.entry_id
     e = entries[0]
     assert e.origin == "cli" and e.kind == "new" and e.addresses == [res.address]
     t = e.targets[0]
@@ -235,3 +240,187 @@ def test_new_issue_tag_problem_before_list_edits(env, capsys):
     i_edit = next(i for i, (_, m) in enumerate(lines) if "priority" in m and "!!!" not in m)
     assert i_tag < i_edit
     assert "priority: 2" in issue_file(root, "api", 1).read_text()
+
+
+def test_edit_fields_and_log(env):
+    root, a = pulled(env)
+    res = ops.edit_issue(root, "a:group/api#1", {"title": "New", "priority": 2}, add_tags=["x"])
+    f = issue_file(root, "api", 1)
+    assert res.item is not None and res.item.rec["title"] == "New"
+    assert res.item.rec["tags"] == ["x"] and res.item.rec["priority"] == 2
+    assert res.address == "a:group/api#1" and res.revision == revision(f)
+    e = oplog.read(root)[0]
+    assert e.id == res.entry_id and e.kind == "edit" and e.origin == "cli"
+    t = e.targets[0]
+    assert t.fields["title"] == {"old": "Thing", "new": "New"}
+    assert t.fields["tags"] == {"old": [], "new": ["x"]}
+    assert t.fields["priority"] == {"old": 0, "new": 2}
+    assert lock.holder_info(root) is None
+    run("sync", "-r", "a")
+    i = a.issue("group/api", 1)
+    assert i["title"] == "New" and "x" in i["labels"] and "priority::medium" in i["labels"]
+
+
+def test_edit_description_keeps_comments(env):
+    root, a, _ = env
+    a.add_issue("group/api", "Thing", description="Old text")
+    a.comment("group/api", 1, "Any update?")
+    run("pull", "-r", "a")
+    f = issue_file(root, "api", 1)
+    tail = f.read_text()[f.read_text().index("<!-- iss:comments") :]
+    ops.edit_issue(root, "a:group/api#1", {"description": "New text\nsecond line"})
+    text = f.read_text()
+    assert text.endswith(tail) and "New text\nsecond line" in text and "Old text" not in text
+    d = oplog.read(root)[0].targets[0].fields["description"]
+    assert d["diff"] and len(d["old_hash"]) == 16 and len(d["new_hash"]) == 16
+    assert d["old_hash"] != d["new_hash"]
+
+
+def test_edit_refused_on_stale_revision(env):
+    root, _ = pulled(env)
+    res = ops.edit_issue(root, "a:group/api#1", {"priority": 1})
+    f = issue_file(root, "api", 1)
+    fm_edit(f, title="By hand")
+    before, n = f.read_bytes(), len(oplog.read(root))
+    with pytest.raises(Refused, match="changed since revision"):
+        ops.edit_issue(root, "a:group/api#1", {"title": "Mine"}, revision=res.revision)
+    assert f.read_bytes() == before
+    assert len(oplog.read(root)) == n
+    ok = ops.edit_issue(root, "a:group/api#1", {"title": "Mine"}, revision=revision(f))
+    assert ok.item is not None and ok.item.rec["title"] == "Mine"
+
+
+@pytest.mark.parametrize(
+    ("changes", "tags", "msg"),
+    [
+        ({"column": "nonsense"}, [], "workspace work has no column nonsense"),
+        ({"priority": 5}, [], "priority"),
+        ({"due": "tomorrow"}, [], "bad due date"),
+        ({}, ["priority::high"], "is a priority label"),
+        ({"title": "  "}, [], "title"),
+        ({"colour": "red"}, [], "unknown field colour"),
+        ({"estimate": "lots"}, [], "bad estimate"),
+    ],
+)
+def test_edit_refusals(env, changes, tags, msg):
+    root, _ = pulled(env)
+    f = issue_file(root, "api", 1)
+    before, n = f.read_bytes(), len(oplog.read(root))
+    with pytest.raises(Refused, match=msg):
+        ops.edit_issue(root, "a:group/api#1", changes, add_tags=tags)
+    assert f.read_bytes() == before
+    assert len(oplog.read(root)) == n
+    assert lock.holder_info(root) is None
+
+
+def test_edit_refused_on_open_conflict(env):
+    root, _ = pulled(env)
+    f = issue_file(root, "api", 1)
+    fm_edit(f, conflict={"title": "Theirs"})
+    before, n = f.read_bytes(), len(oplog.read(root))
+    with pytest.raises(Refused, match="a:group/api#1: conflict open; resolve it first"):
+        ops.edit_issue(root, "a:group/api#1", {"title": "Mine"})
+    assert f.read_bytes() == before
+    assert len(oplog.read(root)) == n
+
+
+def test_edit_refused_unknown_address(env):
+    root, _ = pulled(env)
+    with pytest.raises(Refused):
+        ops.edit_issue(root, "a:group/api#99", {"title": "x"})
+
+
+def test_close_is_its_own_kind(env):
+    root, _ = pulled(env)
+    res = ops.edit_issue(root, "a:group/api#1", {"closed": True}, origin="app")
+    assert res.item is not None and res.item.rec["closed"] is True
+    e = oplog.read(root)[0]
+    assert e.kind == "close" and e.origin == "app"
+    assert e.targets[0].fields == {"closed": {"old": False, "new": True}}
+
+
+def test_edit_without_change_logs_nothing(env):
+    root, _ = pulled(env)
+    n = len(oplog.read(root))
+    res = ops.edit_issue(root, "a:group/api#1", {"title": "Thing", "estimate": 0}, remove_tags=["x"])
+    assert res.entry_id is None and len(oplog.read(root)) == n
+
+
+def test_edit_estimate_and_tags_normalised(env):
+    root, _ = pulled(env)
+    ops.edit_issue(root, "a:group/api#1", {"estimate": "1h30m", "tags": "b, #a"})
+    f = issue_file(root, "api", 1)
+    assert "estimate: 1h30m" in f.read_text()
+    fields = oplog.read(root)[0].targets[0].fields
+    assert fields["estimate"] == {"old": 0, "new": 5400}
+    assert fields["tags"] == {"old": [], "new": ["a", "b"]}
+    ops.edit_issue(root, "a:group/api#1", {"estimate": 3600}, remove_tags=["a"])
+    assert oplog.read(root)[0].targets[0].fields["tags"] == {"old": ["a", "b"], "new": ["b"]}
+    assert "estimate: 1h\n" in f.read_text()
+
+
+def test_new_comment_waits_for_sync(env):
+    root, a = pulled(env)
+    res = ops.edit_issue(root, "a:group/api#1", {}, new_comment="hi")
+    f = issue_file(root, "api", 1)
+    r = Root(root)
+    assert read_local(f, r.workspaces["work"]).new_comment == "hi"
+    t = oplog.read(root)[0].targets[0]
+    assert oplog.read(root)[0].id == res.entry_id
+    assert t.fields == {"new_comment": {"old": "", "new": "hi"}} and not t.comment_filed
+    run("sync", "-r", "a")
+    assert a.project("group/api")["notes"][1][-1]["body"] == "hi"
+
+
+def test_local_edit_sets_updated_and_files_comment(local_env):
+    root, _, _ = local_env
+    d = root / "work" / "mgmt" / "mgmt"
+    d.mkdir(parents=True)
+    f = d / "2-x.md"
+    f.write_text("---\niid: 2\ntitle: x\n---\nbody\n")
+    res = ops.edit_issue(root, "me:mgmt#2", {"priority": 1}, new_comment="done it")
+    assert res.item is not None and res.item.meta.get("updated")
+    text = f.read_text()
+    assert "### @max · " in text and "done it" in text
+    t = oplog.read(root)[0].targets[0]
+    assert t.comment_filed and t.fields["priority"] == {"old": 0, "new": 1}
+    assert read_local(f, Root(root).workspaces["work"]).new_comment == ""
+
+
+def test_unpushed_fields_derived(env):
+    root, _ = pulled(env)
+    res = ops.edit_issue(root, "a:group/api#1", {"title": "New"})
+    r = Root(root)
+    assert res.item is not None
+    assert ops.unpushed_fields(r, res.item) == ["title"]
+    run("sync", "-r", "a")
+    assert ops.unpushed_fields(r, item(r, issue_file(root, "api", 1))) == []
+
+
+def test_revision_checked_under_lock_before_list_edits(env, monkeypatch):
+    root, _ = pulled(env)
+    f = issue_file(root, "api", 1)
+    rev = revision(f)
+    held = []
+    real = ops._file_revision
+
+    def spy(path):
+        held.append(lock.holder_info(root))
+        return real(path)
+
+    monkeypatch.setattr(ops, "_file_revision", spy)
+    bump_priority_on_board(root)  # a list edit waiting; the file's bytes are as the caller saw them
+    res = ops.edit_issue(root, "a:group/api#1", {"title": "Mine"}, revision=rev)
+    assert held and held[0] is not None and "cli edit" in held[0]
+    assert res.item is not None and res.item.rec["title"] == "Mine" and res.item.rec["priority"] == 2
+    kinds = [(e.origin, e.kind) for e in oplog.read(root)[:2]]
+    assert kinds == [("cli", "edit"), ("external", "edit")]
+    # stale revision: refused before the waiting list edit (priority 3) is applied, nothing logged
+    board = root / "work" / "BOARD.md"
+    board.write_text(board.read_text().replace(" !!", " !!!"))
+    before, n = f.read_bytes(), len(oplog.read(root))
+    with pytest.raises(Refused, match="changed since revision"):
+        ops.edit_issue(root, "a:group/api#1", {"title": "Again"}, revision=rev)
+    assert f.read_bytes() == before and "priority: 2" in f.read_text()
+    assert len(oplog.read(root)) == n
+    assert lock.holder_info(root) is None

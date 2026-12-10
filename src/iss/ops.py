@@ -3,16 +3,32 @@ and returns data. The CLI prints the returned `Report`."""
 
 from __future__ import annotations
 
+import hashlib
 import re
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from iss import oplog
 from iss.address import all_repos, repo_address
 from iss.config import Repo, Root, Workspace
-from iss.errors import UserError
-from iss.issuefile import FIELDS, IssueRecord, load_base, load_base_one, load_locals, render_issue, revision
+from iss.errors import Refused, UserError
+from iss.issuefile import (
+    FIELDS,
+    IssueRecord,
+    append_comment,
+    load_base,
+    load_base_one,
+    load_locals,
+    read_local,
+    render_issue,
+    revision,
+    set_description,
+    set_new_comment,
+    update_frontmatter,
+)
 from iss.layout import report_unmapped, unmapped_dirs, write_gitignore
 from iss.lists import Item, item_at, label_names, tag_label, warn_unknown_tags
 from iss.merge import changed_fields, has_markers
@@ -20,7 +36,8 @@ from iss.oplog import Target
 from iss.report import Report
 from iss.session import Origin, session
 from iss.state import RepoState
-from iss.util import parse_dur, slug
+from iss.textpatch import make_patch
+from iss.util import fmt_dur, norm_due, norm_tags, norm_text, parse_dur, slug
 
 
 @dataclass
@@ -198,6 +215,9 @@ def parse_new_line(ws: Workspace, words: list[str], known: dict[str, str], rep: 
     )
 
 
+_file_revision = revision  # `edit_issue` has a parameter named revision
+
+
 def new_issue(
     root_dir: Path, where: str, line: str, *, body: str = "", origin: Origin = "cli", wait: float | None = None
 ) -> ItemResult:
@@ -224,3 +244,177 @@ def new_issue(
             origin, "new", targets=[Target(address=address, key=root.key(path), repo=repo.key, revision=rev)]
         )
     return ItemResult(rep, s.entry.id, item_at(root, path), address, rev)
+
+
+EDITABLE = ("title", "description", "column", "closed", "tags", "priority", "due", "estimate")
+
+
+@dataclass
+class ChangeSet:
+    fields: dict[str, Any] = field(default_factory=dict)
+    add_tags: list[str] = field(default_factory=list)
+    remove_tags: list[str] = field(default_factory=list)
+    todo_heading: str | None = None
+    todo_remove: bool = False
+    delete: bool = False
+
+
+def _now() -> str:
+    return datetime.now(UTC).replace(microsecond=0).isoformat()
+
+
+def _text_hash(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+
+
+def _tags(ws: Workspace, tags: Any, known: dict[str, str]) -> list[str]:
+    out = []
+    for t in norm_tags(tags):
+        lab, problem = tag_label(ws, t, known)
+        if problem:
+            raise Refused(problem)
+        out.append(lab)
+    return out
+
+
+def _norm_field(ws: Workspace, f: str, v: Any) -> Any:
+    if f == "title":
+        t = "" if v is None else str(v).strip()
+        if not t:
+            raise Refused("title can't be empty")
+        return t
+    if f == "description":
+        return norm_text(v)
+    if f == "column":
+        if v not in ws.columns.label:
+            raise Refused(f"workspace {ws.name} has no column {v}")
+        return v
+    if f == "closed":
+        if not isinstance(v, bool):
+            raise Refused(f"closed must be true or false, not {v!r}")
+        return v
+    if f == "priority":
+        if isinstance(v, bool) or not isinstance(v, int) or not 0 <= v <= 3:
+            raise Refused(f"priority must be 0 to 3, not {v!r}")
+        return v
+    try:
+        if f == "due":
+            return norm_due(v)
+        if f == "estimate":
+            if isinstance(v, bool):
+                raise ValueError(f"bad estimate {v!r}")
+            return max(0, v) if isinstance(v, int) else parse_dur(v)
+    except ValueError as e:
+        raise Refused(str(e)) from None
+    raise AssertionError(f)
+
+
+def check_changes(root: Root, it: Item, change: ChangeSet, known: dict[str, str]) -> dict[str, Any]:
+    """The new values of the fields that actually change, normalised; `Refused` with the reason
+    if one can't be applied."""
+    if it.conflict:
+        raise Refused(f"{root.address_of(it)}: conflict open; resolve it first")
+    ws = it.repo.ws
+    new: dict[str, Any] = {}
+    for f, v in change.fields.items():
+        if f not in EDITABLE:
+            raise Refused(f"unknown field {f}")
+        new[f] = _tags(ws, v, known) if f == "tags" else _norm_field(ws, f, v)
+    if change.add_tags or change.remove_tags:
+        tags = set(new.get("tags", it.rec["tags"]))
+        tags |= set(_tags(ws, change.add_tags, known))
+        tags -= set(_tags(ws, change.remove_tags, known))
+        new["tags"] = sorted(tags)
+    return {f: v for f, v in new.items() if v != it.rec[f]}
+
+
+def write_changes(root: Root, it: Item, new: dict[str, Any]) -> Target:
+    """Write the changed fields into the issue file, keeping every other byte of the body;
+    returns the target with each field's old and new value."""
+    fields: dict[str, dict[str, Any]] = {}
+    fm = {}
+    for f, v in new.items():
+        if f == "description":
+            continue
+        fields[f] = {"old": it.rec[f], "new": v}
+        fm[f] = fmt_dur(v) if f == "estimate" else v
+    if new and it.repo.local:
+        fm["updated"] = _now()
+    if fm:
+        update_frontmatter(it.path, fm)
+    if "description" in new:
+        old = it.rec["description"]
+        set_description(it.path, new["description"])
+        fields["description"] = {
+            "diff": make_patch(old, new["description"]),
+            "old_hash": _text_hash(old),
+            "new_hash": _text_hash(new["description"]),
+        }
+    return Target(address=root.address_of(it), key=it.key, repo=it.repo.key, fields=fields)
+
+
+@dataclass
+class EditResult(ItemResult):
+    pass
+
+
+def _resolve_item(root: Root, address: str) -> Item:
+    r = root.resolve(address)
+    if r.key is None:
+        if r.candidates:
+            raise Refused(f"{address}: {r.problem or 'fits several issues'} ({', '.join(r.candidates)})")
+        raise Refused(f"{address}: {r.problem or 'no such issue'}")
+    it = item_at(root, root.dir / r.key)
+    if it is None:
+        raise Refused(f"{address}: can't read {r.key}")
+    return it
+
+
+def edit_issue(
+    root_dir: Path,
+    address: str,
+    changes: Mapping[str, Any],
+    *,
+    add_tags: Sequence[str] = (),
+    remove_tags: Sequence[str] = (),
+    new_comment: str | None = None,
+    revision: str | None = None,
+    origin: Origin = "cli",
+    wait: float | None = None,
+) -> EditResult:
+    """Change an issue's fields and/or its new comment (filed at once on a local repo). With
+    `revision`, refused if the file changed since the caller read it."""
+    rev_given = revision
+
+    def check_revision(root: Root) -> None:
+        if rev_given is not None and _file_revision(_resolve_item(root, address).path) != rev_given:
+            raise Refused(f"{address} changed since revision {rev_given}; reload it")
+
+    change = ChangeSet(fields=dict(changes), add_tags=list(add_tags), remove_tags=list(remove_tags))
+    with session(root_dir, origin, "edit", wait=wait, before_external=check_revision) as s:
+        root, rep = s.root, s.rep
+        it = _resolve_item(root, address)
+        addr = root.address_of(it)
+        new = check_changes(root, it, change, label_names(root))
+        target = write_changes(root, it, new)
+        if new_comment is not None:
+            text = norm_text(new_comment)
+            if it.repo.local:
+                if text:
+                    now = _now()
+                    append_comment(it.path, root.remotes[it.repo.remote].comment_author(), now, text)
+                    if not new:
+                        update_frontmatter(it.path, {"updated": now})
+                    target.comment_filed = True
+            else:
+                old = read_local(it.path, it.repo.ws).new_comment
+                if text != old:
+                    set_new_comment(it.path, text)
+                    target.fields["new_comment"] = {"old": old, "new": text}
+        if target.fields or target.comment_filed:
+            kind = "close" if list(target.fields) == ["closed"] and not target.comment_filed else "edit"
+            what = ", ".join(target.fields) + (", comment filed" if target.comment_filed else "")
+            rep.add(it.repo.key, f"{addr}: {what.lstrip(', ')}", address=addr)
+            s.entry = oplog.new_entry(origin, kind, targets=[target])
+    entry_id = s.entry.id if s.entry is not None else None
+    return EditResult(rep, entry_id, item_at(root, it.path), addr, _file_revision(it.path))
