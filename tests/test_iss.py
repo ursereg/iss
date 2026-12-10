@@ -4,51 +4,16 @@ import shutil
 import subprocess
 
 import pytest
-from fake_gitlab import FakeGitLab
+from helpers import fm_edit, issue_file, run, section, set_remote, todo_lines
 
 from iss.cli import INIT_WORKSPACE, main
 from iss.config import Remote, Root
 from iss.errors import ApiError
 from iss.gitlab import GitLab, issue_ref
 from iss.inbox import InboxEvent, apply_inbox
-from iss.issuefile import update_frontmatter
 from iss.lists import parse_line, refresh_lists
 from iss.report import Report
 from iss.util import fmt_dur, parse_dur
-
-
-@pytest.fixture
-def env(tmp_path, monkeypatch):
-    a, b = FakeGitLab(), FakeGitLab()
-    root = tmp_path / "issues"
-    main(["init", str(root)])
-    (root / "iss.yaml").write_text(f"""
-remotes:
-  a: {{url: "{a.url}", new_labels: project, token_env: TOK, timeout: 3}}
-  b: {{url: "{b.url}", new_labels: project, token_env: TOK, timeout: 3}}
-  hidden: {{url: "http://127.0.0.1:1", token_env: TOK, timeout: 1}}
-""")
-    proj = root / "work" / "example"
-    (proj / "project.yaml").write_text("repos:\n  api: a:group/api\n  infra: b:ops/infra\n")
-    (root / "work" / "second").mkdir()
-    (root / "work" / "second" / "project.yaml").write_text("repos:\n  vpn: hidden:hidden/repo\n")
-    monkeypatch.setenv("TOK", "secret")
-    monkeypatch.setenv("ISS_ROOT", str(root))
-    yield root, a, b
-    a.stop()
-    b.stop()
-
-
-def run(*args):
-    assert main(list(args)) == 0
-
-
-def issue_file(root, repo, iid):
-    return next((root / "work" / "example" / repo).glob(f"{iid}-*.md"))
-
-
-def fm_edit(path, **kw):
-    update_frontmatter(path, kw)
 
 
 def test_full_flow(env, capsys):
@@ -1006,16 +971,6 @@ def test_refused_then_label_created_next_sync_pushes(env, capsys):
 # ----------------------------------------------------------------- phase 3: inbox
 
 
-def set_remote(root, name, extra):
-    """Add YAML flow-map entries to a remote, e.g. set_remote(root, "a", 'username: me')."""
-    cfg = root / "iss.yaml"
-    lines = cfg.read_text().splitlines()
-    for i, l in enumerate(lines):
-        if l.startswith(f"  {name}: {{"):
-            lines[i] = l[:-1] + f", {extra}}}"
-    cfg.write_text("\n".join(lines) + "\n")
-
-
 def test_inbox_config_validation(env, capsys):
     root, a, b = env
     orig = (root / "iss.yaml").read_text()
@@ -1085,10 +1040,6 @@ def inbox(root, *events, dry=False):
         refresh_lists(r)
         r.save_state()
     return "\n".join(m for _, m in rep.lines)
-
-
-def todo_lines(root):
-    return (root / "TODO.md").read_text().splitlines()
 
 
 def test_inbox_line_added_under_new_heading(env, capsys):
@@ -1187,19 +1138,6 @@ def watch_api(root):
     (root / "work" / "example" / "project.yaml").write_text(
         "repos:\n  api: {remote: a, path: group/api, watch: true}\n  infra: b:ops/infra\n"
     )
-
-
-def section(root, heading):
-    t = todo_lines(root)
-    if heading not in t:
-        return []
-    out = []
-    for l in t[t.index(heading) + 1 :]:
-        if l.startswith("## "):
-            break
-        if l.strip():
-            out.append(l)
-    return out
 
 
 def test_watched_repo_first_run_floods_then_new_issue_to_inbox(env, capsys):
