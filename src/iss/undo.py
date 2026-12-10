@@ -4,6 +4,7 @@ written: an undo applies whole or refuses with the reason."""
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -40,8 +41,12 @@ class _FieldUndo:
     comment: str | None = None
 
 
-def _check_entry(root_dir: Path, entry_id: str) -> OpEntry:
-    entry = oplog.get(root_dir, entry_id)
+def _check_entry(root_dir: Path, entry_id: str, log: Sequence[OpEntry] | None = None) -> OpEntry:
+    """The entry `entry_id` if its kind and origin allow an undo and it is not undone yet. `log`:
+    the whole log, newest first, used instead of reading the file."""
+    if log is None:
+        log = oplog.read(root_dir)
+    entry = next((e for e in log if e.id == entry_id), None)
     if entry is None:
         raise Refused(f"{entry_id} is not in the log any more")
     if entry.kind in SYNC_KINDS:
@@ -52,7 +57,7 @@ def _check_entry(root_dir: Path, entry_id: str) -> OpEntry:
         raise Refused(f"only app and cli operations can be undone, not {entry.origin} ones")
     if entry.kind not in UNDOABLE:
         raise Refused(f"{entry.kind} operations can't be undone")
-    if any(e.undoes == entry_id for e in oplog.read(root_dir)):
+    if any(e.undoes == entry_id for e in log):
         raise Refused("already undone")
     return entry
 
@@ -68,10 +73,11 @@ def _find(root: Root, t: Target) -> Item:
     return it
 
 
-def _synced_since(root_dir: Path, entry: OpEntry) -> set[str]:
-    """Addresses a sync run logged after `entry` touched (whose base snapshot it may have written)."""
+def _synced_since(root_dir: Path, entry: OpEntry, log: Sequence[OpEntry] | None = None) -> set[str]:
+    """Addresses a sync run logged after `entry` touched (whose base snapshot it may have written).
+    `log`: the whole log, newest first, used instead of reading the file."""
     later = []
-    for e in oplog.read(root_dir):  # newest first
+    for e in oplog.read(root_dir) if log is None else log:  # newest first
         if e.id == entry.id:
             break
         later.append(e)
@@ -164,10 +170,10 @@ def _plan_delete(root: Root, t: Target) -> Path:
     return path
 
 
-def _plan(root: Root, entry: OpEntry) -> _Plan:
+def _plan(root: Root, entry: OpEntry, log: Sequence[OpEntry] | None = None) -> _Plan:
     """Check every part of `entry`; `Refused` with every reason found (a bulk entry: all joined,
-    prefixed `nothing undone: `) if any part can't be undone."""
-    synced = _synced_since(root.dir, entry)
+    prefixed `nothing undone: `) if any part can't be undone. `log` as in `_synced_since`."""
+    synced = _synced_since(root.dir, entry, log)
     plan = _Plan()
     reasons: list[str] = []
     for t in entry.targets:
@@ -190,14 +196,33 @@ def _plan(root: Root, entry: OpEntry) -> _Plan:
     return plan
 
 
+def undo_status(root_dir: Path, entries: Sequence[OpEntry]) -> dict[str, str | None]:
+    """Entry id -> None if that entry can be undone now, else the reason `undo` would give. Reads
+    the log once and loads the config once (only if some entry passes the quick checks). Takes no
+    lock and writes nothing."""
+    log = oplog.read(root_dir)
+    out: dict[str, str | None] = {}
+    checked: list[OpEntry] = []
+    for entry in entries:
+        try:
+            checked.append(_check_entry(root_dir, entry.id, log))
+        except Refused as exc:
+            out[entry.id] = str(exc)
+    root = Root(root_dir) if checked else None
+    for e in checked:
+        assert root is not None
+        try:
+            _plan(root, e, log)
+        except Refused as exc:
+            out[e.id] = str(exc)
+        else:
+            out[e.id] = None
+    return {entry.id: out[entry.id] for entry in entries}
+
+
 def undoable(root_dir: Path, entry: OpEntry) -> str | None:
     """None if `entry` can be undone now, else the reason. Takes no lock and writes nothing."""
-    try:
-        e = _check_entry(root_dir, entry.id)
-        _plan(Root(root_dir), e)
-    except Refused as exc:
-        return str(exc)
-    return None
+    return undo_status(root_dir, [entry])[entry.id]
 
 
 def undo(root_dir: Path, entry_id: str, *, origin: Origin = "cli", wait: float | None = None) -> UndoResult:

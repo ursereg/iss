@@ -8,7 +8,7 @@ from iss.config import Root
 from iss.errors import Refused
 from iss.issuefile import read_local
 from iss.lists import item_at
-from iss.undo import undo, undoable
+from iss.undo import undo, undo_status, undoable
 
 
 def pulled(env, title="Thing", **kw):
@@ -427,3 +427,62 @@ def test_undo_refused_after_push_that_stopped_before_logging(env, monkeypatch):
     os.utime(base, (t, t))
     with pytest.raises(Refused, match="a:group/api#1: title is pushed already; no undo after a sync"):
         undo(root, res.entry_id)
+
+
+# Stage 2 Task 3: batch undo status
+
+
+def _status_log(local_env):
+    """A log with an edit, a todo add, a pull run, an external entry, an undone edit and an edit
+    whose field moved on (ids in that order)."""
+    root, a, _ = local_env
+    a.add_issue("group/api", "Thing")
+    run("pull", "-r", "a")
+    pull = next(e for e in oplog.read(root) if e.kind == "sync-pull").id
+    d = root / "work" / "mgmt" / "mgmt"
+    d.mkdir(parents=True)
+    (d / "2-x.md").write_text("---\niid: 2\ntitle: x\n---\nbody\n")
+    undone = ops.edit_issue(root, "me:mgmt#2", {"priority": 3}).entry_id
+    assert undone is not None
+    undo(root, undone)
+    moved = ops.edit_issue(root, "a:group/api#1", {"title": "New"}).entry_id
+    fm_edit(issue_file(root, "api", 1), title="By hand")
+    board = root / "work" / "BOARD.md"
+    lines = board.read_text().splitlines()
+    i = next(i for i, l in enumerate(lines) if "[mgmt#2]" in l)
+    lines[i] += " !!"
+    board.write_text("\n".join(lines) + "\n")
+    run("board")
+    ext = next(e for e in oplog.read(root) if e.origin == "external").id
+    edit = ops.edit_issue(root, "me:mgmt#2", {"title": "y"}).entry_id
+    from iss.todo import todo_add
+
+    added = todo_add(root, "me:mgmt#2").entry_id
+    ids = [edit, added, pull, ext, undone, moved]
+    assert all(ids)
+    return root, ids
+
+
+def test_undo_status_matches_undoable(local_env):
+    root, ids = _status_log(local_env)
+    by_id = {e.id: e for e in oplog.read(root)}
+    entries = [by_id[i] for i in ids]
+    status = undo_status(root, entries)
+    assert status == {e.id: undoable(root, e) for e in entries}
+    assert status[ids[0]] is None and status[ids[1]] is None
+    assert all(status[i] for i in ids[2:])
+
+
+def test_undo_status_reads_log_once(local_env, monkeypatch):
+    root, ids = _status_log(local_env)
+    entries = oplog.read(root)[:5]
+    calls = []
+    real = oplog.read
+
+    def counting(*a, **kw):
+        calls.append(a)
+        return real(*a, **kw)
+
+    monkeypatch.setattr(oplog, "read", counting)
+    undo_status(root, entries)
+    assert len(calls) == 1
