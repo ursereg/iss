@@ -3,6 +3,7 @@ written: an undo applies whole or refuses with the reason."""
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -10,15 +11,17 @@ from typing import Any
 from iss import oplog
 from iss.config import Root
 from iss.errors import Refused
-from iss.issuefile import read_local, set_new_comment
-from iss.lists import Item, item_at
+from iss.issuefile import read_local, revision, set_new_comment
+from iss.lists import Item, all_items, item_at
 from iss.oplog import OpEntry, Target
-from iss.ops import OpResult, _text_hash, unpushed_fields, write_changes
+from iss.ops import OpResult, _text_hash, _todo_keys, unpushed_fields, write_changes
 from iss.session import Origin, session
 from iss.textpatch import apply_patch
 
 SYNC_KINDS = ("sync-push", "sync-pull", "conflict", "skipped")
-FIELD_KINDS = ("edit", "close")
+UNDOABLE = ("edit", "close", "bulk", "new", "todo", "delete")
+TODO_MOVED = "TODO.md has changed where this operation was; can't undo it cleanly"
+IID_RE = re.compile(r"^(\d+)-")
 
 
 @dataclass
@@ -46,8 +49,8 @@ def _check_entry(root_dir: Path, entry_id: str) -> OpEntry:
         raise Refused("an undo can't be undone")
     if entry.origin not in ("app", "cli"):
         raise Refused(f"only app and cli operations can be undone, not {entry.origin} ones")
-    if entry.kind not in FIELD_KINDS:
-        raise Refused(f"{entry.kind} operations can't be undone yet")
+    if entry.kind not in UNDOABLE:
+        raise Refused(f"{entry.kind} operations can't be undone")
     if any(e.undoes == entry_id for e in oplog.read(root_dir)):
         raise Refused("already undone")
     return entry
@@ -108,9 +111,71 @@ def _plan_fields(root: Root, t: Target, synced: set[str]) -> _FieldUndo:
     return plan
 
 
-def _plan(root: Root, entry: OpEntry) -> list[_FieldUndo]:
+@dataclass
+class _Plan:
+    """Everything an undo writes, worked out before anything is written."""
+
+    fields: list[_FieldUndo] = field(default_factory=list)
+    remove: list[tuple[Target, Path]] = field(default_factory=list)  # undo of new: files to remove
+    restore: list[tuple[Target, Path]] = field(default_factory=list)  # undo of delete: files to write back
+    todo: str | None = None  # TODO.md text to write
+
+
+def _todo_text(root: Root) -> str:
+    todo = root.dir / "TODO.md"
+    return todo.read_text(encoding="utf-8") if todo.exists() else ""
+
+
+def _plan_new(root: Root, t: Target, check_todo: bool) -> Path:
+    path = root.dir / t.key
+    if not path.exists():
+        raise Refused(f"{t.address} is pushed or moved already")
+    if revision(path) != t.revision:
+        raise Refused(f"{t.address} has changed since it was created")
+    if check_todo and t.key in _todo_keys(root, _todo_text(root).splitlines(), all_items(root)):
+        raise Refused(f"{t.address} is in TODO.md; remove that line first")
+    return path
+
+
+def _plan_delete(root: Root, t: Target) -> Path:
+    path = root.dir / t.key
+    if t.content is None:
+        raise Refused(f"{t.address}: the log has no content to restore")
+    if path.exists():
+        raise Refused(f"{t.address}: {path.name} exists again")
+    repo = next((r for ws in root.workspaces.values() for r in ws.repos if r.key == t.repo), None)
+    m = IID_RE.match(path.name)
+    if repo is not None and repo.local and m and path.parent.is_dir():
+        taken = sorted(p.name for p in path.parent.glob(f"{m[1]}-*.md"))
+        if taken:
+            raise Refused(f"{t.address}: number {m[1]} is taken by {', '.join(taken)}")
+    return path
+
+
+def _plan(root: Root, entry: OpEntry) -> _Plan:
+    """Check every part of `entry`; `Refused` with every reason found (a bulk entry: all joined,
+    prefixed `nothing undone: `) if any part can't be undone."""
     synced = _synced_since(root.dir, entry)
-    return [_plan_fields(root, t, synced) for t in entry.targets]
+    plan = _Plan()
+    reasons: list[str] = []
+    for t in entry.targets:
+        try:
+            if entry.kind == "new":
+                plan.remove.append((t, _plan_new(root, t, check_todo=entry.todo_diff is None)))
+            elif entry.kind == "delete" or t.content is not None:
+                plan.restore.append((t, _plan_delete(root, t)))
+            elif t.fields or t.comment_filed:
+                plan.fields.append(_plan_fields(root, t, synced))
+        except Refused as e:
+            reasons.append(str(e))
+    if entry.todo_diff:
+        plan.todo = apply_patch(_todo_text(root), entry.todo_diff, reverse=True)
+        if plan.todo is None:
+            reasons.append(TODO_MOVED)
+    if reasons:
+        msg = "; ".join(dict.fromkeys(reasons))
+        raise Refused(f"nothing undone: {msg}" if entry.kind == "bulk" else msg)
+    return plan
 
 
 def undoable(root_dir: Path, entry: OpEntry) -> str | None:
@@ -126,12 +191,12 @@ def undoable(root_dir: Path, entry: OpEntry) -> str | None:
 def undo(root_dir: Path, entry_id: str, *, origin: Origin = "cli", wait: float | None = None) -> UndoResult:
     """Undo the logged operation `entry_id`, whole or not at all; the undo is logged too
     (kind `undo`, `undoes` = `entry_id`)."""
-    with session(root_dir, origin, "undo", wait=wait) as s:
+    with session(root_dir, origin, "undo", wait=wait, track_todo=True) as s:
         root, rep = s.root, s.rep
         entry = _check_entry(root_dir, entry_id)
-        plans = _plan(root, entry)
+        plan = _plan(root, entry)
         targets = []
-        for p in plans:
+        for p in plan.fields:
             it = p.item
             target = write_changes(root, it, p.new)
             if p.comment is not None:
@@ -140,5 +205,21 @@ def undo(root_dir: Path, entry_id: str, *, origin: Origin = "cli", wait: float |
                 target.fields["new_comment"] = {"old": now, "new": p.comment}
             targets.append(target)
             rep.add(it.repo.key, f"{target.address}: undone {', '.join(target.fields)}", address=target.address)
-        s.entry = oplog.new_entry(origin, "undo", targets=targets, undoes=entry_id)
+        for t, path in plan.remove:
+            content = path.read_text(encoding="utf-8")
+            path.unlink()
+            root.state.bubbles = [k for k in root.state.bubbles if k != t.key]
+            targets.append(Target(address=t.address, key=t.key, repo=t.repo, content=content))
+            rep.add(t.repo, f"{t.address}: undone, removed {path.name}", address=t.address)
+        for t, path in plan.restore:
+            assert t.content is not None  # checked in the plan
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(t.content, encoding="utf-8")
+            targets.append(Target(address=t.address, key=t.key, repo=t.repo, revision=revision(path)))
+            rep.add(t.repo, f"{t.address}: undone, restored {path.name}", address=t.address)
+        if plan.todo is not None:
+            (root.dir / "TODO.md").write_text(plan.todo, encoding="utf-8")
+            rep.add("TODO.md", "undone")
+        addresses = list(dict.fromkeys([*(t.address for t in targets), *entry.addresses]))
+        s.entry = oplog.new_entry(origin, "undo", targets=targets, addresses=addresses, undoes=entry_id)
     return UndoResult(rep, s.entry.id, undone=entry_id)
