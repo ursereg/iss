@@ -1,0 +1,107 @@
+/* In-place editors: one row high, 20 px controls, no padding beyond what separates things. */
+
+.quick-input {
+  min-width: 4em;
+  font: inherit;
+  padding: 0 3px;
+}
+
+.quick-input.grow {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.quick-cell {
+  cursor: text;
+  white-space: nowrap;
+}
+
+.quick-cell.empty {
+  min-width: 8px;
+}
+
+button.mark,
+button.quick-prio {
+  padding: 0;
+  margin: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+button.mark {
+  font-size: 9px;
+}
+
+button.quick-prio {
+  border: none;
+  min-width: 12px;
+  height: var(--ctl-h);
+  text-align: left;
+}
+
+.quick-anchor {
+  display: inline-block;
+  width: 0;
+  height: var(--row);
+  vertical-align: top;
+}
+
+.quick-pop {
+  z-index: 50;
+  min-width: 140px;
+  max-width: 320px;
+  max-height: 60vh;
+  overflow: auto;
+  background: var(--panel);
+  border: var(--line-w) solid var(--line);
+  border-radius: var(--radius);
+  outline: none;
+}
+
+.quick-pop .ctl {
+  width: 100%;
+  border-width: 0 0 var(--line-w) 0;
+  border-radius: 0;
+}
+
+.quick-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: var(--row);
+  padding: 0 6px;
+  white-space: nowrap;
+  cursor: pointer;
+  outline: none;
+}
+
+.quick-item:hover,
+.quick-item.active,
+.quick-item[data-highlighted] {
+  background: var(--sel);
+}
+
+.quick-item.current {
+  color: var(--accent);
+}
+
+.quick-item .hint {
+  margin-left: auto;
+  color: var(--dim);
+}
+
+.quick-empty {
+  height: var(--row);
+  padding: 0 6px;
+  line-height: var(--row);
+  color: var(--dim);
+}
+
+.issue-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
