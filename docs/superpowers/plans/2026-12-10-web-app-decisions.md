@@ -434,3 +434,18 @@ Existing tests changed:
   `stage4-loop.spec.ts`. Other stage 3 unit tests (`keys.test.ts` included) only gained cases.
 - No Python test changed: Python is untouched in stage 4 (`git diff --stat a320b35..HEAD -- src
   tests` is empty).
+
+## After stage 4
+
+- **Python: no warnings allowed.** The test client used `httpx`, which Starlette deprecates in
+  favour of `httpx2`; the dev group and `tests/server/test_server_live.py` now use `httpx2`.
+  `pyproject.toml` sets pytest `filterwarnings = ["error"]` (Starlette's warning is a
+  `UserWarning`, so a deprecations-only filter would miss it). That exposed an unclosed listening
+  socket in `tests/fake_gitlab.py` (`stop()` never called `server_close()`), now fixed; test
+  support only, no behaviour change. 531 tests pass with no warnings (`c251bd3`).
+- **Frontend stays on Solid 1.9 for now** (agreed with the user, 2026-12-11). Solid 2 is stable
+  (2.0.0 on 2026-11-17) and Kobalte 2.1 needs it, but for Solid 2 `@tanstack/solid-query` (6.0
+  rc) and `@tanstack/solid-router` (2.0 rc) are only release candidates, `vite-plugin-solid` 3 is
+  a prerelease, and `@tanstack/solid-virtual` has no Solid 2 version at all. Nothing in use is
+  deprecated. Move everything (Kobalte 2, TanStack, the build plugin) in one step once TanStack
+  Query and Router ship stable Solid 2 releases and Virtual supports it.
