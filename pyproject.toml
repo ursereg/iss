@@ -23,7 +23,7 @@ iss = "iss.cli:main"
 [dependency-groups]
 dev = [
     "fastapi>=0.115",
-    "httpx>=0.27",
+    "httpx2>=2.18.1",
     "pre-commit",
     "pytest",
     "ruff",
@@ -41,6 +41,8 @@ build-backend = "uv_build"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["tests"]
+# A new project: any warning (deprecations included) is a failure, not noise.
+filterwarnings = ["error"]
 
 [tool.ruff]
 line-length = 120

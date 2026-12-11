@@ -34,6 +34,7 @@ class FakeGitLab:
 
     def stop(self):
         self.server.shutdown()
+        self.server.server_close()
 
     def tick(self):
         self.clock += dt.timedelta(seconds=1)

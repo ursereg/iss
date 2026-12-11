@@ -14,7 +14,7 @@ import pytest
 
 pytest.importorskip("fastapi")
 
-import httpx
+import httpx2
 import uvicorn
 from helpers import fm_edit, issue_file
 from srv_seed import API1, wait_until
@@ -69,7 +69,7 @@ class Stream:
 
     def run(self) -> None:
         try:
-            with httpx.stream("GET", self.url + "/api/events", timeout=5) as r:
+            with httpx2.stream("GET", self.url + "/api/events", timeout=5) as r:
                 assert r.status_code == 200
                 kind = None
                 for line in r.iter_lines():
@@ -112,17 +112,17 @@ def _files(root: Path) -> dict[Path, tuple[int, int, bytes]]:
 
 def test_live_binds_loopback_only(live):
     assert live.server.servers[0].sockets[0].getsockname()[0] == "127.0.0.1"
-    assert httpx.get(live.url + "/api/state").status_code == 200
+    assert httpx2.get(live.url + "/api/state").status_code == 200
 
 
 def test_live_stream_gets_own_edit(live, stream):
     assert stream.events[0][0] == "hello"
-    revision = httpx.get(live.url + "/api/issue", params={"address": API1}).json()["revision"]
-    result: list[httpx.Response] = []
+    revision = httpx2.get(live.url + "/api/issue", params={"address": API1}).json()["revision"]
+    result: list[httpx2.Response] = []
 
     def edit() -> None:
         body = {"address": API1, "revision": revision, "changes": {"title": "Edited live"}}
-        result.append(httpx.post(live.url + "/api/issue/edit", json=body, timeout=5))
+        result.append(httpx2.post(live.url + "/api/issue/edit", json=body, timeout=5))
 
     t = threading.Thread(target=edit)
     t.start()
