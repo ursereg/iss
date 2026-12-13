@@ -10,7 +10,7 @@ from pathlib import Path
 
 import yaml
 
-from iss import ops
+from iss import checklist, ops
 from iss.address import short_ref
 from iss.config import CONFIG, Repo, Root
 from iss.errors import UserError
@@ -102,6 +102,7 @@ def issue_summary(
         iid=iid,
         new_issue=iid is None and not repo.local,
         title=r["title"],
+        checklist=checklist.progress(r["description"]),
         column=r["column"],
         mark=repo.ws.marks.mark_of(r["column"]),
         closed=r["closed"],

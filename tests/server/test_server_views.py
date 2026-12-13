@@ -4,11 +4,11 @@ import pytest
 
 pytest.importorskip("fastapi")
 
-from srv_seed import API1, API2, DRAFT, INFRA1, MGMT1
+from srv_seed import API1, API2, DRAFT, INFRA1, MGMT1, MGMT2
 
 from iss import oplog
 from iss.config import Root
-from iss.issuefile import FIELDS
+from iss.issuefile import FIELDS, set_description
 from iss.lists import Item, all_items
 from iss.report import Report
 from iss.server.models import IssueSummary
@@ -99,6 +99,24 @@ def test_summary_estimate_and_waiting_comment(seeded):
     assert m.comment_waiting is True
     assert m.estimate == 5400 and m.estimate_text == "1h30m"
     assert m.revision != before.revision
+
+
+def test_summary_checklist_counts(seeded):
+    root = Root(seeded)
+    set_description(_item(root, MGMT1).path, "- [x] a\n- [ ] b")
+    _, m = _summary(Root(seeded), MGMT1)
+    assert m.checklist == (1, 2)
+    assert m.model_dump(mode="json")["checklist"] == [1, 2]
+    _, m2 = _summary(Root(seeded), MGMT2)
+    assert m2.checklist is None
+
+
+def test_issue_full_has_checklist(seeded):
+    root = Root(seeded)
+    set_description(_item(root, MGMT1).path, "- [x] a\n- [ ] b")
+    root = Root(seeded)
+    it, s = _summary(root, MGMT1)
+    assert issue_full(root, it, s).checklist == (1, 2)
 
 
 def test_full_has_comments_base_and_read_only(seeded):

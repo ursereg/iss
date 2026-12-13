@@ -14,7 +14,7 @@ from iss.config import SYNC_DIR
 
 Origin = Literal["app", "cli", "sync", "external"]
 OpKind = Literal[
-    "edit", "bulk", "new", "close", "todo", "delete", "undo", "sync-push", "sync-pull", "conflict", "skipped"
+    "edit", "bulk", "new", "close", "todo", "delete", "move", "undo", "sync-push", "sync-pull", "conflict", "skipped"
 ]
 
 KEEP = 5000
@@ -33,6 +33,10 @@ class Target(BaseModel):
     content: str | None = None  # delete: the file's content
     revision: str | None = None  # new: the file's revision after creating it
     comment_filed: bool = False
+    # move only: where the issue went (`address`, `key`, `repo` are where it was)
+    to_address: str | None = None
+    to_key: str | None = None
+    to_repo: str | None = None
 
 
 class OpEntry(BaseModel):

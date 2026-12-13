@@ -1,0 +1,218 @@
+[
+  {
+    "name": "bullets",
+    "text": "- [ ] a\n* [x] b\n+ [X] c",
+    "items": [
+      [
+        0,
+        0,
+        false,
+        "a"
+      ],
+      [
+        1,
+        0,
+        true,
+        "b"
+      ],
+      [
+        2,
+        0,
+        true,
+        "c"
+      ]
+    ],
+    "progress": [
+      2,
+      3
+    ]
+  },
+  {
+    "name": "ordered",
+    "text": "1. [ ] one\n2) [x] two",
+    "items": [
+      [
+        0,
+        0,
+        false,
+        "one"
+      ],
+      [
+        1,
+        0,
+        true,
+        "two"
+      ]
+    ],
+    "progress": [
+      1,
+      2
+    ]
+  },
+  {
+    "name": "nested",
+    "text": "- [ ] top\n  - [x] child\n    - [ ] grandchild\n- [ ] next",
+    "items": [
+      [
+        0,
+        0,
+        false,
+        "top"
+      ],
+      [
+        1,
+        1,
+        true,
+        "child"
+      ],
+      [
+        2,
+        2,
+        false,
+        "grandchild"
+      ],
+      [
+        3,
+        0,
+        false,
+        "next"
+      ]
+    ],
+    "progress": [
+      1,
+      4
+    ]
+  },
+  {
+    "name": "under_plain_bullet",
+    "text": "- plain\n  - [ ] sub",
+    "items": [
+      [
+        1,
+        1,
+        false,
+        "sub"
+      ]
+    ],
+    "progress": [
+      0,
+      1
+    ]
+  },
+  {
+    "name": "tab_indent",
+    "text": "- [ ] a\n\t- [x] b",
+    "items": [
+      [
+        0,
+        0,
+        false,
+        "a"
+      ],
+      [
+        1,
+        1,
+        true,
+        "b"
+      ]
+    ],
+    "progress": [
+      1,
+      2
+    ]
+  },
+  {
+    "name": "fenced",
+    "text": "- [ ] real\n```\n- [ ] code\n```\n~~~~\n- [x] code\n~~~\n- [x] still code\n~~~~\n- [x] after",
+    "items": [
+      [
+        0,
+        0,
+        false,
+        "real"
+      ],
+      [
+        9,
+        0,
+        true,
+        "after"
+      ]
+    ],
+    "progress": [
+      1,
+      2
+    ]
+  },
+  {
+    "name": "indented_code",
+    "text": "text\n\n    - [ ] code\n\n- [ ] item\n\n    - [x] in list",
+    "items": [
+      [
+        4,
+        0,
+        false,
+        "item"
+      ],
+      [
+        6,
+        1,
+        true,
+        "in list"
+      ]
+    ],
+    "progress": [
+      1,
+      2
+    ]
+  },
+  {
+    "name": "not_items",
+    "text": "> - [ ] quoted\n- [ ]\n-[ ] x\n- [y] x\n- [ ]x\n- [  ] x",
+    "items": [],
+    "progress": null
+  },
+  {
+    "name": "inline_markdown",
+    "text": "- [ ] see **bold** and [link](https://e.x)  ",
+    "items": [
+      [
+        0,
+        0,
+        false,
+        "see **bold** and [link](https://e.x)"
+      ]
+    ],
+    "progress": [
+      0,
+      1
+    ]
+  },
+  {
+    "name": "paragraph_closes_list",
+    "text": "- [ ] a\nPara\n    - [ ] not code: no blank before",
+    "items": [
+      [
+        0,
+        0,
+        false,
+        "a"
+      ],
+      [
+        2,
+        0,
+        false,
+        "not code: no blank before"
+      ]
+    ],
+    "progress": [
+      0,
+      2
+    ]
+  },
+  {
+    "name": "empty",
+    "text": "",
+    "items": [],
+    "progress": null
+  }
+]

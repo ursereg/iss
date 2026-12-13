@@ -11,7 +11,7 @@ Layout (the root is the folder that holds iss.yaml):
     <workspace>/<project>/<repo>/<iid>-slug.md   one file per issue
     .sync/                         last-synced snapshots, sync state, write lock, operation log (don't edit)
 
-Commands: init, check, status, board, new, delete, pull, sync, boards, labels, schema, serve.  Run `iss <cmd> -h`.
+Commands: init, check, status, board, new, delete, move, pull, sync, boards, labels, schema, serve.  Run `iss <cmd> -h`.
 """
 
 from __future__ import annotations
@@ -26,6 +26,7 @@ from pathlib import Path
 from iss import __version__, ops, remote_ops
 from iss.config import CONFIG, find_root
 from iss.errors import UserError
+from iss.report import Report
 from iss.schema import SCHEMA_DIR, write_schemas
 from iss.server import DEFAULT_PORT
 from iss.util import rel
@@ -67,6 +68,18 @@ def cmd_new(args):
 
 def cmd_delete(args):
     ops.delete_issue(find_root(), args.address, cwd=Path.cwd()).report.show()
+
+
+def cmd_move(args):
+    res = ops.move_issue(find_root(), args.address, args.to, cwd=Path.cwd())
+    others = [e for e in res.report.entries if e.address != res.address]
+    if others:
+        rep = Report()
+        rep.entries = others
+        rep.show()
+    print(f"moved {res.moved_from} → {res.address}")
+    if res.column is not None:
+        print(f"  column: {res.column[0]} → {res.column[1]}")
 
 
 def cmd_boards(args):
@@ -267,6 +280,10 @@ def main(argv=None):
     p = sub.add_parser("delete", help="delete a local issue, or a new one not yet created in GitLab")
     p.add_argument("address")
     p.set_defaults(fn=cmd_delete)
+    p = sub.add_parser("move", help="move a local issue to another local repo: iss move me:mgmt#3 work/notes/notes")
+    p.add_argument("address")
+    p.add_argument("to", help="workspace/project/repo, or a repo ref such as me:notes")
+    p.set_defaults(fn=cmd_move)
     p = sub.add_parser("serve", help="run the local web app on 127.0.0.1")
     p.add_argument("--port", type=int, default=DEFAULT_PORT, help=f"port to listen on (default {DEFAULT_PORT})")
     p.add_argument("--open", action="store_true", help="open the app in the browser once it runs")

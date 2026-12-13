@@ -16,12 +16,12 @@ from iss.errors import Refused
 from iss.issuefile import read_local, revision, set_new_comment
 from iss.lists import Item, all_items, item_at
 from iss.oplog import OpEntry, Target
-from iss.ops import OpResult, _text_hash, _todo_keys, unpushed_fields, write_changes
+from iss.ops import OpResult, _text_hash, _todo_keys, relocate, unpushed_fields, utc_now, write_changes
 from iss.session import Origin, session
 from iss.textpatch import apply_patch
 
 SYNC_KINDS = ("sync-push", "sync-pull", "conflict", "skipped")
-UNDOABLE = ("edit", "close", "bulk", "new", "todo", "delete")
+UNDOABLE = ("edit", "close", "bulk", "new", "todo", "delete", "move")
 TODO_MOVED = "TODO.md has changed where this operation was; can't undo it cleanly"
 IID_RE = re.compile(r"^(\d+)-")
 
@@ -130,12 +130,58 @@ def _plan_fields(root: Root, t: Target, synced: set[str], time: str) -> _FieldUn
 
 
 @dataclass
+class _MoveUndo:
+    """What writing a move's undo takes: the issue where it is now, its old path and number, and
+    the column to put back (None: leave the column as it is)."""
+
+    target: Target
+    item: Item
+    path: Path
+    iid: int
+    column: str | None
+
+
+def _plan_move(root: Root, t: Target) -> _MoveUndo:
+    assert t.to_address is not None and t.to_key is not None  # every move target has them
+    it = _find(root, Target(address=t.to_address, key=t.to_key, repo=t.to_repo or t.repo))
+    repo = next((r for ws in root.workspaces.values() for r in ws.repos if r.key == t.repo), None)
+    if repo is None or not repo.local:
+        raise Refused(f"{t.address}: repo {t.repo} is not a local repo any more")
+    path = root.dir / t.key
+    if path.exists():
+        raise Refused(f"{t.address}: {path.name} exists again")
+    m = IID_RE.match(path.name)
+    assert m is not None  # a local issue's file name starts with its number
+    taken = sorted(p.name for p in path.parent.glob(f"{m[1]}-*.md")) if path.parent.is_dir() else []
+    if taken:
+        raise Refused(f"{t.address}: number {m[1]} is taken by {', '.join(taken)}")
+    col = t.fields.get("column")
+    column = col["old"] if col is not None and it.rec["column"] == col["new"] else None
+    return _MoveUndo(t, it, path, int(m[1]), column)
+
+
+def _moved_later(entry: OpEntry, log: Sequence[OpEntry]) -> dict[str, str]:
+    """Key -> new address of every issue a `move` logged after `entry` moved, unless undone."""
+    undone = {e.undoes for e in log if e.kind == "undo"}
+    out: dict[str, str] = {}
+    for e in log:  # newest first
+        if e.id == entry.id:
+            break
+        if e.kind == "move" and e.id not in undone:
+            for t in e.targets:
+                if t.to_address is not None:
+                    out.setdefault(t.key, t.to_address)
+    return out
+
+
+@dataclass
 class _Plan:
     """Everything an undo writes, worked out before anything is written."""
 
     fields: list[_FieldUndo] = field(default_factory=list)
     remove: list[tuple[Target, Path]] = field(default_factory=list)  # undo of new: files to remove
     restore: list[tuple[Target, Path]] = field(default_factory=list)  # undo of delete: files to write back
+    moves: list[_MoveUndo] = field(default_factory=list)  # undo of move: issues to move back
     todo: str | None = None  # TODO.md text to write
 
 
@@ -173,12 +219,20 @@ def _plan_delete(root: Root, t: Target) -> Path:
 def _plan(root: Root, entry: OpEntry, log: Sequence[OpEntry] | None = None) -> _Plan:
     """Check every part of `entry`; `Refused` with every reason found (a bulk entry: all joined,
     prefixed `nothing undone: `) if any part can't be undone. `log` as in `_synced_since`."""
+    if log is None:
+        log = oplog.read(root.dir)
     synced = _synced_since(root.dir, entry, log)
+    moved = _moved_later(entry, log)
     plan = _Plan()
     reasons: list[str] = []
     for t in entry.targets:
         try:
-            if entry.kind == "new":
+            key, address = (t.to_key, t.to_address) if entry.kind == "move" else (t.key, t.address)
+            if key in moved:
+                raise Refused(f"{address}: moved to {moved[key]}; undo the move first")
+            if entry.kind == "move":
+                plan.moves.append(_plan_move(root, t))
+            elif entry.kind == "new":
                 plan.remove.append((t, _plan_new(root, t, check_todo=entry.todo_diff is None)))
             elif entry.kind == "delete" or t.content is not None:
                 plan.restore.append((t, _plan_delete(root, t)))
@@ -254,6 +308,27 @@ def undo(root_dir: Path, entry_id: str, *, origin: Origin = "cli", wait: float |
             path.write_text(t.content, encoding="utf-8")
             targets.append(Target(address=t.address, key=t.key, repo=t.repo, revision=revision(path)))
             rep.add(t.repo, f"{t.address}: undone, restored {path.name}", address=t.address)
+        for mv in plan.moves:
+            t, it = mv.target, mv.item
+            assert t.to_address is not None  # checked in the plan
+            fm: dict[str, Any] = {"iid": mv.iid, "updated": utc_now()}
+            fields: dict[str, dict[str, Any]] = {}
+            if mv.column is not None:
+                fm["column"] = mv.column
+                fields["column"] = {"old": it.rec["column"], "new": mv.column}
+            back = relocate(s, it, mv.path, fm, t.to_address, t.address)
+            targets.append(
+                Target(
+                    address=t.to_address,
+                    key=it.key,
+                    repo=it.repo.key,
+                    fields=fields,
+                    to_address=t.address,
+                    to_key=back.key,
+                    to_repo=t.repo,
+                )
+            )
+            rep.add(t.repo, f"{t.address}: undone, moved back from {t.to_address}", address=t.address)
         if plan.todo is not None:
             (root.dir / "TODO.md").write_text(plan.todo, encoding="utf-8")
             rep.add("TODO.md", "undone")

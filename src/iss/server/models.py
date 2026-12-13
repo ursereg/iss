@@ -29,6 +29,7 @@ class IssueSummary(BaseModel):
     iid: int | None
     new_issue: bool  # not yet created in GitLab
     title: str
+    checklist: tuple[int, int] | None  # [done, total] of the description's task list items; None: none
     column: str
     mark: str
     closed: bool

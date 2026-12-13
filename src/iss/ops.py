@@ -31,6 +31,7 @@ from iss.issuefile import (
 )
 from iss.layout import report_unmapped, unmapped_dirs, write_gitignore
 from iss.lists import (
+    BUBBLE,
     Item,
     all_items,
     in_conflict,
@@ -44,7 +45,7 @@ from iss.lists import (
 from iss.merge import changed_fields, has_markers, split_markers
 from iss.oplog import Target
 from iss.report import Report
-from iss.session import Origin, next_local_iid, session, utc_now
+from iss.session import Origin, Session, next_local_iid, note_renames, session, utc_now
 from iss.state import RepoState
 from iss.textpatch import make_patch
 from iss.todo import _check_revision as _check_todo_revision
@@ -475,6 +476,110 @@ def delete_issue(
         target = Target(address=addr, key=it.key, repo=it.repo.key, content=content)
         s.entry = oplog.new_entry(origin, "delete", targets=[target])
     return OpResult(rep, s.entry.id)
+
+
+@dataclass
+class MoveResult(ItemResult):
+    moved_from: str = ""
+    column: tuple[str, str] | None = None  # (old, new) when the move changed it
+
+
+_IID_PREFIX = re.compile(r"^\d+-")
+
+
+def relocate(s: Session, it: Item, dest: Path, fm: dict[str, Any], old_address: str, new_address: str) -> Item:
+    """Move the issue file `it` to `dest` with the front-matter changes `fm`: every TODO.md line
+    whose link resolves to it (found before the rename, also lines copied from a BOARD.md) is
+    re-rendered for its new place, its bubble kept; the key rename goes to the lists and the
+    address rename to `collect_renames`. Returns the item at `dest`."""
+    root = s.root
+    todo = root.dir / "TODO.md"
+    text = todo.read_text(encoding="utf-8") if todo.exists() else ""
+    items = all_items(root)
+    hits: list[tuple[int, str]] = []
+    for tl in parse_todo(text):
+        if tl.kind == "issue" and tl.parsed is not None:
+            key, _ = resolve_link(root, root.dir, tl.parsed["link"], items)
+            if key == it.key:
+                hits.append((tl.index, tl.parsed["indent"]))
+    update_frontmatter(it.path, fm)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    it.path.rename(dest)
+    moved = item_at(root, dest)
+    assert moved is not None  # just written, in a repo folder
+    old_key, new_key = it.key, moved.key
+    root.state.bubbles = [new_key if k == old_key else k for k in root.state.bubbles]
+    if hits:
+        lines = text.splitlines()
+        for i, indent in hits:
+            lines[i] = render_line(moved, root.dir, indent) + (" " + BUBBLE if new_key in root.state.bubbles else "")
+        todo.write_text("\n".join(lines) + ("\n" if text.endswith("\n") else ""), encoding="utf-8")
+    s.renames[old_key] = new_key
+    note_renames({old_address: new_address})
+    return moved
+
+
+def move_issue(
+    root_dir: Path,
+    address: str,
+    to: str,
+    *,
+    revision: str | None = None,
+    origin: Origin = "cli",
+    wait: float | None = None,
+    cwd: Path | None = None,
+) -> MoveResult:
+    """Move a local issue to another local repo (`to` as `find_repo` takes it) under the
+    target's next number, keeping its content; its column is kept if the target workspace has
+    it, else the target's default column. TODO.md lines pointing at it are rewritten in place.
+    With `revision`, refused if the file changed since the caller read it."""
+    rev_given = revision
+
+    def check(root: Root) -> tuple[Item, Repo]:
+        it = _resolve_item(root, address, cwd)
+        if not it.repo.local:
+            raise Refused(f"{address} is a GitLab issue: only local issues can be moved")
+        target = find_repo(root, to)
+        if not target.local:
+            raise Refused(f"{to} is a GitLab repo: issues move only between local repos")
+        if target.key == it.repo.key:
+            raise Refused(f"{address} is already in {target.key}")
+        if rev_given is not None and _file_revision(it.path) != rev_given:
+            raise Refused(f"{address} changed since revision {rev_given}; reload it")
+        return it, target
+
+    def before(root: Root) -> None:  # before list edits are applied: a refusal writes nothing
+        check(root)
+
+    with session(root_dir, origin, "move", wait=wait, before_external=before) as s:
+        root, rep = s.root, s.rep
+        it, target = check(root)
+        if rev_given is not None and _file_revision(it.path) != rev_given:  # a list edit just applied
+            raise Refused(f"{address} changed outside the app; reload it")
+        old_addr, src = root.address_of(it), it.repo
+        n = next_local_iid(root, target)
+        a = it.rec["column"]
+        b = a if a in target.ws.columns.label else target.ws.columns.default
+        fm: dict[str, Any] = {"iid": n, "updated": utc_now()}
+        if b != a:
+            fm["column"] = b
+        new_addr = repo_address(root, target, n)
+        dest = target.dir / f"{n}-{_IID_PREFIX.sub('', it.path.name)}"
+        moved = relocate(s, it, dest, fm, old_addr, new_addr)
+        rep.add(target.key, f"{old_addr} → {new_addr}" + (f", column {a} → {b}" if b != a else ""), address=new_addr)
+        t = Target(
+            address=old_addr,
+            key=it.key,
+            repo=src.key,
+            fields={"column": {"old": a, "new": b}} if b != a else {},
+            to_address=new_addr,
+            to_key=moved.key,
+            to_repo=target.key,
+        )
+        s.entry = oplog.new_entry(origin, "move", targets=[t], addresses=[old_addr, new_addr])
+    return MoveResult(
+        rep, s.entry.id, moved, new_addr, _file_revision(dest), moved_from=old_addr, column=(a, b) if b != a else None
+    )
 
 
 @dataclass
