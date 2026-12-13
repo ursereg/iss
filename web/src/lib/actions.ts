@@ -8,9 +8,9 @@ export type Command =
   | "undo" | "prio0" | "prio1" | "prio2" | "prio3" | "due" | "estimate" | "tags" | "toHeading"
   | "addTask" | "addHeading" | "remove" | "toIssue" | "lineUp" | "lineDown" | "escape"
   | "selectAll" | "search" | "dockPreview" | "dockLog" | "dockSync" | "dockConflicts" | "dockLabels"
-  | "rowMenu" | "keysHelp"
+  | "rowMenu" | "keysHelp" | "checklist"
   // No key: the bulk bar's buttons and the row menu use them.
-  | "delete" | "removeFromTodo" | "removeTag";
+  | "delete" | "removeFromTodo" | "removeTag" | "moveRepo";
 
 export type HintView = "todo" | "board" | "list" | "issue" | "config" | "none";
 
@@ -122,6 +122,11 @@ export const ACTIONS: readonly ActionDef[] = [
     group: "edit", views: ISSUE_ROWS,
   },
   {
+    // Unfold / fold the row's checklist. In `?` and the row menu; the status line is full.
+    id: "checklist", commands: ["checklist"], bind: { checklist: k("l") }, keys: "l", label: "Checklist",
+    hint: "checklist", group: "edit", views: ROWS, inHints: false,
+  },
+  {
     id: "toHeading", commands: ["toHeading"], bind: { toHeading: k("h") }, keys: "h", label: "Move to heading",
     hint: "to heading", group: "todo", views: ["todo"],
   },
@@ -213,6 +218,10 @@ export const ACTIONS: readonly ActionDef[] = [
   {
     id: "delete", commands: ["delete"], bind: {}, keys: "", label: "Delete…", hint: "delete",
     group: "edit", views: ROWS, inHints: false, inOverlay: false,
+  },
+  {
+    id: "moveRepo", commands: ["moveRepo"], bind: {}, keys: "", label: "Move to repo…", hint: "move to repo",
+    group: "edit", views: ISSUE_ROWS, inHints: false, inOverlay: false,
   },
   {
     id: "removeFromTodo", commands: ["removeFromTodo"], bind: {}, keys: "", label: "Remove from TODO",

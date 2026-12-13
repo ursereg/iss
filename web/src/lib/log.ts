@@ -126,6 +126,10 @@ export function entrySummary(
     case "delete":
     case "conflict":
       return `${e.kind} ${refs}`;
+    case "move":
+      // addresses = [old, new] (the op-log's move entry).
+      if (addrs.length >= 2) return `move ${refOf(addrs[0])} → ${refOf(addrs[1])}`;
+      break;
     case "todo":
       return "todo: TODO.md";
     case "undo": {

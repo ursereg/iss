@@ -56,6 +56,23 @@ describe("rowMenuItems", () => {
     expect(items.filter((i) => i.sepBefore).map((i) => i.id)).toEqual(["todoPick", "move", "close", "delete"]);
   });
 
+  it("checklist and move items only when the facts say so", () => {
+    const items = rowMenuItems({ ...boardIssue, checklist: true, movable: true }, row, ctx);
+    const seps = items.flatMap((it, i) => (it.sepBefore ? [i] : []));
+    const firstGroup = items.slice(0, seps[0]);
+    expect(firstGroup.at(-1)!.id).toBe("checklist");
+    expect(byId(items, "checklist")).toMatchObject({ label: "Checklist", keys: "l", command: "checklist" });
+    expect(byId(items, "moveRepo")).toMatchObject({ label: "Move to repo…", keys: "", command: "moveRepo" });
+    const groups = seps.map((start, i) => items.slice(start, seps[i + 1]));
+    const deleteAt = groups.findIndex((g) => g.some((it) => it.id === "delete"));
+    expect(groups[deleteAt - 1].map((it) => it.id)).toContain("moveRepo");
+    // Not on a selection, and not without the facts.
+    expect(ids(rowMenuItems({ ...boardIssue, checklist: true, movable: true }, sel, ctx))).not.toContain("checklist");
+    expect(ids(rowMenuItems({ ...boardIssue, checklist: true, movable: true }, sel, ctx))).not.toContain("moveRepo");
+    expect(ids(rowMenuItems(boardIssue, row, ctx))).not.toContain("checklist");
+    expect(ids(rowMenuItems(boardIssue, row, ctx))).not.toContain("moveRepo");
+  });
+
   it("closed issue says Reopen", () => {
     expect(byId(rowMenuItems({ ...boardIssue, closed: true }, row, ctx), "close")!.label).toBe("Reopen");
   });

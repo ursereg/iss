@@ -16,6 +16,10 @@ export interface RowFacts {
   closed: boolean;
   /** `summary.local || summary.new_issue`. */
   deletable: boolean;
+  /** The row's issue has checklist items. Unset: no Checklist item. */
+  checklist?: boolean;
+  /** A local issue, and another local repo exists. Unset: no Move to repo… item. */
+  movable?: boolean;
 }
 
 export interface MenuChoice {
@@ -123,6 +127,7 @@ function rowItems(f: RowFacts, ctx: MenuContext): MenuItem[] {
     open.push(item("open", "open"));
     open.push({ id: "openBeside", label: labelOf("openAside"), keys: keysOf("openAside"), local: "openBeside" });
   }
+  if (f.checklist) open.push(item("checklist", "checklist"));
 
   const todo: MenuItem[] = [];
   if (onTodo) {
@@ -144,6 +149,7 @@ function rowItems(f: RowFacts, ctx: MenuContext): MenuItem[] {
 
   const closeLabel = f.kind === "task" ? (f.closed ? "Restore" : "Cross out") : f.closed ? "Reopen" : "Close";
   const state: MenuItem[] = [item("close", "close", closeLabel), item("select", "select")];
+  if (f.movable) state.push(item("moveRepo", "moveRepo"));
 
   const danger: MenuItem[] = f.deletable ? [{ ...item("delete", "delete"), danger: true }] : [];
 

@@ -140,6 +140,17 @@ describe("log", () => {
     );
   });
 
+  test("move entry reads old → new", () => {
+    const short = (a: string) => a.replace(/^me:/, "");
+    const e = entry({
+      kind: "move",
+      addresses: ["me:mgmt#5", "me:api#21"],
+      targets: [target("me:mgmt#5", {}, { to_address: "me:api#21" })],
+    });
+    expect(entrySummary(e, short)).toBe("move mgmt#5 → api#21");
+    expect(entrySummary(entry({ kind: "move", addresses: ["me:mgmt#5"] }), short)).toBe("move mgmt#5");
+  });
+
   test("undone ids", () => {
     const es = [entry({ id: "a" }), entry({ id: "b", kind: "undo", undoes: "a" }), entry({ id: "c", kind: "undo", undoes: "x" })];
     expect(undoneIds(es)).toEqual(new Set(["a", "x"]));

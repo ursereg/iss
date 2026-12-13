@@ -40,11 +40,34 @@ const ALT_BEFORE: Record<string, Command> = {
 describe("action table", () => {
   test("bindings equal the key map before the table", () => {
     expect(bindings()).toEqual({
-      plain: { ...PLAIN_BEFORE, "?": "keysHelp", ContextMenu: "rowMenu" },
+      plain: { ...PLAIN_BEFORE, "?": "keysHelp", ContextMenu: "rowMenu", l: "checklist" },
       ctrl: { ...CTRL_BEFORE, Enter: "openAside" },
       alt: ALT_BEFORE,
       shiftNamed: { F10: "rowMenu" },
     });
+  });
+
+  test("checklist key is l and listed in the overlay, not the hints", () => {
+    expect(keysOf("checklist")).toBe("l");
+    expect(tip("Checklist", "checklist")).toBe("Checklist (l)");
+    for (const v of ["todo", "board", "list"] as const) {
+      expect(hintsFor(v).map(([key]) => key)).not.toContain("l");
+      const edit = overlayGroups(v).find((g) => g.group === "edit")!;
+      expect(edit.items).toContainEqual({ keys: "l", label: "Checklist" });
+    }
+    expect(overlayGroups("issue").flatMap((g) => g.items).map((i) => i.keys)).not.toContain("l");
+  });
+
+  test("Move to repo has no key", () => {
+    const a = ACTIONS.find((x) => x.id === "moveRepo")!;
+    expect(a.label).toBe("Move to repo…");
+    expect(a.commands).toEqual(["moveRepo"]);
+    expect(keysOf("moveRepo")).toBe("");
+    expect(tip("Move to repo…", "moveRepo")).toBe("Move to repo…");
+    expect(Object.values(bindings().plain)).not.toContain("moveRepo");
+    for (const v of ["todo", "board", "list", "issue"] as const) {
+      expect(overlayGroups(v).flatMap((g) => g.items).map((i) => i.label)).not.toContain("Move to repo…");
+    }
   });
 
   test("no key is bound twice", () => {
