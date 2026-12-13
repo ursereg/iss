@@ -1,0 +1,76 @@
+/* Checklist progress after a row's title and the unfolded item panel (checklists spec). The progress
+   fits inside the row's height; rows without a checklist render nothing. Every panel line is one
+   row high, so `panelHeight` (data/checklist.ts) is the panel's height. */
+
+.checklist-progress {
+  flex: none;
+  height: calc(var(--row) - 6px);
+  margin: 0 4px;
+  padding: 0 4px;
+  border: var(--line-w) solid var(--line);
+  border-radius: 3px;
+  background: transparent;
+  color: var(--dim);
+  font: inherit;
+  font-size: var(--fs-status);
+  line-height: calc(var(--row) - 8px);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.checklist-progress:hover,
+.checklist-progress.open {
+  color: var(--text);
+  border-color: var(--dim);
+}
+
+.checklist-progress.done {
+  color: var(--ok);
+}
+
+.checklist-panel {
+  padding-left: 24px;
+  background: var(--panel);
+  border-bottom: var(--line-w) solid var(--line);
+  box-sizing: border-box;
+}
+
+.checklist-item,
+.checklist-line,
+.checklist-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: var(--row);
+  line-height: var(--row);
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.checklist-item {
+  cursor: pointer;
+}
+
+.checklist-item input {
+  margin: 0;
+  flex: none;
+}
+
+.checklist-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.checklist-text p {
+  display: inline;
+  margin: 0;
+}
+
+.checklist-line {
+  color: var(--dim);
+}
+
+.checklist-note {
+  color: var(--warn);
+}
