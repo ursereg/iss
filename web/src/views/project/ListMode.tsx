@@ -17,12 +17,15 @@ import { applyIssueCloseToggle, applyIssueField, sendToTodo, todoHeadingFor, typ
 import { editIssue } from "../../data/mutations";
 import { notify } from "../../data/notices";
 import { useConfig, useTodo } from "../../data/queries";
+import { columnChoicesFor, tagsInSelection } from "../../lib/bulk";
 import { openView, setSort, type Tab } from "../../lib/layout";
+import type { MenuContext, MenuTarget, RowFacts } from "../../lib/rowMenu";
 import { all, range, toggle } from "../../lib/selection";
 import { headings } from "../../lib/todo";
 import { remoteColorVar } from "../../lib/views";
-import { registerCommands } from "../../state/commands";
+import { registerCommands, runCommandIn } from "../../state/commands";
 import { layoutStore } from "../../state/layoutStore";
+import { openRowMenu, registerRowMenu } from "../../state/rowMenu";
 import { anchor, cursor, selected, setAnchor, setCursor, setSelected } from "../../state/selectionStore";
 import { settings } from "../../state/settingsStore";
 import { BulkBar } from "../../ui/BulkBar";
@@ -34,6 +37,8 @@ import { InlineEdit } from "../../ui/quick/InlineEdit";
 import { MarkCell } from "../../ui/quick/MarkCell";
 import { PriorityCell } from "../../ui/quick/PriorityCell";
 import { TagsCell } from "../../ui/quick/TagsCell";
+import { RefLink } from "../../ui/RefLink";
+import { RowMore } from "../../ui/RowMore";
 import "./list.css";
 
 type Editing = { address: string; field: QuickField | "column" | "heading" };
@@ -243,19 +248,78 @@ export function ListMode(props: {
     setAnchor(tabId(), s.address);
   };
 
+  const openIssue = (s: IssueSummary) => layoutStore.update((l) => openView(l, { kind: "issue", address: s.address }));
+
+  const issueMap = createMemo(() => new Map(props.issues.map((s) => [s.address, s])));
+
+  // The row menu (usability spec "Row menu"): what a row is, and what its submenus offer.
+  const facts = (rowId: string): RowFacts | null => {
+    const s = issueMap().get(rowId);
+    if (!s || !indexOf().has(rowId)) return null;
+    return { view: "list", kind: "issue", address: s.address, closed: s.closed, deletable: s.local || s.new_issue };
+  };
+  const menuContext = (rowId: string, t: MenuTarget): MenuContext => {
+    const c = cfg();
+    const sel = selected(tabId());
+    const ws = c?.workspaces.find((w) => w.name === issueMap().get(rowId)?.workspace);
+    const cols = t.mode === "selection" ? (c ? columnChoicesFor(sel, issueMap(), c) : []) : (ws?.columns ?? []);
+    return {
+      choices: cols.map((col) => ({ label: col.name, arg: col.name })),
+      headings: todo.data ? headings(todo.data.lines) : [],
+      tags: t.mode === "selection" ? tagsInSelection(sel, issueMap(), todo.data) : [],
+      hasLocalRepo: false,
+    };
+  };
+  const openMenuAt = (s: IssueSummary, x: number, y: number) => openRowMenu({ tabId: tabId(), rowId: s.address, x, y });
+
+  // The menu key: the cursor row is scrolled into view first (rows are virtualised, so it may
+  // not be rendered yet), then the menu opens below its title.
+  const menuOnCursor = (s: IssueSummary) => {
+    const i = indexOf().get(s.address);
+    if (i === undefined) return;
+    virtualizer.scrollToIndex(i, { align: "auto" });
+    let tries = 0;
+    const place = () => {
+      const row = scrollRef?.querySelector<HTMLElement>(`.list-row[data-address="${CSS.escape(s.address)}"]`);
+      if (!row && ++tries < 10) return void requestAnimationFrame(place);
+      const r = (row?.querySelector(".list-title") ?? row)?.getBoundingClientRect();
+      if (r) openMenuAt(s, r.left, r.bottom);
+    };
+    requestAnimationFrame(place);
+  };
+
+  // Delete… on a row outside a selection: that row becomes the selection, so the bulk bar asks
+  // its confirmation (the bar's handlers take `delete` once there is a selection).
+  let deleting = false;
+  const deleteOne = (s: IssueSummary) => {
+    if (deleting || !(s.local || s.new_issue)) return;
+    deleting = true;
+    try {
+      setSelected(tabId(), new Set([s.address]));
+      setAnchor(tabId(), s.address);
+      runCommandIn(tabId(), "delete");
+    } finally {
+      deleting = false;
+    }
+  };
+
   onMount(() => {
+    onCleanup(registerRowMenu(tabId(), { facts, context: menuContext }));
     onCleanup(
       registerCommands(tabId(), {
         down: () => step(1),
         up: () => step(-1),
         select: withCurrent(toggleOne),
-        open: withCurrent((s) => layoutStore.update((l) => openView(l, { kind: "issue", address: s.address }))),
-        move: field("column"),
-        todo: withCurrent((s) => {
-          const t = todo.data;
-          void send(s, t ? todoHeadingFor(t) : null);
-        }),
-        todoPick: withCurrent(askHeading),
+        open: withCurrent(openIssue),
+        move: (arg) => (arg !== undefined ? withCurrent((s) => moveToColumn(s, arg))() : field("column")()),
+        todo: (arg) =>
+          withCurrent((s) => {
+            const t = todo.data;
+            void send(s, arg !== undefined ? arg : t ? todoHeadingFor(t) : null);
+          })(),
+        todoPick: (arg) => withCurrent((s) => (arg !== undefined ? void send(s, arg) : askHeading(s)))(),
+        rowMenu: withCurrent(menuOnCursor),
+        delete: withCurrent(deleteOne),
         editTitle: field("title"),
         close: withCurrent((s) => void applyIssueCloseToggle(qc, s)),
         prio0: prio(0),
@@ -355,6 +419,8 @@ export function ListMode(props: {
                         onEditEnd={endEdit}
                         onClick={(e) => onRowClick(s(), e)}
                         onCheck={(e) => onCheck(s(), e)}
+                        onMenu={(x, y) => openMenuAt(s(), x, y)}
+                        onOpen={() => openIssue(s())}
                         onColumn={(c) => moveToColumn(s(), c)}
                         onHeading={(h) => {
                           endEdit();
@@ -388,6 +454,10 @@ function ListRow(props: {
   onEditEnd(): void;
   onClick(e: MouseEvent): void;
   onCheck(e: MouseEvent): void;
+  /** Opens the row menu at a point. */
+  onMenu(x: number, y: number): void;
+  /** Opens the issue (as Enter does). */
+  onOpen(): void;
   onColumn(c: string): void;
   onHeading(h: string): void;
 }) {
@@ -401,6 +471,13 @@ function ListRow(props: {
   const apply = (f: QuickField, v: string | number) => void applyIssueField(qc, props.s, f, v, props.config);
   const opened = (f: Editing["field"]) => props.edit === f;
   const end = () => props.onEditEnd();
+  // A field, button or picker of the row keeps its own double-click and context menu (the title's
+  // field, opened by the double-click's second click, is not one of them: Call 1).
+  const inControl = (e: MouseEvent) => {
+    const t = e.target instanceof Element ? e.target : null;
+    const c = t?.closest("input, textarea, select, button, a, [role=listbox], [role=dialog], [role=menu]");
+    return !!c && !c.classList.contains("issue-title");
+  };
 
   return (
     <div
@@ -409,13 +486,24 @@ function ListRow(props: {
       style={{ transform: `translateY(${props.top}px)` }}
       data-address={props.s.address}
       onClick={(e) => props.onClick(e)}
+      onContextMenu={(e) => {
+        if (inControl(e)) return;
+        e.preventDefault();
+        props.onMenu(e.clientX, e.clientY);
+      }}
+      onDblClick={(e) => {
+        if (inControl(e)) return;
+        // Call 1: the double-click wins; an edit its second click started ends unwritten.
+        e.preventDefault();
+        setTitleEdit(false);
+        end();
+        props.onOpen();
+      }}
     >
       <span class="list-check">
         <input type="checkbox" checked={props.selected} onClick={(e) => props.onCheck(e)} title="Select (x)" />
       </span>
-      <span class="ref" style={{ "--ref-color": remoteColorVar(props.s.remote, props.config) }}>
-        {props.s.short_ref}
-      </span>
+      <RefLink address={props.s.address} text={props.s.short_ref} color={remoteColorVar(props.s.remote, props.config)} />
       <span class="list-title">
         <InlineEdit
           value={props.s.title}
@@ -496,6 +584,7 @@ function ListRow(props: {
         {props.s.todo_heading ?? ""}
         <HeadingPicker headings={props.headings} open={opened("heading")} onPick={props.onHeading} onClose={end} />
       </span>
+      <RowMore onOpen={(x, y) => props.onMenu(x, y)} />
     </div>
   );
 }
