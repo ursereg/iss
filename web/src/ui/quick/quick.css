@@ -107,6 +107,12 @@ button.mark {
   color: var(--dim);
 }
 
+/* Group header in a picker (workspace/project in Move to repo…): dim, smaller, not selectable. */
+.quick-group {
+  font-size: 0.85em;
+  user-select: none;
+}
+
 .issue-title {
   flex: 1 1 auto;
   min-width: 0;
