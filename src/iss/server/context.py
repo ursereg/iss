@@ -90,11 +90,15 @@ class ServerContext:
     writes: WriteQueue = field(default_factory=WriteQueue, repr=False)
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
-    def rescan(self, reload: bool = False) -> Changes:
-        """Read what changed and publish it: `issues`, `lists`, `config` (and the remotes again),
-        `log`. One at a time, so events go out in the order the scans saw the changes."""
+    def rescan(self, reload: bool = False, renamed: dict[str, str] | None = None) -> Changes:
+        """Read what changed and publish it: `renamed` (the given renames, old address -> new
+        address: first, so a client follows a rename before it sees the old address gone),
+        `issues`, `lists`, `config` (and the remotes again), `log`. One at a time, so events go
+        out in the order the scans saw the changes."""
         with self._lock:
             ch = self.index.scan(reload=reload)
+            if renamed:
+                self.bus.publish("renamed", {"renamed": dict(renamed)})
             if ch.changed or ch.removed:
                 self.bus.publish(
                     "issues",
@@ -117,19 +121,13 @@ class ServerContext:
                 self.bus.publish("log", {"entries": [log_entry_view(e).model_dump() for e in ch.log]})
             return ch
 
-    def publish_renamed(self, renamed: dict[str, str]) -> None:
-        """`renamed` (old address -> new address), after the rescan that has the new addresses."""
-        if renamed:
-            self.bus.publish("renamed", {"renamed": dict(renamed)})
-
     def _op[T](self, fn: Callable[[], T]) -> tuple[T, dict[str, str]]:
         """`fn()` and the renames it made (see `collect_renames`), rescanned and published."""
         with collect_renames() as renamed:
             try:
                 res = fn()
             finally:  # also when it failed: an operation can apply list edits before it refuses
-                self.rescan()
-                self.publish_renamed(renamed)
+                self.rescan(renamed=renamed)
         return res, dict(renamed)
 
     def run_op[T](self, fn: Callable[[], T]) -> T:

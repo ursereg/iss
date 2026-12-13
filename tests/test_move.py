@@ -10,7 +10,8 @@ from iss.config import Root
 from iss.errors import Refused, UserError
 from iss.issuefile import read_comments
 from iss.lists import BUBBLE, item_at, render_line
-from iss.session import collect_renames
+from iss.ops import relocate
+from iss.session import collect_renames, session
 from iss.undo import undo, undo_status
 
 OLD_KEY = "work/mgmt/mgmt/1-plan.md"
@@ -237,7 +238,49 @@ def test_undo_move_keeps_later_column_change(two_locals):
     move = ops.move_issue(root, "me:mgmt#1", "lab/proj/notes")
     ops.edit_issue(root, "me:notes#1", {"column": "doing"})
     undo(root, move.entry_id or "")
-    assert item(root, OLD_KEY).rec["column"] == "doing"
+    assert item(root, OLD_KEY).rec["column"] == "doing"  # not set back to on_hold
+    assert oplog.read(root)[0].targets[0].fields == {}
+
+
+def test_undo_move_column_unknown_in_source_goes_to_default(two_locals):
+    root = two_locals
+    ops.new_issue(root, "lab/proj/notes", "Idea #doing")
+    src = "lab/proj/notes/1-idea.md"
+    line = render_line(item(root, src), root)
+    write_todo(root, line)
+    todo_before = (root / "TODO.md").read_text()
+    move = ops.move_issue(root, "me:notes#1", "work/mgmt/mgmt")
+    ops.edit_issue(root, "me:mgmt#1", {"column": "on_hold"})  # lab has no on_hold
+    res = undo(root, move.entry_id or "")
+    it = item(root, src)  # readable again
+    assert it.rec["column"] == "todo" and it.meta["iid"] == 1
+    assert not (root / OLD_KEY).exists()
+    assert (root / "TODO.md").read_text() == todo_before.replace(line, render_line(it, root))
+    e = oplog.read(root)[0]
+    assert e.kind == "undo" and e.id == res.entry_id
+    assert e.targets[0].fields == {"column": {"old": "on_hold", "new": "todo"}}
+
+
+def test_relocate_refuses_before_writing(two_locals):
+    root = two_locals
+    ops.new_issue(root, "work/mgmt/mgmt", "Hold #on_hold")
+    files = snapshot(root)
+    with pytest.raises(Refused, match="on_hold"), session(root, "cli", "move") as s:
+        it = item(root, "work/mgmt/mgmt/1-hold.md")
+        relocate(s, it, root / "lab/proj/notes/1-hold.md", {"iid": 1}, "me:mgmt#1", "me:notes#1")
+    assert snapshot(root) == files
+
+
+def test_move_and_undo_write_repo(two_locals):
+    root = two_locals
+    ops.new_issue(root, "work/mgmt/mgmt", "Plan")
+    assert "repo: me:mgmt\n" in (root / OLD_KEY).read_text()
+    move = ops.move_issue(root, "me:mgmt#1", "lab/proj/notes")
+    text = (root / "lab/proj/notes/1-plan.md").read_text()
+    assert "repo: me:notes\n" in text and "me:mgmt" not in text
+    undo(root, move.entry_id or "")
+    text = (root / OLD_KEY).read_text()
+    assert "repo: me:mgmt\n" in text and "me:notes" not in text
 
 
 @pytest.mark.parametrize(

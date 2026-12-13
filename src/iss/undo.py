@@ -155,8 +155,14 @@ def _plan_move(root: Root, t: Target) -> _MoveUndo:
     taken = sorted(p.name for p in path.parent.glob(f"{m[1]}-*.md")) if path.parent.is_dir() else []
     if taken:
         raise Refused(f"{t.address}: number {m[1]} is taken by {', '.join(taken)}")
+    # the column the move changed goes back unless changed since; a column the source
+    # workspace has not goes to its default (as for the move itself)
     col = t.fields.get("column")
-    column = col["old"] if col is not None and it.rec["column"] == col["new"] else None
+    now = it.rec["column"]
+    want = col["old"] if col is not None and now == col["new"] else now
+    if want not in repo.ws.columns.label:
+        want = repo.ws.columns.default
+    column = want if want != now else None
     return _MoveUndo(t, it, path, int(m[1]), column)
 
 

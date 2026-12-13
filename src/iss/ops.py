@@ -38,6 +38,7 @@ from iss.lists import (
     item_at,
     label_names,
     render_line,
+    repo_of,
     resolve_link,
     tag_label,
     warn_unknown_tags,
@@ -488,11 +489,19 @@ _IID_PREFIX = re.compile(r"^\d+-")
 
 
 def relocate(s: Session, it: Item, dest: Path, fm: dict[str, Any], old_address: str, new_address: str) -> Item:
-    """Move the issue file `it` to `dest` with the front-matter changes `fm`: every TODO.md line
-    whose link resolves to it (found before the rename, also lines copied from a BOARD.md) is
-    re-rendered for its new place, its bubble kept; the key rename goes to the lists and the
-    address rename to `collect_renames`. Returns the item at `dest`."""
+    """Move the issue file `it` to `dest` with the front-matter changes `fm` and the `repo:` of
+    `dest`'s repo: every TODO.md line whose link resolves to it (found before the rename, also
+    lines copied from a BOARD.md) is re-rendered for its new place, its bubble kept; the key
+    rename goes to the lists and the address rename to `collect_renames`. Whole or not at all:
+    `Refused` with nothing changed. Returns the item at `dest`."""
     root = s.root
+    repo = repo_of(root, dest)
+    if repo is None:
+        raise Refused(f"{old_address}: {dest.parent} is not a repo folder")
+    column = fm.get("column", it.rec["column"])
+    if column not in repo.ws.columns.label:
+        names = ", ".join(repo.ws.columns.names)
+        raise Refused(f"{old_address}: column {column!r} is not a column of {repo.ws.name} ({names})")
     todo = root.dir / "TODO.md"
     text = todo.read_text(encoding="utf-8") if todo.exists() else ""
     items = all_items(root)
@@ -502,11 +511,15 @@ def relocate(s: Session, it: Item, dest: Path, fm: dict[str, Any], old_address: 
             key, _ = resolve_link(root, root.dir, tl.parsed["link"], items)
             if key == it.key:
                 hits.append((tl.index, tl.parsed["indent"]))
-    update_frontmatter(it.path, fm)
+    content = it.path.read_text(encoding="utf-8")
+    update_frontmatter(it.path, {**fm, "repo": repo.ref})
     dest.parent.mkdir(parents=True, exist_ok=True)
     it.path.rename(dest)
     moved = item_at(root, dest)
-    assert moved is not None  # just written, in a repo folder
+    if moved is None:  # unreadable at its new place: put it back as it was
+        dest.unlink()
+        it.path.write_text(content, encoding="utf-8")
+        raise Refused(f"{old_address}: would not be readable as {new_address}; nothing moved")
     old_key, new_key = it.key, moved.key
     root.state.bubbles = [new_key if k == old_key else k for k in root.state.bubbles]
     if hits:

@@ -38,7 +38,9 @@ def _move(srv, address, to, revision=None):
 
 def test_move_returns_new_issue_and_publishes_rename(lab):
     srv = lab
-    r = _move(srv, MGMT1, "lab/proj/notes", _revision(srv, MGMT1))
+    rev = _revision(srv, MGMT1)
+    seen = len(srv.events)
+    r = _move(srv, MGMT1, "lab/proj/notes", rev)
     assert r.status_code == 200, r.text
     res = IssueResponse.model_validate(r.json())
     assert res.address == NEW
@@ -47,6 +49,9 @@ def test_move_returns_new_issue_and_publishes_rename(lab):
     assert res.renamed == {MGMT1: NEW}
     (ev,) = [e for e in srv.events if e.type == "renamed"]
     assert ev.data == {"renamed": {MGMT1: NEW}}
+    # the rename goes out before the rescan's issue list, which no longer has the old address
+    types = [e.type for e in srv.events[seen:]]
+    assert types.index("renamed") < types.index("issues") < types.index("lists")
     assert srv.client.get("/api/issue", params={"address": MGMT1}).status_code == 404
     lines = srv.client.get("/api/todo").json()["lines"]
     (line,) = [l for l in lines if l["kind"] == "issue" and l["title"] == "Review on-call"]

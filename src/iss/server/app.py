@@ -164,8 +164,7 @@ def create_app(
 
     def after_sync(out: SyncOutcome) -> None:
         ctx = holder[0]
-        ctx.rescan(reload=True)
-        ctx.publish_renamed(out.renames)
+        ctx.rescan(reload=True, renamed=out.renames)
         if out.ok and ctx.index.config_error is None:
             ctx.remotes.from_sync(out.params, out.report, list(ctx.index.root().remotes))
 
