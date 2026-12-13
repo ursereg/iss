@@ -11,7 +11,9 @@ import { TabGroups } from "./shell/TabGroups";
 import { TopBar } from "./shell/TopBar";
 import { registerGlobal } from "./state/commands";
 import { openNewIssue } from "./state/dialogs";
+import { installFocusArea } from "./state/focusArea";
 import { layoutStore } from "./state/layoutStore";
+import { KeysOverlay } from "./ui/KeysOverlay";
 import { NewIssueDialog } from "./ui/NewIssueDialog";
 
 export default function App() {
@@ -28,7 +30,11 @@ export default function App() {
     ),
   );
 
-  const off = [registerGlobal("new", openNewIssue), registerGlobal("undo", () => void undoLast(qc))];
+  const off = [
+    registerGlobal("new", openNewIssue),
+    registerGlobal("undo", () => void undoLast(qc)),
+    installFocusArea(),
+  ];
   onCleanup(() => off.forEach((f) => f()));
 
   return (
@@ -47,6 +53,7 @@ export default function App() {
       <TabGroups />
       <Dock />
       <StatusLine />
+      <KeysOverlay />
       <NewIssueDialog />
     </div>
   );

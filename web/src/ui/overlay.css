@@ -1,0 +1,68 @@
+/* The `?` keys overlay: fixed above the status line at the right, one column per group. */
+.keys-overlay {
+  position: fixed;
+  right: 8px;
+  bottom: calc(var(--fs-status) + 7px + 6px);
+  z-index: 150;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 80px);
+  overflow: auto;
+  padding: 6px 10px 8px;
+  background: var(--panel);
+  color: var(--text);
+  border: var(--line-w) solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.35);
+  font-size: var(--fs);
+}
+
+.keys-head {
+  display: flex;
+  align-items: center;
+  margin-bottom: 4px;
+}
+
+.keys-title {
+  flex: 1;
+  font-weight: 600;
+}
+
+.keys-x {
+  border: 0;
+  background: none;
+  color: var(--dim);
+  cursor: pointer;
+  font-size: var(--fs-title);
+  line-height: 1;
+  padding: 0 2px;
+}
+
+.keys-x:hover {
+  color: var(--text);
+}
+
+.keys-groups {
+  display: flex;
+  gap: 18px;
+  align-items: flex-start;
+}
+
+.keys-group h3 {
+  margin: 0 0 3px;
+  font-size: var(--fs-status);
+  font-weight: 600;
+  color: var(--dim);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.keys-line {
+  white-space: nowrap;
+  line-height: 1.6;
+}
+
+.keys-line kbd {
+  display: inline-block;
+  min-width: 1.4em;
+  color: var(--accent);
+}

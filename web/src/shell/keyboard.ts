@@ -6,6 +6,7 @@ import type { View } from "../lib/views";
 import { registerGlobal, runCommand } from "../state/commands";
 import { showDock } from "../state/dockFocus";
 import { layoutStore } from "../state/layoutStore";
+import { closeKeys, keysOpen, toggleKeys } from "../state/overlay";
 
 function focusInput(id: string, missing: string): void {
   const el = document.getElementById(id);
@@ -43,6 +44,12 @@ function onKeyDown(e: KeyboardEvent): void {
     e.preventDefault();
     return;
   }
+  // Escape closes the keys overlay first.
+  if (cmd === "escape" && keysOpen()) {
+    closeKeys();
+    e.preventDefault();
+    return;
+  }
   if (runCommand(cmd)) e.preventDefault();
 }
 
@@ -73,6 +80,7 @@ const GLOBALS: Partial<Record<Command, () => void>> = {
   dockConflicts: () => showDock("conflicts"),
   dockLabels: () => showDock("labels"),
   search,
+  keysHelp: toggleKeys,
   escape: () => {
     const el = document.activeElement;
     if (el instanceof HTMLElement && el !== document.body) el.blur();
