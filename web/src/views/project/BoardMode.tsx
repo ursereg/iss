@@ -2,6 +2,8 @@
 // each a header (label, count) and its issues sorted priority, due, number (Decision 13); not
 // virtualised (Decision 14). Rows are IssueRow; `m` or a drag moves an issue to another column,
 // `t`/`T` send it to the TODO. The cursor is the tab's selectionStore cursor (what Preview shows).
+// Cards have the row menu (right click, "⋯", the menu key) and open on a double-click; `X` selects
+// every card shown and the bulk bar acts on a selection, as in List (usability plan Task 11).
 import { draggable, dropTargetForElements } from "@atlaskit/pragmatic-drag-and-drop/adapter/element-adapter";
 import { useQueryClient } from "@tanstack/solid-query";
 import { For, Show, createMemo, createSignal, onCleanup, onMount } from "solid-js";
@@ -10,14 +12,18 @@ import { applyIssueCloseToggle, applyIssueField, sendToTodo, todoHeadingFor, typ
 import { editIssue } from "../../data/mutations";
 import { notify } from "../../data/notices";
 import { useConfig, useIssueMap, useTodo } from "../../data/queries";
+import { columnChoicesFor, tagsInSelection } from "../../lib/bulk";
 import { isTextTarget } from "../../lib/keys";
 import { openView, type Tab } from "../../lib/layout";
-import { range, toggle } from "../../lib/selection";
+import type { MenuContext, MenuTarget, RowFacts } from "../../lib/rowMenu";
+import { all, range, toggle } from "../../lib/selection";
 import { headings } from "../../lib/todo";
-import { registerCommands } from "../../state/commands";
+import { registerCommands, runCommandIn } from "../../state/commands";
 import { layoutStore } from "../../state/layoutStore";
+import { openRowMenu, registerRowMenu } from "../../state/rowMenu";
 import { anchor, cursor, selected, setAnchor, setCursor, setSelected } from "../../state/selectionStore";
 import { dragData, readDrag } from "../../shell/dnd";
+import { BulkBar } from "../../ui/BulkBar";
 import { ColumnPicker } from "../../ui/quick/ColumnPicker";
 import { HeadingPicker } from "../../ui/quick/HeadingPicker";
 import { IssueRow } from "../../ui/IssueRow";
@@ -125,10 +131,15 @@ export function BoardMode(props: { tab: Tab; focused: boolean; issues: IssueSumm
     }
   };
 
-  const withCurrent = (fn: (s: IssueSummary) => void) => () => {
+  const withCurrent = (fn: (s: IssueSummary, arg?: string) => void) => (arg?: string) => {
     const s = current();
-    if (s) fn(s);
+    if (s) fn(s, arg);
   };
+
+  const openIssue = (s: IssueSummary) => layoutStore.update((l) => openView(l, { kind: "issue", address: s.address }));
+  const allSelected = () => order().length > 0 && order().every((a) => selected(tabId()).has(a));
+  let handingOver = false;
+  const menuAt = (address: string, x: number, y: number) => openRowMenu({ tabId: tabId(), rowId: address, x, y });
 
   const send = async (s: IssueSummary, heading: string | null) => {
     const t = todo.data;
@@ -164,13 +175,18 @@ export function BoardMode(props: { tab: Tab; focused: boolean; issues: IssueSumm
           setSelected(tabId(), toggle(selected(tabId()), s.address));
           setAnchor(tabId(), s.address);
         }),
-        open: withCurrent((s) => layoutStore.update((l) => openView(l, { kind: "issue", address: s.address }))),
-        move: withCurrent((s) => setMoving(s.address)),
-        todo: withCurrent((s) => {
-          const t = todo.data;
-          void send(s, t ? todoHeadingFor(t) : null);
+        open: withCurrent(openIssue),
+        // A row menu's pick (`arg`) goes straight to that column or heading.
+        move: withCurrent((s, col) => {
+          const c = cfg();
+          if (col === undefined) setMoving(s.address);
+          else if (c) moveToColumn(qc, s, col, c);
         }),
-        todoPick: withCurrent(askHeading),
+        todo: withCurrent((s, h) => {
+          const t = todo.data;
+          void send(s, h !== undefined ? h : t ? todoHeadingFor(t) : null);
+        }),
+        todoPick: withCurrent((s, h) => (h !== undefined ? void send(s, h) : askHeading(s))),
         editTitle: field("title"),
         close: withCurrent((s) => void applyIssueCloseToggle(qc, s)),
         prio0: prio(0),
@@ -180,6 +196,63 @@ export function BoardMode(props: { tab: Tab; focused: boolean; issues: IssueSumm
         due: field("due"),
         estimate: field("estimate"),
         tags: field("tags"),
+        // X: select every card shown, or clear when all are (as List).
+        selectAll: () => setSelected(tabId(), allSelected() ? new Set() : all(order())),
+        escape: () => {
+          if (selected(tabId()).size > 0) setSelected(tabId(), new Set());
+          else {
+            const el = document.activeElement;
+            if (el instanceof HTMLElement && el !== document.body) el.blur();
+          }
+        },
+        // The menu key: the menu at the cursor card's right end, where its "⋯" is.
+        rowMenu: withCurrent((s) => {
+          const r = document
+            .querySelector(`[data-board-tab="${CSS.escape(tabId())}"] .issue-row[data-address="${CSS.escape(s.address)}"]`)
+            ?.getBoundingClientRect();
+          if (r) menuAt(s.address, r.right, r.bottom);
+        }),
+        // Delete… on one card: the bulk bar's confirmation, for that card alone (with a selection
+        // the bar's own handler, registered later, runs instead of this one).
+        delete: withCurrent((s) => {
+          if (handingOver) return;
+          setSelected(tabId(), new Set([s.address]));
+          handingOver = true;
+          queueMicrotask(() => {
+            runCommandIn(tabId(), "delete");
+            handingOver = false;
+          });
+        }),
+      }),
+    );
+    onCleanup(
+      registerRowMenu(tabId(), {
+        facts: (id): RowFacts | null => {
+          const s = byAddress().get(id);
+          if (!s) return null;
+          return { view: "board", kind: "issue", address: s.address, closed: s.closed, deletable: s.local || s.new_issue };
+        },
+        context: (id, t: MenuTarget): MenuContext => {
+          const c = cfg();
+          const heads = todo.data ? headings(todo.data.lines) : [];
+          if (t.mode === "selection") {
+            const ids = selected(tabId());
+            return {
+              choices: (c ? columnChoicesFor(ids, issueMap(), c) : []).map((x) => ({ label: x.name, arg: x.name, hint: x.mark })),
+              headings: heads,
+              tags: tagsInSelection(ids, issueMap(), todo.data),
+              hasLocalRepo: false,
+            };
+          }
+          const s = byAddress().get(id);
+          const ws = s ? c?.workspaces.find((w) => w.name === s.workspace) : undefined;
+          return {
+            choices: (ws?.columns ?? []).map((x) => ({ label: x.name, arg: x.name, hint: x.mark })),
+            headings: heads,
+            tags: [],
+            hasLocalRepo: false,
+          };
+        },
       }),
     );
     // ←/→ across columns: board-only keys, so they live here rather than in the key table.
@@ -213,59 +286,64 @@ export function BoardMode(props: { tab: Tab; focused: boolean; issues: IssueSumm
   return (
     <Show when={cfg()}>
       {(conf) => (
-        <div class="board" data-board-tab={tabId()}>
-          <For each={cols()}>
-            {(c) => (
-              <BoardColumn
-                col={c.col}
-                count={c.issues.length}
-                onDropIssue={(address) => {
-                  const s = byAddress().get(address) ?? issueMap().get(address);
-                  if (s) moveToColumn(qc, s, c.col.name, conf());
-                }}
-              >
-                <For each={c.issues}>
-                  {(s) => (
-                    <DraggableRow address={s.address}>
-                      <IssueRow
-                        s={s}
-                        config={conf()}
-                        cursor={cursor(tabId()) === s.address}
-                        selected={selected(tabId()).has(s.address)}
-                        edit={edit()?.address === s.address ? edit()!.field : null}
-                        onEditEnd={() => setEdit(null)}
-                        onClick={(e) => onRowClick(s, e)}
-                      />
-                      <Show when={moving() === s.address}>
-                        <ColumnPicker
-                          columns={props.columns}
-                          current={s.column}
-                          open
-                          onPick={(col) => {
-                            setMoving(null);
-                            moveToColumn(qc, s, col, conf());
-                          }}
-                          onClose={() => setMoving(null)}
+        <div class="board-mode" data-board-tab={tabId()}>
+          <BulkBar tabId={tabId()} context="list" ids={selected(tabId())} onClear={() => setSelected(tabId(), new Set())} />
+          <div class="board">
+            <For each={cols()}>
+              {(c) => (
+                <BoardColumn
+                  col={c.col}
+                  count={c.issues.length}
+                  onDropIssue={(address) => {
+                    const s = byAddress().get(address) ?? issueMap().get(address);
+                    if (s) moveToColumn(qc, s, c.col.name, conf());
+                  }}
+                >
+                  <For each={c.issues}>
+                    {(s) => (
+                      <DraggableRow address={s.address}>
+                        <IssueRow
+                          s={s}
+                          config={conf()}
+                          cursor={cursor(tabId()) === s.address}
+                          selected={selected(tabId()).has(s.address)}
+                          edit={edit()?.address === s.address ? edit()!.field : null}
+                          onEditEnd={() => setEdit(null)}
+                          onClick={(e) => onRowClick(s, e)}
+                          onMenu={(x, y) => menuAt(s.address, x, y)}
+                          onOpen={() => openIssue(s)}
                         />
-                      </Show>
-                      <Show when={sending() === s.address}>
-                        <HeadingPicker
-                          headings={todo.data ? headings(todo.data.lines) : []}
-                          current={todo.data ? (todoHeadingFor(todo.data) ?? undefined) : undefined}
-                          open
-                          onPick={(h) => {
-                            setSending(null);
-                            void send(s, h);
-                          }}
-                          onClose={() => setSending(null)}
-                        />
-                      </Show>
-                    </DraggableRow>
-                  )}
-                </For>
-              </BoardColumn>
-            )}
-          </For>
+                        <Show when={moving() === s.address}>
+                          <ColumnPicker
+                            columns={props.columns}
+                            current={s.column}
+                            open
+                            onPick={(col) => {
+                              setMoving(null);
+                              moveToColumn(qc, s, col, conf());
+                            }}
+                            onClose={() => setMoving(null)}
+                          />
+                        </Show>
+                        <Show when={sending() === s.address}>
+                          <HeadingPicker
+                            headings={todo.data ? headings(todo.data.lines) : []}
+                            current={todo.data ? (todoHeadingFor(todo.data) ?? undefined) : undefined}
+                            open
+                            onPick={(h) => {
+                              setSending(null);
+                              void send(s, h);
+                            }}
+                            onClose={() => setSending(null)}
+                          />
+                        </Show>
+                      </DraggableRow>
+                    )}
+                  </For>
+                </BoardColumn>
+              )}
+            </For>
+          </div>
         </div>
       )}
     </Show>

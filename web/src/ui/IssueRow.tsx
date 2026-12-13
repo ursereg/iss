@@ -1,10 +1,12 @@
 // One issue, one row (board and list): mark, ref in its remote's colour, title, tags, on-TODO dot,
 // new-comment flag, priority, due, estimate, not-pushed and conflict flags. Every field edits in
 // place and sends one request (actions.ts). `edit` lets the view open a field from a key.
+// With `onMenu` the row has the row menu (right click, "⋯"); with `onOpen` a double-click opens it.
 import { useQueryClient } from "@tanstack/solid-query";
 import { Show, createMemo, createSignal } from "solid-js";
 import type { ConfigView, IssueSummary } from "../api/types";
 import { applyIssueField, type QuickField } from "../data/actions";
+import { isTextTarget } from "../lib/keys";
 import { remoteColorVar, workspaceMarks } from "../lib/views";
 import { DueCell } from "./quick/DueCell";
 import { EstCell } from "./quick/EstCell";
@@ -12,6 +14,8 @@ import { InlineEdit } from "./quick/InlineEdit";
 import { MarkCell } from "./quick/MarkCell";
 import { PriorityCell } from "./quick/PriorityCell";
 import { TagsCell } from "./quick/TagsCell";
+import { RefLink } from "./RefLink";
+import { RowMore } from "./RowMore";
 
 export function IssueRow(props: {
   s: IssueSummary;
@@ -23,6 +27,10 @@ export function IssueRow(props: {
   edit?: QuickField | null;
   onEditEnd?(): void;
   onClick(e: MouseEvent): void;
+  /** Opens the row menu at a point (right click, "⋯"). */
+  onMenu?(x: number, y: number): void;
+  /** Opens the issue (double-click). */
+  onOpen?(): void;
 }) {
   const qc = useQueryClient();
   const [titleEdit, setTitleEdit] = createSignal(false);
@@ -39,11 +47,22 @@ export function IssueRow(props: {
       classList={{ cursor: props.cursor, selected: props.selected }}
       data-address={props.s.address}
       onClick={(e) => props.onClick(e)}
+      onContextMenu={(e) => {
+        // A text field keeps the browser's menu (copy, paste).
+        if (!props.onMenu || isTextTarget(e.target as Element)) return;
+        e.preventDefault();
+        props.onMenu(e.clientX, e.clientY);
+      }}
+      onDblClick={(e) => {
+        if (!props.onOpen || (e.target as Element).closest?.("a.ref, .row-more")) return;
+        // Call 1: the edit the second click started is dropped (an unchanged field writes nothing).
+        setTitleEdit(false);
+        end();
+        props.onOpen();
+      }}
     >
       <MarkCell mark={props.s.mark} marks={marks()} open={opened("mark")} onClose={end} onPick={(m) => apply("mark", m)} />
-      <span class="ref" style={{ "--ref-color": remoteColorVar(props.s.remote, props.config) }}>
-        {props.s.short_ref}
-      </span>
+      <RefLink address={props.s.address} text={props.s.short_ref} color={remoteColorVar(props.s.remote, props.config)} />
       <InlineEdit
         value={props.s.title}
         editing={titleEdit() || opened("title")}
@@ -89,6 +108,7 @@ export function IssueRow(props: {
           !
         </span>
       </Show>
+      <Show when={props.onMenu}>{(menu) => <RowMore onOpen={(x, y) => menu()(x, y)} />}</Show>
     </div>
   );
 }

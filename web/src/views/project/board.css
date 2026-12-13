@@ -48,3 +48,17 @@
 .board-item.dragging {
   opacity: 0.4;
 }
+
+/* The bulk bar above the columns; the columns take the rest. */
+.board-mode {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+}
+
+.board-mode > .board {
+  flex: 1;
+  min-height: 0;
+  height: auto;
+}
