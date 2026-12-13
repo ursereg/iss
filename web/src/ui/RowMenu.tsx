@@ -71,7 +71,9 @@ export function RowMenu() {
       gutter={0}
       modal={false}
     >
-      <DropdownMenu.Trigger class="row-menu-anchor" tabindex={-1} aria-hidden="true" />
+      {/* Disabled, so it can't take the focus: Kobalte focuses the trigger on close whatever
+          onCloseAutoFocus does, which would end a field an item just opened (Review Focus 2). */}
+      <DropdownMenu.Trigger class="row-menu-anchor" tabindex={-1} aria-hidden="true" disabled />
       <DropdownMenu.Portal>
         <DropdownMenu.Content
           class="kmenu row-menu"

@@ -26,14 +26,31 @@ import {
 } from "../../data/mutations";
 import { notify } from "../../data/notices";
 import { qk, useConfig, useIssueMap, usePending, useTodo } from "../../data/queries";
+import { tip } from "../../lib/actions";
+import { columnChoicesFor, tagsInSelection } from "../../lib/bulk";
 import { matches, parseFilter, subjectOfTodoLine } from "../../lib/filter";
 import type { Command } from "../../lib/keys";
 import { openView, type Tab } from "../../lib/layout";
+import type { MenuChoice, MenuContext, MenuTarget, RowFacts } from "../../lib/rowMenu";
 import { range, toggle } from "../../lib/selection";
-import { findLine, headings, isItem, lineRef, moveTarget, relocate, rowKeys, sections, visibleRows, type LineRef } from "../../lib/todo";
+import {
+  findLine,
+  headings,
+  isItem,
+  lineRef,
+  linesToMove,
+  moveTarget,
+  relocate,
+  rowKeys,
+  sections,
+  visibleRows,
+  type LineRef,
+} from "../../lib/todo";
+import { workspaceMarks } from "../../lib/views";
 import type { DragData } from "../../shell/dnd";
-import { registerCommands } from "../../state/commands";
+import { registerCommands, runCommandIn, type Handler } from "../../state/commands";
 import { layoutStore } from "../../state/layoutStore";
+import { openRowMenu, registerRowMenu } from "../../state/rowMenu";
 import { anchor, cursor, cursorRef, selected, setAnchor, setCursor, setSelected } from "../../state/selectionStore";
 import { BulkBar } from "../../ui/BulkBar";
 import { HeadingPicker } from "../../ui/quick/HeadingPicker";
@@ -418,7 +435,55 @@ export function TodoView(props: { tab: Tab; focused: boolean }) {
     if (tg) setPicker({ kind, target: tg });
   };
 
-  const handlers: Partial<Record<Command, () => void>> = {
+  /** A selection's lines (or, without one, the cursor line) to `heading`: one move per line, in
+   * file order, each found again in the TODO the previous move returned; stops at the first
+   * failure. */
+  const moveToHeading = async (heading: string) => {
+    const sel = selected(tabId());
+    if (sel.size === 0) {
+      const i = cursorIndex();
+      if (i !== null && isItem(lines()[i])) move(i, { heading });
+      return;
+    }
+    let t = todoQ.data;
+    if (!t) return;
+    const refs = linesToMove(t.lines, sel, heading);
+    let n = 0;
+    for (const ref of refs) {
+      const i = findLine(t.lines, ref);
+      if (i === null) break;
+      const r = await todoMove(qc, { line: i, heading, revision: t.revision });
+      if (!r.ok) break;
+      t = r.value.todo;
+      n++;
+    }
+    // Task lines are selected by their index, which the moves changed.
+    if (n === refs.length) setSelected(tabId(), new Set());
+    notify(`Moved ${n} of ${refs.length} to ${heading}`, n === refs.length ? undefined : "error");
+  };
+
+  /** Shift+F10 / ContextMenu: the cursor row's menu, at its "⋯" button (the row's bottom-left when hidden). */
+  const menuAtCursor = () => {
+    const i = cursorIndex();
+    if (i === null) return;
+    const row = document.querySelector(`[data-tab-view="${tabId()}"] [data-line="${i}"]`);
+    if (!row) return;
+    const more = row.querySelector(":scope > .row-more")?.getBoundingClientRect();
+    const r = more && more.width > 0 ? more : row.getBoundingClientRect();
+    openRowMenu({ tabId: tabId(), rowId: idOf(i), x: r.left, y: r.bottom });
+  };
+
+  /** Double click (Call 1): an edit its second click started is dropped unwritten; the issue opens. */
+  const openByMouse = (i: number) => {
+    const l = lines()[i];
+    if (l?.kind !== "issue" || !l.address) return;
+    setEditing(null);
+    ended = null;
+    setCursorAt(i);
+    runCommandIn(tabId(), "open");
+  };
+
+  const handlers: Partial<Record<Command, Handler>> = {
     down: () => step(1),
     up: () => step(-1),
     select: onCursor((i) => {
@@ -435,7 +500,7 @@ export function TodoView(props: { tab: Tab; focused: boolean }) {
     }),
     todo: () => notify("already on the TODO"),
     todoPick: () => notify("already on the TODO"),
-    move: openField("mark"),
+    move: (arg) => (arg === undefined ? openField("mark")() : onItem((i) => applyNow(i, "mark", arg))()),
     editTitle: onCursor((i, l) => (l.kind === "heading" || isItem(l)) && startEdit(i, "title")),
     close: onItem((i) => crossOut(i)),
     prio0: onItem((i) => applyNow(i, "priority", 0)),
@@ -445,10 +510,13 @@ export function TodoView(props: { tab: Tab; focused: boolean }) {
     due: openField("due"),
     estimate: openField("estimate"),
     tags: openField("tags"),
-    toHeading: onItem(() => {
-      if (headings(lines()).length === 0) return notify("TODO.md has no heading yet; add one with A");
-      openPicker("heading");
-    }),
+    toHeading: (arg) => {
+      if (arg !== undefined) return void moveToHeading(arg);
+      onItem(() => {
+        if (headings(lines()).length === 0) return notify("TODO.md has no heading yet; add one with A");
+        openPicker("heading");
+      })();
+    },
     addTask: () => startAdding("task"),
     addHeading: () => startAdding("heading"),
     remove: onCursor((i) => remove(i)),
@@ -475,8 +543,62 @@ export function TodoView(props: { tab: Tab; focused: boolean }) {
     },
     lineUp: () => reorder("up"),
     lineDown: () => reorder("down"),
+    rowMenu: menuAtCursor,
   };
   onMount(() => onCleanup(registerCommands(tabId(), handlers)));
+
+  // ---- row menu ----------------------------------------------------------------------------
+
+  const lineOfId = (rowId: string): TodoLineView | null => {
+    const ref = refOfId(rowId);
+    const i = ref === null ? null : findLine(lines(), ref);
+    return i === null || !rows().includes(i) ? null : lines()[i];
+  };
+  const marksOf = (l: TodoLineView): MenuChoice[] => {
+    const s = summaryOf(l);
+    const c = config.data;
+    if (!c) return [];
+    const ms =
+      l.kind === "issue" && s
+        ? workspaceMarks(c, s.workspace)
+        : Object.entries(c.marks).map(([m, cols]) => ({ mark: m, label: cols[0] ?? `[${m}]` }));
+    return ms.map((m) => ({ label: m.label, arg: m.mark, hint: `[${m.mark}]` }));
+  };
+  onMount(() =>
+    onCleanup(
+      registerRowMenu(tabId(), {
+        facts: (rowId): RowFacts | null => {
+          const l = lineOfId(rowId);
+          if (!l || !(l.kind === "heading" || isItem(l))) return null;
+          const s = summaryOf(l);
+          return {
+            view: "todo",
+            kind: l.kind as RowFacts["kind"],
+            address: l.kind === "issue" ? (l.address ?? null) : null,
+            closed: l.kind === "task" ? !!l.struck : !!s?.closed,
+            deletable: !!s && (s.local || s.new_issue),
+          };
+        },
+        context: (rowId, t: MenuTarget): MenuContext => {
+          const sel = selected(tabId());
+          const l = lineOfId(rowId);
+          return {
+            choices:
+              t.mode === "selection"
+                ? config.data
+                  ? columnChoicesFor(sel, issueMap(), config.data).map((c) => ({ label: c.name, arg: c.name, hint: `[${c.mark}]` }))
+                  : []
+                : l
+                  ? marksOf(l)
+                  : [],
+            headings: headings(lines()),
+            tags: t.mode === "selection" ? tagsInSelection(sel, issueMap(), todoQ.data) : [],
+            hasLocalRepo: localRepos().length > 0,
+          };
+        },
+      }),
+    ),
+  );
 
   // ---- render ------------------------------------------------------------------------------
 
@@ -545,6 +667,15 @@ export function TodoView(props: { tab: Tab; focused: boolean }) {
         <span class="dim count">
           {itemCount()} {itemCount() === 1 ? "item" : "items"}
         </span>
+        <button class="ctl" title={tip("Add a task", "addTask")} onClick={() => startAdding("task")}>
+          + task
+        </button>
+        <button class="ctl" title={tip("Add a heading", "addHeading")} onClick={() => startAdding("heading")}>
+          + heading
+        </button>
+        <button class="ctl" title={tip("Select all", "selectAll")} onClick={() => handlers.selectAll?.()}>
+          Select all
+        </button>
       </div>
       <BulkBar tabId={tabId()} context="todo" ids={selected(tabId())} onClear={() => setSelected(tabId(), new Set())} />
       <Show when={kept()}>
@@ -606,6 +737,8 @@ export function TodoView(props: { tab: Tab; focused: boolean }) {
                     onRename={(n) => commit(key, "title", n)}
                     onClick={(e) => onRowClick(i(), e)}
                     onDrop={(d, w) => onDrop(i(), d, w)}
+                    onMenu={(x, y) => openRowMenu({ tabId: tabId(), rowId: idOf(i()), x, y })}
+                    onOpen={() => openByMouse(i())}
                   >
                     <Show when={isCursor() && picker()}>{pickerFor(l())}</Show>
                   </TodoRow>

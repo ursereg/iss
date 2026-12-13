@@ -16,6 +16,8 @@ import { InlineEdit } from "../../ui/quick/InlineEdit";
 import { MarkCell } from "../../ui/quick/MarkCell";
 import { PriorityCell } from "../../ui/quick/PriorityCell";
 import { TagsCell } from "../../ui/quick/TagsCell";
+import { RefLink } from "../../ui/RefLink";
+import { RowMore } from "../../ui/RowMore";
 import "./todo.css";
 
 export type DropWhere = "top" | "bottom" | "into";
@@ -43,6 +45,10 @@ export function TodoRow(props: {
   onRename(name: string): void;
   onClick(e: MouseEvent): void;
   onDrop(d: DragData, where: DropWhere): void;
+  /** Open the row menu at this point (right click, the "⋯" button). */
+  onMenu(x: number, y: number): void;
+  /** Double click: open the row's issue (issue lines; the view ignores other lines). */
+  onOpen(): void;
   /** Pickers anchored in the row (move to heading, task into issue). */
   children?: JSX.Element;
 }) {
@@ -129,6 +135,14 @@ export function TodoRow(props: {
       data-address={props.line.address ?? undefined}
       title={props.pending ? "edited on the list; Apply list edits to write it" : undefined}
       onClick={(e) => props.onClick(e)}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        props.onMenu(e.clientX, e.clientY);
+      }}
+      onDblClick={(e) => {
+        if ((e.target as Element).closest?.(".row-more")) return;
+        props.onOpen();
+      }}
     >
       <Show
         when={!heading()}
@@ -161,14 +175,24 @@ export function TodoRow(props: {
           onPick={(m) => props.onApply("mark", m)}
         />
         <Show when={issue()}>
-          <span
-            class="ref"
-            classList={{ dim: !props.summary }}
-            style={props.summary || props.line.address ? { "--ref-color": remoteColorVar(remote(), props.config) } : undefined}
-            title={props.summary ? props.line.address ?? undefined : "not in the issue list"}
+          <Show
+            when={props.line.address}
+            fallback={
+              <span class="ref dim" title="not in the issue list">
+                {ref()}
+              </span>
+            }
           >
-            {ref()}
-          </span>
+            {(address) => (
+              <RefLink
+                address={address()}
+                text={ref()}
+                dim={!props.summary}
+                color={remoteColorVar(remote(), props.config)}
+                title={props.summary ? address() : "not in the issue list"}
+              />
+            )}
+          </Show>
         </Show>
         <InlineEdit
           value={props.line.title ?? ""}
@@ -235,6 +259,7 @@ export function TodoRow(props: {
         </span>
         {props.children}
       </Show>
+      <RowMore onOpen={(x, y) => props.onMenu(x, y)} />
     </div>
   );
 }

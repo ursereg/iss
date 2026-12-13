@@ -6,6 +6,7 @@ import {
   headings,
   isItem,
   lineRef,
+  linesToMove,
   markOfColumn,
   moveTarget,
   priorityText,
@@ -184,5 +185,27 @@ describe("rowKeys and relocate", () => {
     expect(relocate(b, a[4])).toBeNull(); // its text changed
     expect(relocate(b, a[2])).toBeNull(); // moved, and an identical line exists: can't tell
     expect(relocate(b.slice(0, 1), a[2])).toBeNull(); // gone
+  });
+});
+
+describe("linesToMove", () => {
+  test("linesToMove keeps file order, skips headings and lines already there", () => {
+    const l = build([
+      ["heading", "## Now"], // 0
+      ["task", "- [ ] one", { mark: " ", title: "one" }], // 1
+      ["issue", "- [ ] me:api#1 Fix", { address: "me:api#1", key: "k1", mark: " ", title: "Fix" }], // 2
+      ["heading", "## Later"], // 3
+      ["task", "- [ ] two", { mark: " ", title: "two" }], // 4
+      ["task", "- [ ] three", { mark: " ", title: "three" }], // 5
+    ]);
+    const id = (i: number) => {
+      const r = lineRef(l[i]);
+      return "address" in r ? r.address : "line:" + JSON.stringify(r);
+    };
+    // Given out of order, with a heading, a line already under Later and a line that is gone.
+    const ids = new Set([id(5), id(0), "me:gone#9", id(2), id(4), id(1), "line:{bad"]);
+    expect(linesToMove(l, ids, "Later")).toEqual([lineRef(l[1]), lineRef(l[2])]);
+    expect(linesToMove(l, ids, "Now")).toEqual([lineRef(l[4]), lineRef(l[5])]);
+    expect(linesToMove(l, new Set(), "Now")).toEqual([]);
   });
 });

@@ -137,3 +137,27 @@ export function markOfColumn(ws: WorkspaceView, column: string): string {
 export function priorityText(p: number | null | undefined): string {
   return p ? "!".repeat(Math.min(Math.max(p, 0), 3)) : "";
 }
+
+/** The lines a selection names (issue lines by address, other lines by `"line:" + LineRef`),
+ * for a move to `heading`: the issue and task lines in file order, leaving out those already
+ * under it and ids whose line is gone. */
+export function linesToMove(lines: TodoLineView[], ids: ReadonlySet<string>, heading: string): LineRef[] {
+  const at = new Set<number>();
+  for (const id of ids) {
+    let ref: LineRef;
+    if (id.startsWith("line:")) {
+      try {
+        ref = JSON.parse(id.slice(5)) as LineRef;
+      } catch {
+        continue;
+      }
+      if (!ref || typeof ref !== "object") continue;
+    } else ref = { address: id };
+    const i = findLine(lines, ref);
+    if (i !== null) at.add(i);
+  }
+  return [...at]
+    .sort((a, b) => a - b)
+    .filter((i) => isItem(lines[i]) && lines[i].heading !== heading)
+    .map((i) => lineRef(lines[i]));
+}
