@@ -1,0 +1,79 @@
+/* Tag pills: fit the row (--row at 20, 22, 26 px); add only their padding to the text width. */
+.tag-pill {
+  display: inline-block;
+  padding: 0 4px;
+  border-radius: var(--radius);
+  line-height: calc(var(--row) - 6px);
+  white-space: nowrap;
+  vertical-align: middle;
+  flex: none;
+}
+
+.tag-pills {
+  display: inline-flex;
+  gap: 3px;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.tag-h0 {
+  background: var(--tag-0-bg);
+  color: var(--tag-0-fg);
+}
+
+.tag-h1 {
+  background: var(--tag-1-bg);
+  color: var(--tag-1-fg);
+}
+
+.tag-h2 {
+  background: var(--tag-2-bg);
+  color: var(--tag-2-fg);
+}
+
+.tag-h3 {
+  background: var(--tag-3-bg);
+  color: var(--tag-3-fg);
+}
+
+.tag-h4 {
+  background: var(--tag-4-bg);
+  color: var(--tag-4-fg);
+}
+
+.tag-h5 {
+  background: var(--tag-5-bg);
+  color: var(--tag-5-fg);
+}
+
+.tag-h6 {
+  background: var(--tag-6-bg);
+  color: var(--tag-6-fg);
+}
+
+.tag-h7 {
+  background: var(--tag-7-bg);
+  color: var(--tag-7-fg);
+}
+
+.tag-h8 {
+  background: var(--tag-8-bg);
+  color: var(--tag-8-fg);
+}
+
+.tag-h9 {
+  background: var(--tag-9-bg);
+  color: var(--tag-9-fg);
+}
+
+.tag-h10 {
+  background: var(--tag-10-bg);
+  color: var(--tag-10-fg);
+}
+
+.tag-h11 {
+  background: var(--tag-11-bg);
+  color: var(--tag-11-fg);
+}

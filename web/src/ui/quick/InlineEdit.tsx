@@ -1,6 +1,6 @@
 // A text field in place of the text it edits. Enter or leaving the field commits, Escape cancels;
 // an unchanged value is a cancel, so nothing is sent. No Save button, no modal (design anti-goals).
-import { Show, createEffect, createSignal } from "solid-js";
+import { type JSX, Show, createEffect, createSignal } from "solid-js";
 import "./quick.css";
 
 export function InlineEdit(props: {
@@ -12,6 +12,8 @@ export function InlineEdit(props: {
   textClass?: string;
   /** What is shown when not editing (default: the value, or the placeholder dim). */
   display?: string;
+  /** Shown instead of `display` when not editing (same span, classes and click). */
+  view?: JSX.Element;
   grow?: boolean;
   /** Text the field opens with instead of the value (a draft being re-applied). */
   initial?: string;
@@ -30,7 +32,7 @@ export function InlineEdit(props: {
           classList={{ empty: !props.value && !props.display }}
           onClick={(e) => props.onStart?.(e)}
         >
-          {props.display ?? (props.value || "")}
+          {props.view ?? props.display ?? (props.value || "")}
         </span>
       }
     >

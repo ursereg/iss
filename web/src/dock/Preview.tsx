@@ -158,7 +158,7 @@ export function IssueContent(props: { address: string; full?: boolean }) {
               <span class="dim">est</span>
               <EstCell value={cur().estimate_text} onCommit={(v) => apply("estimate", v)} />
               <span class="dim">tags</span>
-              <TagsCell tags={cur().tags} onCommit={(v) => apply("tags", v)} />
+              <TagsCell tags={cur().tags} repo={cur().repo} onCommit={(v) => apply("tags", v)} />
               <Show when={cur().on_todo}>
                 <span class="dim">on the TODO{cur().todo_heading ? ` under ${cur().todo_heading}` : ""}</span>
               </Show>

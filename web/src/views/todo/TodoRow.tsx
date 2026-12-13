@@ -218,6 +218,7 @@ export function TodoRow(props: {
         <span class="todo-slot todo-tags">
           <TagsCell
             tags={tags()}
+            repo={props.summary?.repo ?? null}
             open={opened("tags")}
             draft={draftFor("tags")}
             onOpen={() => props.onEditStart("tags")}

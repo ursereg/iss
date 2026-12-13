@@ -269,7 +269,7 @@ export function BulkBar(props: {
                 −tag ▾
               </button>
               <Picker
-                items={tags().map((t) => ({ key: t, label: `#${t}` }))}
+                items={tags().map((t) => ({ key: t, label: `#${t}`, tag: t }))}
                 open={pick() === "removeTag"}
                 typeahead
                 placeholder="tag"

@@ -3,12 +3,15 @@
 // ↑/↓ move, Enter picks, Escape closes. Keys never reach the app's key dispatch while it is open.
 import { Popover } from "@kobalte/core/popover";
 import { For, Show, createEffect, createMemo, createSignal, on, untrack } from "solid-js";
+import { TagPill } from "../TagPill";
 import "./quick.css";
 
 export interface PickItem {
   key: string;
   label: string;
   hint?: string;
+  /** A tag: the label shows as its pill, coloured as most repos give it (no repo). */
+  tag?: string;
 }
 
 export function Picker(props: {
@@ -110,7 +113,9 @@ export function Picker(props: {
                   <Show when={props.digits && i() < 9}>
                     <span class="dim">{i() + 1}</span>
                   </Show>
-                  <span>{item.label}</span>
+                  <Show when={item.tag} fallback={<span>{item.label}</span>}>
+                    {(t) => <TagPill tag={t()} repo={null} />}
+                  </Show>
                   <Show when={item.hint}>
                     <span class="hint">{item.hint}</span>
                   </Show>

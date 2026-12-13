@@ -116,6 +116,24 @@ input.ed-est {
   border-radius: var(--radius);
 }
 
+/* The tags show through in their pill colours (mirror); the caret and selection stay the input's. */
+.tag-input .tag-field {
+  color: transparent;
+  caret-color: var(--text);
+}
+
+.tag-input .tag-field::placeholder {
+  color: var(--dim);
+}
+
+.tag-input .tag-mirror {
+  color: var(--text);
+}
+
+.tag-mirror .tag-token {
+  border-radius: var(--radius);
+}
+
 .tag-unknown {
   text-decoration: underline wavy var(--warn);
   text-decoration-thickness: 1px;

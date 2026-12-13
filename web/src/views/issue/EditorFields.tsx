@@ -113,6 +113,7 @@ export function EditorFields(props: { ed: Editor }) {
             value={text("tags")}
             known={tagRule().known}
             flag={tagRule().flag}
+            repo={issue().repo}
             onInput={(v) => ed.edit("tags", v.split(/\s+/).map((t) => t.replace(/^#+/, "")).filter((t) => t !== ""))}
             onCommit={() => (document.getElementById(`tags-${ed.tabId}`) as HTMLInputElement | null)?.blur()}
           />

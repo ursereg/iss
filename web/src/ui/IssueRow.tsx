@@ -83,7 +83,7 @@ export function IssueRow(props: {
           end();
         }}
       />
-      <TagsCell tags={props.s.tags} open={opened("tags")} onClose={end} onCommit={(v) => apply("tags", v)} />
+      <TagsCell tags={props.s.tags} repo={props.s.repo} open={opened("tags")} onClose={end} onCommit={(v) => apply("tags", v)} />
       <Show when={props.showColumn}>
         <span class="dim">{props.s.column}</span>
       </Show>

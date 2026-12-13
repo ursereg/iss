@@ -552,7 +552,7 @@ function ListRow(props: {
         </Show>
       </span>
       <span class="list-clip">
-        <TagsCell tags={props.s.tags} open={opened("tags")} onClose={end} onCommit={(v) => apply("tags", v)} />
+        <TagsCell tags={props.s.tags} repo={props.s.repo} open={opened("tags")} onClose={end} onCommit={(v) => apply("tags", v)} />
       </span>
       <span class="list-clip list-column">
         <MarkCell mark={props.s.mark} marks={marks()} onPick={(m) => apply("mark", m)} />

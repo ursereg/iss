@@ -4,6 +4,8 @@
 // Decision 9). The text the user typed is kept as typed (a trailing space survives a re-render);
 // a new `value` replaces it only when it names other tags.
 import { For, Show, createEffect, createMemo, createSignal, on } from "solid-js";
+import { useTagColor } from "../../state/tagColors";
+import { TagPill, tagPillStyle } from "../TagPill";
 import "./quick.css";
 
 /** The token around `caret`: its start, end and text (without a leading `#`). */
@@ -33,10 +35,13 @@ export function TagInput(props: {
   value: string;
   known: string[];
   flag: boolean;
+  /** The issue's repo, for the tags' colours (null: the colour most repos give). */
+  repo?: string | null;
   onInput(v: string): void;
   onCommit(): void;
 }) {
   let input!: HTMLInputElement;
+  const colorOf = useTagColor();
   const [text, setText] = createSignal(props.value);
   const [caret, setCaret] = createSignal(0);
   const [focused, setFocused] = createSignal(false);
@@ -111,13 +116,23 @@ export function TagInput(props: {
 
   return (
     <span class="tag-input">
+      {/* Tag tokens carry their pill's colours here, without padding, so the caret stays aligned;
+          the input's own text is transparent over them. */}
       <span class="tag-mirror" aria-hidden="true" style={{ "text-indent": `${-scroll()}px` }}>
         <For each={parts()}>
-          {(p) => (
-            <span classList={{ "tag-unknown": props.flag && p.trim() !== "" && unknown().includes(p.replace(/^#+/, "")) }}>
-              {p}
-            </span>
-          )}
+          {(p) => {
+            const tag = () => p.replace(/^#+/, "");
+            return (
+              <span
+                class={p.trim() !== "" && tag() !== "" ? "tag-token" : undefined}
+                classList={{ "tag-unknown": props.flag && p.trim() !== "" && unknown().includes(tag()) }}
+                data-tag={p.trim() !== "" && tag() !== "" ? tag() : undefined}
+                style={p.trim() !== "" && tag() !== "" ? tagPillStyle(colorOf, tag(), props.repo ?? null) : undefined}
+              >
+                {p}
+              </span>
+            );
+          }}
         </For>
       </span>
       <input
@@ -159,7 +174,7 @@ export function TagInput(props: {
                   accept(c);
                 }}
               >
-                {c}
+                <TagPill tag={c} repo={props.repo ?? null} colorOf={colorOf} />
               </div>
             )}
           </For>
