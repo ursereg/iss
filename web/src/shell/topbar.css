@@ -1,5 +1,39 @@
 /* Top bar parts (Task 10) and the Kobalte menus / popovers they open. */
 
+/* One line at 1280 px (usability spec): nothing wraps; the go-to and filter inputs give way. */
+.topbar {
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+
+.topbar > * {
+  flex: none;
+  white-space: nowrap;
+}
+
+.topbar > .goto-anchor {
+  flex: 0 1 140px;
+  min-width: 60px;
+}
+
+.topbar > .filter {
+  flex: 0 1 260px;
+  min-width: 60px;
+}
+
+.topbar > .goto-anchor > .goto {
+  width: 100%;
+  min-width: 0;
+}
+
+.topbar > .spacer {
+  flex: 1 1 0;
+}
+
+.topbar button[aria-disabled="true"] {
+  color: var(--dim);
+}
+
 .goto-anchor {
   display: inline-flex;
 }

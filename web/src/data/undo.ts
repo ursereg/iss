@@ -4,6 +4,7 @@
 import type { QueryClient } from "@tanstack/query-core";
 import * as api from "../api/client";
 import type { LogEntryView } from "../api/types";
+import { entrySummary } from "../lib/log";
 import { undoEntry, undoneHere } from "./mutations";
 import { notify } from "./notices";
 
@@ -21,6 +22,30 @@ export function pickUndo(
     (e) => e.origin === "app" && e.kind !== "undo" && !undone.has(e.id) && e.undo_refusal !== "already undone",
   );
   return entry ? { entry } : { none: NONE };
+}
+
+/** What Ctrl+Z would do now, for the Undo button's tooltip (usability spec Call 6). `entries`
+ *  newest first; `can` false: nothing would be undone, `text` says why. */
+export function undoPreview(
+  entries: LogEntryView[],
+  skip: ReadonlySet<string>,
+  refOf: (address: string) => string,
+): { can: boolean; text: string } {
+  const pick = pickUndo(entries, skip);
+  if ("none" in pick) return { can: false, text: pick.none };
+  if (pick.entry.undoable === false) return { can: false, text: "Can't undo: " + (pick.entry.undo_refusal ?? "not undoable") };
+  const find = (id: string) => entries.find((e) => e.id === id);
+  return { can: true, text: "Undo: " + entrySummary(pick.entry, refOf, find) };
+}
+
+/** One log fetch, as Ctrl+Z. A fetch error gives a plain "Undo" (the click will report it). */
+export async function previewUndo(refOf: (address: string) => string): Promise<{ can: boolean; text: string }> {
+  try {
+    const entries = (await api.getLog({ filter: "all", limit: WINDOW })).entries;
+    return undoPreview(entries, undoneHere, refOf);
+  } catch {
+    return { can: true, text: "Undo" };
+  }
 }
 
 let inFlight = false;

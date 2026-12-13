@@ -7,16 +7,18 @@ import { LogPanel } from "../dock/LogPanel";
 import { Preview } from "../dock/Preview";
 import { SyncPanel } from "../dock/SyncPanel";
 import { useIssues, useServerState } from "../data/queries";
+import { tip } from "../lib/actions";
 import { setDock, type DockTab } from "../lib/layout";
 import { layoutStore } from "../state/layoutStore";
 import { Splitter } from "./Splitter";
 
-const TABS: { id: DockTab; name: string }[] = [
-  { id: "preview", name: "Preview" },
-  { id: "log", name: "Log" },
-  { id: "sync", name: "Sync" },
-  { id: "conflicts", name: "Conflicts" },
-  { id: "labels", name: "Labels" },
+// `cmd`: the action whose key shows in the tab's tooltip ("Log (L)").
+const TABS: { id: DockTab; name: string; cmd: string }[] = [
+  { id: "preview", name: "Preview", cmd: "dockPreview" },
+  { id: "log", name: "Log", cmd: "dockLog" },
+  { id: "sync", name: "Sync", cmd: "dockSync" },
+  { id: "conflicts", name: "Conflicts", cmd: "dockConflicts" },
+  { id: "labels", name: "Labels", cmd: "dockLabels" },
 ];
 
 export function Dock() {
@@ -48,6 +50,7 @@ export function Dock() {
               classList={{ active: dock().open && dock().tab === t.id }}
               role="tab"
               aria-selected={dock().open && dock().tab === t.id}
+              title={tip(t.name, t.cmd)}
               onClick={() => pick(t.id)}
             >
               {t.name}
@@ -67,7 +70,7 @@ export function Dock() {
         <span class="spacer" />
         <button
           class="dock-tab"
-          title={dock().open ? "Hide the dock (Ctrl+J)" : "Show the dock (Ctrl+J)"}
+          title={tip(dock().open ? "Hide the dock" : "Show the dock", "toggleDock")}
           aria-label={dock().open ? "Hide the dock" : "Show the dock"}
           onClick={() => layoutStore.update((l) => setDock(l, { open: !l.dock.open }))}
         >

@@ -1,10 +1,12 @@
-// One group's tab strip: click activates, × or middle-click closes, tabs drag between strips.
+// One group's tab strip: click activates, × or middle-click closes, tabs drag between strips;
+// after `+`, ⇥ splits the group's active tab aside (as Ctrl+\).
 import { draggable, dropTargetForElements } from "@atlaskit/pragmatic-drag-and-drop/adapter/element-adapter";
 import { combine } from "@atlaskit/pragmatic-drag-and-drop/combine";
 import { createMemo, createSignal, For, onCleanup, onMount } from "solid-js";
 import type { ConfigView } from "../api/types";
 import { useConfig, useIssueMap } from "../data/queries";
-import { activateTab, closeTab, moveTab } from "../lib/layout";
+import { tip } from "../lib/actions";
+import { activateTab, closeTab, moveTab, splitAside } from "../lib/layout";
 import { viewTitle } from "../lib/views";
 import { dropTab } from "../state/selectionStore";
 import { layoutStore } from "../state/layoutStore";
@@ -132,6 +134,18 @@ export function TabStrip(props: { groupId: string; focused: boolean }) {
         {(id) => <TabItem id={id} active={group()?.active === id} title={title(id)} dropBefore={dropBeforeId() === id} />}
       </For>
       <ViewMenu groupId={props.groupId} />
+      <button
+        class="tab-add"
+        title={tip("Split aside", "splitAside")}
+        aria-label="Split aside"
+        disabled={!group()?.active}
+        onClick={() => {
+          const id = group()?.active;
+          if (id) layoutStore.update((l) => splitAside(l, id));
+        }}
+      >
+        ⇥
+      </button>
     </div>
   );
 }

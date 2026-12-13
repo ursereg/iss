@@ -2,7 +2,7 @@ import { QueryClient } from "@tanstack/query-core";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { LogEntryView } from "../api/types";
 import { dismiss, notices } from "./notices";
-import { pickUndo, undoLast } from "./undo";
+import { pickUndo, undoLast, undoPreview } from "./undo";
 
 function entry(id: string, over: Partial<LogEntryView> = {}): LogEntryView {
   return {
@@ -113,5 +113,28 @@ describe("undoLast", () => {
     await undoLast(qc);
     const posts = (fetchMock.mock.calls as unknown[][]).filter((c) => c[0] === "/api/undo");
     expect(posts.map((c) => JSON.parse((c[1] as RequestInit).body as string).entry_id)).toEqual(["d2", "d1"]);
+  });
+});
+
+describe("undoPreview", () => {
+  const refOf = (a: string) => a.replace(/^[^:]*:/, "");
+
+  test("preview names the operation", () => {
+    const addrs = ["me:api#1", "me:api#2", "me:api#3"];
+    const targets = addrs.map((address) => ({ address, key: "k", repo: "r", fields: { priority: { old: 0, new: 2 } } }));
+    const log = [entry("b1", { kind: "bulk", addresses: addrs, targets: targets as unknown as LogEntryView["targets"] })];
+    expect(undoPreview(log, new Set(), refOf)).toEqual({ can: true, text: "Undo: bulk 3 issues: priority" });
+  });
+
+  test("preview says why it can't", () => {
+    const log = [entry("e2", { undoable: false, undo_refusal: "a: title has changed since" }), entry("e1")];
+    expect(undoPreview(log, new Set(), refOf)).toEqual({ can: false, text: "Can't undo: a: title has changed since" });
+  });
+
+  test("preview with nothing of yours", () => {
+    expect(undoPreview([entry("c1", { origin: "cli" })], new Set(), refOf)).toEqual({
+      can: false,
+      text: "Nothing of yours to undo in the last 200 operations",
+    });
   });
 });

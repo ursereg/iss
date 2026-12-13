@@ -1,16 +1,21 @@
 // Top bar (design 2.4), left to right: name, workspace switch, go-to, filter of the focused tab,
-// remote states, edits to push, list edits waiting, Pull / Sync, theme toggle and settings menu.
+// New / Search / Undo / ?, remote states, edits to push, list edits waiting, Pull / Sync, theme toggle and settings menu.
 import { DropdownMenu } from "@kobalte/core/dropdown-menu";
 import { useQueryClient } from "@tanstack/solid-query";
-import { createMemo, For, Show } from "solid-js";
+import { createMemo, createSignal, For, Show } from "solid-js";
 import { applyListEdits, startSync } from "../data/mutations";
-import { useConfig, useIssues, useServerState } from "../data/queries";
+import { useConfig, useIssueMap, useIssues, useServerState } from "../data/queries";
+import { previewUndo, undoLast } from "../data/undo";
+import { tip } from "../lib/actions";
 import { parseFilter } from "../lib/filter";
 import { focusedTab, setFilter } from "../lib/layout";
 import { toggledTheme, type Density, type ThemeSetting } from "../lib/settings";
 import { selectedWorkspace } from "../lib/views";
+import { runCommand } from "../state/commands";
+import { openNewIssue } from "../state/dialogs";
 import { showDock } from "../state/dockFocus";
 import { layoutStore } from "../state/layoutStore";
+import { keysOpen, toggleKeys } from "../state/overlay";
 import { osDark, setSettings, settings, shownTheme } from "../state/settingsStore";
 import { GoTo } from "./GoTo";
 import { RemoteStates } from "./RemoteStates";
@@ -67,6 +72,35 @@ function SettingsMenu() {
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
     </DropdownMenu>
+  );
+}
+
+/** Undo (usability spec Call 6): the tooltip says what Ctrl+Z would undo, filled on hover (one
+ *  log fetch). `aria-disabled`, not `disabled`, so hovering keeps refreshing it. */
+function UndoButton() {
+  const qc = useQueryClient();
+  const issueMap = useIssueMap();
+  const refOf = (a: string) => issueMap().get(a)?.short_ref ?? a.replace(/^[^:]*:/, "");
+  const [preview, setPreview] = createSignal<{ can: boolean; text: string } | null>(null);
+  let asked = 0;
+  const hover = async () => {
+    const n = ++asked;
+    const p = await previewUndo(refOf);
+    if (n === asked) setPreview(p);
+  };
+  return (
+    <button
+      class="ctl"
+      aria-label="Undo"
+      aria-disabled={preview()?.can === false}
+      title={preview() ? tip(preview()?.text ?? "", "undo") : tip("Undo your last operation", "undo")}
+      onPointerEnter={() => void hover()}
+      onClick={() => {
+        void undoLast(qc).then(() => setPreview(null));
+      }}
+    >
+      Undo
+    </button>
   );
 }
 
@@ -130,6 +164,16 @@ export function TopBar() {
           if (id) layoutStore.update((l) => setFilter(l, id, text));
         }}
       />
+      <button class="ctl" title={tip("New issue", "new")} onClick={openNewIssue}>
+        New
+      </button>
+      <button class="ctl" title={tip("Search all issues", "search")} onClick={() => runCommand("search")}>
+        Search
+      </button>
+      <UndoButton />
+      <button class="ctl" aria-label="Keys" aria-pressed={keysOpen()} title={tip("Keys", "keysHelp")} onClick={toggleKeys}>
+        ?
+      </button>
       <span class="spacer" />
       <RemoteStates remotes={state.data?.remotes ?? []} />
       <Show when={toPush().length > 0}>
