@@ -449,3 +449,116 @@ Existing tests changed:
   a prerelease, and `@tanstack/solid-virtual` has no Solid 2 version at all. Nothing in use is
   deprecated. Move everything (Kobalte 2, TanStack, the build plugin) in one step once TanStack
   Query and Router ship stable Solid 2 releases and Virtual supports it.
+
+## Usability: mouse paths and tag colours
+
+Plan: `docs/superpowers/plans/2026-12-13-web-usability.md`; spec:
+`docs/superpowers/specs/2026-12-13-web-usability-design.md`. The plan's "Decisions" section has
+the full text and reasons of 1–15; in short:
+
+- **One action table** (`web/src/lib/actions.ts`) owns `Command`; keys, hints, menu, bulk bar
+  hints, tooltips and the overlay read it, and a test pins the key maps to the old ones (1), so
+  nothing drifts and no key changed. **Menu items run commands** through the tab's handlers (bulk
+  bar handlers win on a selection), so an item does what its key does (2). **One menu host** for
+  the three views, not one per virtualised row (3).
+- **Board gets the bulk bar** (4): the spec has Board handle `X`/Esc and menu-on-selection, and a
+  board selection had no actions. **Move to heading on a TODO selection** moves lines one request
+  each, in file order, stopping at the first refusal (5): the bulk endpoint can't move TODO lines
+  and Python stays limited to colours.
+- **The ref is a real link**: click opens, Ctrl/Meta/middle-click opens beside (6, 7), so the
+  browser's "open in new tab" works too. **Editor `t`/`T`** with a To TODO… button (8): the hints
+  listed keys that did nothing.
+- **Colours:** `RepoView.label_colors` per repo on `/api/config`, already loaded and refetched on
+  `config` events (9); **tinted pills** with text pushed to 4.5:1 in both themes (10); pills
+  wherever tags show (11); 12 hashed base colours mirrored in `tokens.css` and pinned by a test
+  (12).
+- **Overlay scope** tracks the last pointer-down/focus in the dock vs the groups (13); **Undo**
+  uses `aria-disabled` so hover keeps refreshing its reason (14); **Split aside** gets a button,
+  **Delete…** reuses the bulk bar's confirmation (15).
+
+The spec's six Calls, as built:
+
+1. **Double-click opens and wins over the title edit**: the double-click handler (`openByMouse`
+   in `TodoView.tsx`, `IssueRow.tsx`, `ListMode.tsx`) ends the field the second click opened
+   without writing, then runs `open`. A single click still edits at once, no delay added. Checked
+   by the e2e `double-click opens the issue and writes nothing` (files byte-identical).
+2. **Menu on a selection** (`menuTarget` in `web/src/lib/rowMenu.ts`): a row inside the selection
+   gets the selection menu ("n selected", bulk set + To TODO + Move to heading, no single-row
+   items); any other row clears the selection and acts alone, as file managers do.
+3. **No row menu in Dock Preview**: only TODO, Board and List rows register with the host;
+   Preview only gained pills. It already has clickable cells and Open.
+4. **Colour without one repo** = the majority among non-local repos, ties by config order
+   (`tagColor.ts`); rows and the editor use the issue's own repo. Hence colours per repo in the
+   API.
+5. **Overlay scope** = focused group's active tab, or dock + global keys when the last
+   pointer-down/focus was in the dock (`web/src/state/focusArea.ts`, `overlay.ts`); it follows
+   focus while open. The app had no notion of "focus in the dock" before.
+6. **Undo tooltip** filled on hover by one log fetch (`previewUndo`, `UndoButton` in
+   `TopBar.tsx`), latest hover wins; no server field added.
+
+Notes from the build (where the implementation differs from the plan):
+
+- **Menu item order** follows the spec's grouping (open, TODO, fields, state, danger last), the
+  one order the spec leaves to the builder.
+- **Remove from TODO shows `Del`** in the menu and its tooltip: it is the key that does it, so
+  the one-source rule shows it.
+- **`RepoView.label_colors` defaults to `None`**, so the generated TS type is optional; the app
+  treats a missing field as "no colours" (older servers, repos never synced).
+- **Kobalte's dropdown refocuses its trigger on close**, which took focus back from a field a
+  "…" item had opened. The host's trigger is hidden and now disabled (`web/src/ui/RowMenu.tsx`,
+  `d97f069`), so the opened field keeps the focus (Review Focus 2).
+- **Delete… on an unselected row** (Board, List) selects that row and opens the bulk bar's
+  confirmation, the app's one confirmation for list deletes (Decision 15); after Cancel the row
+  stays selected, since the confirmation acts on the selection and Cancel only closes it.
+- **Tooltips read "(Esc)", "(Del)"**: key names from the table, in the same form as the other
+  tooltips.
+- **Board cards under 340 px hide tags**: pills would push the title out of a narrow card
+  (density anti-goal).
+- **Editor tag field:** the typed text is drawn in a coloured layer behind a transparent input,
+  so tags show as pills while the input stays a plain text field (caret, selection, completion
+  unchanged).
+- **Overlay lists the dock keys `P L S C B` separately**, as their own group, so they read as one
+  set rather than scattered among the view's keys.
+- **Editor `t`/`T` moved from `EditorFields` to `EditorActions`**, next to the To TODO… button
+  they belong with.
+
+Differences from the spec:
+
+- **Filter suggestions** don't exist in the app, so none are coloured and none were added
+  (Decision 11).
+- **Move to heading on a TODO selection** has no key (`h` acts on the cursor line only) and is one
+  log entry per line (Decision 5).
+- **GitLab `text_color`** is stored and sent but unused: pills are tinted, and `text_color` is
+  made for the full-strength colour (Decision 10).
+
+Known limits:
+
+- **Labels created during a sync** get their colour on the next sync.
+- **Ctrl+Z after Move to heading on a selection** undoes one line's move at a time.
+
+Existing tests changed:
+
+- `tests/test_state.py::test_state_legacy_roundtrip`: the saved state gains `label_colors: {}`,
+  the new field's empty default.
+- The `.ref` clicks in `web/e2e/shell.spec.ts`, `stage4-loop.spec.ts`, `stage4-dock-log.spec.ts`,
+  `stage4-new.spec.ts` (eleven) and `usability-overlay.spec.ts` are now `cursorOn(row)`
+  (`0d5774c`): the ref is a link that opens the issue, so it no longer only moves the cursor.
+  Assertions unchanged.
+- Other unit tests (Python and Vitest) only gained cases.
+
+Review findings and fixes:
+
+- **Open beside has its own key, Ctrl+Enter** (TODO, Board, List; in the menu, hints and `?`).
+  The menu first showed Ctrl+\\, which splits the whole tab aside, not the row's issue. Inside
+  a text field Ctrl+Enter stays the field's (comment box, new-issue dialog).
+- **Double-click and right-click inside a field act as in any field** (select a word; the
+  browser's copy/paste menu), via one helper `web/src/ui/rowMouse.ts`. Call 1 still holds: an
+  edit opened by the double-click's own first click (under 800 ms) is cancelled and the issue
+  opens. Right-click on a List cell button now opens the row menu.
+- **"⋯" sits right after the title, transparent,** so it never covers the not-pushed or
+  conflict `!` on Board cards or the List's last column; only the title gets narrower.
+- **Selected text in the editor tag field is painted** (it was invisible over the coloured layer).
+- **Top bar one-line test** also runs with the "edits to push" and list-edits indicators shown.
+- **Kept: keys act on a Board selection like List and TODO** (bulk bar on Board). Before, Board
+  keys acted only on the cursor card even with cards selected; this follows stage 4 Decision 10
+  rather than leaving Board the one view that ignores its own selection.
