@@ -12,6 +12,8 @@ export interface PickItem {
   hint?: string;
   /** A tag: the label shows as its pill, coloured as most repos give it (no repo). */
   tag?: string;
+  /** A dim, non-selectable header row is shown above the first item of each group. */
+  group?: string;
 }
 
 export function Picker(props: {
@@ -102,24 +104,31 @@ export function Picker(props: {
           <div ref={list} tabIndex={-1} role="listbox" style={{ outline: "none" }}>
             <For each={shown()} fallback={<div class="quick-empty">{props.empty ?? "nothing to pick"}</div>}>
               {(item, i) => (
-                <div
-                  role="option"
-                  aria-selected={i() === active()}
-                  class="quick-item"
-                  classList={{ active: i() === active(), current: item.key === props.current }}
-                  onMouseMove={() => setActive(i())}
-                  onClick={() => pick(item)}
-                >
-                  <Show when={props.digits && i() < 9}>
-                    <span class="dim">{i() + 1}</span>
+                <>
+                  <Show when={item.group !== undefined && (i() === 0 || shown()[i() - 1].group !== item.group)}>
+                    <div role="presentation" class="quick-empty quick-group">
+                      {item.group}
+                    </div>
                   </Show>
-                  <Show when={item.tag} fallback={<span>{item.label}</span>}>
-                    {(t) => <TagPill tag={t()} repo={null} />}
-                  </Show>
-                  <Show when={item.hint}>
-                    <span class="hint">{item.hint}</span>
-                  </Show>
-                </div>
+                  <div
+                    role="option"
+                    aria-selected={i() === active()}
+                    class="quick-item"
+                    classList={{ active: i() === active(), current: item.key === props.current }}
+                    onMouseMove={() => setActive(i())}
+                    onClick={() => pick(item)}
+                  >
+                    <Show when={props.digits && i() < 9}>
+                      <span class="dim">{i() + 1}</span>
+                    </Show>
+                    <Show when={item.tag} fallback={<span>{item.label}</span>}>
+                      {(t) => <TagPill tag={t()} repo={null} />}
+                    </Show>
+                    <Show when={item.hint}>
+                      <span class="hint">{item.hint}</span>
+                    </Show>
+                  </div>
+                </>
               )}
             </For>
           </div>

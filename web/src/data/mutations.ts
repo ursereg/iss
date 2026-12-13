@@ -9,6 +9,7 @@ import type {
   BulkResponse,
   EditRequest,
   LabelsView,
+  MoveRequest,
   NewRequest,
   ResolveRequest,
   SyncStartRequest,
@@ -134,6 +135,19 @@ export function editIssue(qc: QueryClient, req: EditRequest): Promise<Result<Iss
 
 export function newIssue(qc: QueryClient, req: NewRequest): Promise<Result<IssueResponse>> {
   return run(() => api.newIssue(req), (res) => setIssueCaches(qc, res), genericError);
+}
+
+/** Move a local issue to another local repo: the old address leaves the list (via `renamed`, which
+ * also reaches the rename hook so tabs follow), the moved issue comes in; TODO lines were rewritten. */
+export function moveIssue(qc: QueryClient, req: MoveRequest): Promise<Result<IssueResponse>> {
+  return run(
+    () => api.moveIssue(req),
+    (res) => {
+      setIssueCaches(qc, res);
+      void qc.invalidateQueries({ queryKey: qk.todo });
+    },
+    genericError,
+  );
 }
 
 export function deleteIssue(qc: QueryClient, address: string): Promise<Result<OpResponse>> {

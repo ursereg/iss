@@ -12,7 +12,7 @@ import type {
 } from "../api/types";
 import { columnForMark, headings } from "../lib/todo";
 import { setSettings, settings } from "../state/settingsStore";
-import { editIssue, todoAdd, todoEditTask } from "./mutations";
+import { editIssue, moveIssue, todoAdd, todoEditTask } from "./mutations";
 import { notify } from "./notices";
 
 export type QuickField = "title" | "mark" | "priority" | "due" | "estimate" | "tags";
@@ -214,4 +214,12 @@ function sectionHeading(todo: TodoView, index: number): string | null {
     if (l.kind === "heading") h = l.heading;
   }
   return h;
+}
+
+/** Move a local issue to the repo `toKey` (MoveRepoPicker), with the revision the row was read at. */
+export async function moveTo(qc: QueryClient, s: IssueSummary, toKey: string): Promise<boolean> {
+  const r = await moveIssue(qc, { address: s.address, to: toKey, revision: s.revision });
+  if (!r.ok) return false;
+  notify(`moved ${s.short_ref} → ${r.value.issue?.short_ref ?? r.value.address}`);
+  return true;
 }

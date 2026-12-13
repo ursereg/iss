@@ -5,6 +5,7 @@ import { setSettings } from "../state/settingsStore";
 import {
   closeToggleRequest,
   issueEditRequest,
+  moveTo,
   sendToTodo,
   taskEditRequest,
   todoHeadingFor,
@@ -147,5 +148,21 @@ describe("send to todo", () => {
     expect(todoHeadingFor(todo)).toBe("Now");
     setSettings({ lastHeading: "Gone" });
     expect(todoHeadingFor(todo)).toBeNull();
+  });
+});
+
+describe("move", () => {
+  test("moveTo sends the summary revision and says old → new", async () => {
+    const moved = { ...summary({ address: "me/web#4", short_ref: "web#4" }), description: "", comments: [] };
+    const fetchMock = vi.fn(async (_url: string, _init: RequestInit) =>
+      new Response(JSON.stringify({ address: "me/web#4", issue: moved, revision: "r8", renamed: { "me/api#1": "me/web#4" }, report: [] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await moveTo(new QueryClient(), summary(), "w/p/web")).toBe(true);
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body as string)).toEqual({ address: "me/api#1", to: "w/p/web", revision: "r7" });
+    expect(notices().map((n) => n.text)).toEqual(["moved api#1 → web#4"]);
   });
 });

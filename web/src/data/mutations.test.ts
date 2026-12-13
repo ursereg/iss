@@ -2,7 +2,7 @@ import { QueryClient } from "@tanstack/query-core";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { IssueFull, IssueList, IssueSummary, TodoView } from "../api/types";
 import {
-  bulkEdit, deleteIssue, editIssue, newIssue, onRenamed, resolveConflict, startSync, todoMove, undoEntry,
+  bulkEdit, deleteIssue, editIssue, moveIssue, newIssue, onRenamed, resolveConflict, startSync, todoMove, undoEntry,
 } from "./mutations";
 import { dismiss, notices } from "./notices";
 import { qk } from "./queryClient";
@@ -91,6 +91,26 @@ describe("mutations", () => {
     const n = notices();
     expect(n).toHaveLength(1);
     expect(n[0]).toMatchObject({ kind: "error", text: "issue changed" });
+  });
+
+  test("moveIssue drops the old address and adds the new one; todo refetched", async () => {
+    const moved = full("b", "moved");
+    const fetchMock = respond(200, { address: "b", issue: moved, revision: "r2", renamed: { a: "b" }, report: [] });
+    vi.stubGlobal("fetch", fetchMock);
+    const hook = vi.fn();
+    onRenamed(hook);
+    const qc = new QueryClient();
+    qc.setQueryData<IssueList>(qk.issues, { issues: [summary("a"), summary("c")], problems: [] });
+    const spy = vi.spyOn(qc, "invalidateQueries");
+    const r = await moveIssue(qc, { address: "a", to: "w/p/web", revision: "r1" });
+    expect(r.ok).toBe(true);
+    const init = (fetchMock.mock.calls as unknown[][])[0] as [string, RequestInit];
+    expect(init[0]).toContain("/api/issue/move");
+    expect(JSON.parse(init[1].body as string)).toEqual({ address: "a", to: "w/p/web", revision: "r1" });
+    expect(qc.getQueryData<IssueList>(qk.issues)!.issues.map((s) => s.address).sort()).toEqual(["b", "c"]);
+    expect(qc.getQueryData(qk.issue("b"))).toEqual(moved);
+    expect(spy.mock.calls.map((c) => (c[0] as { queryKey: unknown }).queryKey)).toContainEqual(qk.todo);
+    expect(hook).toHaveBeenCalledWith({ a: "b" });
   });
 
   test("network error becomes a notice and ok false", async () => {
