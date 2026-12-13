@@ -204,6 +204,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/issue/move": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Move
+         * @description A local issue to another local repo under its next number; the response is the moved
+         *     issue, `renamed` maps the old address to the new one. Stale `revision`, a GitLab issue or
+         *     repo, or the same repo → 409; unknown repo → 400.
+         */
+        post: operations["move_api_issue_move_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/issue/new": {
         parameters: {
             query?: never;
@@ -924,6 +946,11 @@ export interface components {
             };
             /** Bubble */
             bubble: boolean;
+            /** Checklist */
+            checklist: [
+                number,
+                number
+            ] | null;
             /** Closed */
             closed: boolean;
             /** Column */
@@ -1041,6 +1068,11 @@ export interface components {
             address: string;
             /** Bubble */
             bubble: boolean;
+            /** Checklist */
+            checklist: [
+                number,
+                number
+            ] | null;
             /** Closed */
             closed: boolean;
             /** Column */
@@ -1164,6 +1196,19 @@ export interface components {
             entries: components["schemas"]["LogEntryView"][];
             /** Next Before */
             next_before: string | null;
+        };
+        /**
+         * MoveRequest
+         * @description Move a local issue to another local repo; `to` as `iss move` takes it
+         *     (`workspace/project/repo` or `remote:name`).
+         */
+        MoveRequest: {
+            /** Address */
+            address: string;
+            /** Revision */
+            revision?: string | null;
+            /** To */
+            to: string;
         };
         /** NewRequest */
         NewRequest: {
@@ -1879,6 +1924,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["IssueResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    move_api_issue_move_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MoveRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssueResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
             /** @description Conflict */

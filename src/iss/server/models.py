@@ -394,6 +394,15 @@ class AddressRequest(BaseModel):
     address: str
 
 
+class MoveRequest(BaseModel):
+    """Move a local issue to another local repo; `to` as `iss move` takes it
+    (`workspace/project/repo` or `remote:name`)."""
+
+    address: str
+    to: str
+    revision: str | None = None
+
+
 class ChangeSetModel(BaseModel):
     fields: dict[str, Any] = {}
     add_tags: list[str] = []

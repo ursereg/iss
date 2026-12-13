@@ -10,6 +10,7 @@ import { qk } from "./queryClient";
 function summary(address: string, over: Partial<IssueSummary> = {}): IssueSummary {
   return {
     address, bubble: false, closed: false, column: "todo", comment_count: 0, comment_waiting: false,
+    checklist: null,
     conflict: false, due: null, estimate: 0, estimate_text: null, iid: 1, key: address, local: true,
     mark: " ", new_issue: false, on_todo: false, path: `${address}.md`, priority: 0, project: "p",
     recent: false, remote: "me", repo: "api", revision: "r1", short_ref: "api#1", tags: [],

@@ -1,4 +1,4 @@
-"""The issue write API: edit, new, delete, bulk, and "Apply list edits". Every write is a stage 1
+"""The issue write API: edit, new, delete, move, bulk, and "Apply list edits". Every write is a stage 1
 operation run through the write queue (`ctx.write`) with `origin="app"` and `wait=math.inf`
 (queued behind the lock, in arrival order); the routes are async and hold no thread meanwhile."""
 
@@ -21,6 +21,7 @@ from iss.server.models import (
     ErrorBody,
     IssueFull,
     IssueResponse,
+    MoveRequest,
     NewRequest,
     OpResponse,
     PartResultView,
@@ -96,6 +97,17 @@ async def delete(ctx: Ctx, req: AddressRequest) -> OpResponse:
     """Local issues and ones not yet in GitLab; GitLab issues → 409."""
     return await ctx.write(
         lambda: ops.delete_issue(ctx.root_dir, req.address, origin="app", wait=math.inf), _op_response
+    )
+
+
+@router.post("/issue/move", responses={400: {"model": ErrorBody}, 409: {"model": ErrorBody}})
+async def move(ctx: Ctx, req: MoveRequest) -> IssueResponse:
+    """A local issue to another local repo under its next number; the response is the moved
+    issue, `renamed` maps the old address to the new one. Stale `revision`, a GitLab issue or
+    repo, or the same repo → 409; unknown repo → 400."""
+    return await ctx.write(
+        lambda: ops.move_issue(ctx.root_dir, req.address, req.to, revision=req.revision, origin="app", wait=math.inf),
+        lambda res: _issue_response(ctx, res),
     )
 
 

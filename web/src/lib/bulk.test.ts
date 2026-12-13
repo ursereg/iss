@@ -40,6 +40,7 @@ function issue(
   return {
     address,
     bubble: false,
+    checklist: null,
     closed: false,
     column: "todo",
     comment_count: 0,

@@ -11,6 +11,7 @@ import type {
   LabelsView,
   LogFilter,
   LogPage,
+  MoveRequest,
   NewRequest,
   ResolveRequest,
   SearchResponse,
@@ -127,6 +128,7 @@ export const editIssue = (req: EditRequest) => postJson<IssueResponse>("/api/iss
 export const applyListEdits = () => postJson<OpResponse>("/api/apply-list-edits");
 export const newIssue = (req: NewRequest) => postJson<IssueResponse>("/api/issue/new", req);
 export const deleteIssue = (req: AddressRequest) => postJson<OpResponse>("/api/issue/delete", req);
+export const moveIssue = (req: MoveRequest) => postJson<IssueResponse>("/api/issue/move", req);
 export const bulkEdit = (req: BulkRequest) => postJson<BulkResponse>("/api/issues/bulk", req);
 export const resolveConflict = (req: ResolveRequest) => postJson<IssueResponse>("/api/issue/resolve", req);
 

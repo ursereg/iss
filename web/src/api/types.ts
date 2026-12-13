@@ -41,6 +41,7 @@ export type SyncStartRequest = S["SyncStartRequest"];
 // stage 4
 export type NewRequest = S["NewRequest"];
 export type AddressRequest = S["AddressRequest"];
+export type MoveRequest = S["MoveRequest"];
 export type BulkRequest = S["BulkRequest"];
 export type ChangeSetModel = S["ChangeSetModel"];
 export type BulkResponse = S["BulkResponse"];
@@ -77,6 +78,10 @@ export interface LogTarget {
   content?: string | null;
   revision?: string | null;
   comment_filed?: boolean;
+  // a `move` entry: the new place (address/key/repo are the old one)
+  to_address?: string | null;
+  to_key?: string | null;
+  to_repo?: string | null;
 }
 /** One entry of `LogEntryView.report` (Entry.as_dict). */
 export interface ReportDict {

@@ -14,6 +14,7 @@ import { dismiss, notices } from "./notices";
 function summary(over: Partial<IssueSummary> = {}): IssueSummary {
   return {
     address: "me/api#1", bubble: false, closed: false, column: "todo", comment_count: 0, comment_waiting: false,
+    checklist: null,
     conflict: false, due: null, estimate: 0, estimate_text: null, iid: 1, key: "me/api", local: true,
     mark: " ", new_issue: false, on_todo: false, path: "api/1.md", priority: 0, project: "p",
     recent: false, remote: "me", repo: "api", revision: "r7", short_ref: "api#1", tags: [],

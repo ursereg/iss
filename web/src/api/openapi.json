@@ -642,6 +642,27 @@
       "title": "Bubble",
       "type": "boolean"
      },
+     "checklist": {
+      "anyOf": [
+       {
+        "maxItems": 2,
+        "minItems": 2,
+        "prefixItems": [
+         {
+          "type": "integer"
+         },
+         {
+          "type": "integer"
+         }
+        ],
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Checklist"
+     },
      "closed": {
       "title": "Closed",
       "type": "boolean"
@@ -864,6 +885,7 @@
      "iid",
      "new_issue",
      "title",
+     "checklist",
      "column",
      "mark",
      "closed",
@@ -984,6 +1006,27 @@
      "bubble": {
       "title": "Bubble",
       "type": "boolean"
+     },
+     "checklist": {
+      "anyOf": [
+       {
+        "maxItems": 2,
+        "minItems": 2,
+        "prefixItems": [
+         {
+          "type": "integer"
+         },
+         {
+          "type": "integer"
+         }
+        ],
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Checklist"
      },
      "closed": {
       "title": "Closed",
@@ -1169,6 +1212,7 @@
      "iid",
      "new_issue",
      "title",
+     "checklist",
      "column",
      "mark",
      "closed",
@@ -1376,6 +1420,36 @@
      "next_before"
     ],
     "title": "LogPage",
+    "type": "object"
+   },
+   "MoveRequest": {
+    "description": "Move a local issue to another local repo; `to` as `iss move` takes it\n(`workspace/project/repo` or `remote:name`).",
+    "properties": {
+     "address": {
+      "title": "Address",
+      "type": "string"
+     },
+     "revision": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Revision"
+     },
+     "to": {
+      "title": "To",
+      "type": "string"
+     }
+    },
+    "required": [
+     "address",
+     "to"
+    ],
+    "title": "MoveRequest",
     "type": "object"
    },
    "NewRequest": {
@@ -3182,6 +3256,65 @@
      }
     },
     "summary": "Edit"
+   }
+  },
+  "/api/issue/move": {
+   "post": {
+    "description": "A local issue to another local repo under its next number; the response is the moved\nissue, `renamed` maps the old address to the new one. Stale `revision`, a GitLab issue or\nrepo, or the same repo \u2192 409; unknown repo \u2192 400.",
+    "operationId": "move_api_issue_move_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/MoveRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/IssueResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "400": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorBody"
+        }
+       }
+      },
+      "description": "Bad Request"
+     },
+     "409": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorBody"
+        }
+       }
+      },
+      "description": "Conflict"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Move"
    }
   },
   "/api/issue/new": {

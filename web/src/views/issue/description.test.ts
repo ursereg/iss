@@ -9,6 +9,7 @@ function issue(o: Partial<IssueFull> = {}): IssueFull {
     author: null,
     base: {},
     bubble: false,
+    checklist: null,
     closed: false,
     column: "todo",
     comment_count: 0,
