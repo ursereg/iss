@@ -34,6 +34,19 @@
   --sel: #2b3a55;
   --remote-3: #e58fb4;
   --remote-4: #7fd0e3;
+  /* Tag pills (lib/tagColor.ts pillColors(TAG_BASE[n], "dark"); a test keeps them equal). */
+  --tag-0-bg: #594046; --tag-0-fg: #f2a1a1;
+  --tag-1-bg: #58473d; --tag-1-fg: #f0ad79;
+  --tag-2-bg: #554f39; --tag-2-fg: #e3c15a;
+  --tag-3-bg: #48533a; --tag-3-fg: #b5cf5f;
+  --tag-4-bg: #375142; --tag-4-fg: #86ce89;
+  --tag-5-bg: #30514f; --tag-5-fg: #6fceb1;
+  --tag-6-bg: #31505c; --tag-6-fg: #72c9dc;
+  --tag-7-bg: #374963; --tag-7-fg: #91baf2;
+  --tag-8-bg: #3e4263; --tag-8-fg: #b1b3f5;
+  --tag-9-bg: #484063; --tag-9-fg: #caaff5;
+  --tag-10-bg: #533f5d; --tag-10-fg: #e39fe3;
+  --tag-11-bg: #583f52; --tag-11-fg: #f0a0c1;
 }
 
 :root[data-theme="light"] {
@@ -51,4 +64,17 @@
   --sel: #dbe7fb;
   --remote-3: #a8306a;
   --remote-4: #0b6b84;
+  /* Tag pills (lib/tagColor.ts pillColors(TAG_BASE[n], "light"); a test keeps them equal). */
+  --tag-0-bg: #fcecec; --tag-0-fg: #8f5353;
+  --tag-1-bg: #fcf0e7; --tag-1-fg: #8f6240;
+  --tag-2-bg: #fbf5e5; --tag-2-fg: #72612d;
+  --tag-3-bg: #f3f7e5; --tag-3-fg: #5b6830;
+  --tag-4-bg: #eaf6ea; --tag-4-fg: #49794a;
+  --tag-5-bg: #e5f6f1; --tag-5-fg: #397965;
+  --tag-6-bg: #e6f5f9; --tag-6-fg: #3b7582;
+  --tag-7-bg: #e9f1fc; --tag-7-fg: #47658f;
+  --tag-8-bg: #edeefd; --tag-8-fg: #6467a8;
+  --tag-9-bg: #f3edfd; --tag-9-fg: #6b5490;
+  --tag-10-bg: #f9ecf9; --tag-10-fg: #845184;
+  --tag-11-bg: #fcecf3; --tag-11-fg: #8e526b;
 }
