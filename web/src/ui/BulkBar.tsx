@@ -9,6 +9,8 @@ import { bulkEdit, undoEntry } from "../data/mutations";
 import { notify } from "../data/notices";
 import { useConfig, useIssueMap, useTodo } from "../data/queries";
 import {
+  bulkCommand,
+  bulkCommands,
   bulkOutcome,
   bulkRequest,
   closeOrReopen,
@@ -17,8 +19,11 @@ import {
   rekeyLines,
   tagsInSelection,
   type BulkAction,
+  type BulkOpen,
+  type BulkStep,
 } from "../lib/bulk";
-import type { Command } from "../lib/keys";
+import { tip, type Command } from "../lib/actions";
+import type { Handler } from "../state/commands";
 import { headings } from "../lib/todo";
 import { registerCommands } from "../state/commands";
 import { anchor, cursor, selected, setAnchor, setCursor, setSelected } from "../state/selectionStore";
@@ -26,7 +31,7 @@ import { HeadingPicker } from "./quick/HeadingPicker";
 import { Picker } from "./quick/Picker";
 import "./bulk.css";
 
-export type BulkOpen = "column" | "addTag" | "due" | "estimate" | "heading";
+export type { BulkOpen };
 
 export interface BulkBarHandle {
   open(what: BulkOpen): void;
@@ -181,33 +186,31 @@ export function BulkBar(props: {
     setConfirm(true);
   };
 
+  const apply = (step: BulkStep | null) => {
+    if (!step) return;
+    if ("run" in step) void run(step.run);
+    else if ("open" in step) open(step.open);
+    else if ("confirmDelete" in step) askDelete();
+    else clear();
+  };
+
   // Keys act on the selection while there is one; registered after the view's handlers, so they win.
   createEffect(
     on(
       () => count() > 0,
       (has) => {
         if (!has) return;
-        const prio = (value: 0 | 1 | 2 | 3) => () => void run({ kind: "priority", value });
-        const handlers: Partial<Record<Command, () => void>> = {
-          tags: () => open("addTag"),
-          due: () => open("due"),
-          estimate: () => open("estimate"),
-          prio0: prio(0),
-          prio1: prio(1),
-          prio2: prio(2),
-          prio3: prio(3),
-          close: () => void run({ kind: closeOrReopen(props.ids, issueMap(), todo.data) }),
-          escape: clear,
-          // On the TODO too: issue lines move, plain tasks are listed as skipped (design 2.7).
-          move: () => open("column"),
-        };
-        if (isList()) {
-          handlers.todo = () => open("heading");
-          handlers.todoPick = () => open("heading");
-          handlers.remove = askDelete;
-        } else {
-          handlers.remove = () => void run({ kind: "removeFromTodo" });
-        }
+        // On the TODO `move` too: issue lines move, plain tasks are listed as skipped (design 2.7).
+        const list = isList();
+        const handlers: Partial<Record<Command, Handler>> = {};
+        for (const cmd of bulkCommands(list))
+          handlers[cmd] = (arg) =>
+            apply(
+              bulkCommand(cmd, arg, {
+                list,
+                closeKind: cmd === "close" ? closeOrReopen(props.ids, issueMap(), todo.data) : "close",
+              }),
+            );
         onCleanup(registerCommands(props.tabId, handlers));
       },
     ),
@@ -240,7 +243,7 @@ export function BulkBar(props: {
             <span class="bulk-anchor">
               <button
                 class="ctl"
-                title={isList() ? "Move to column (m)" : "Move the issues to a column (m); plain tasks are skipped"}
+                title={isList() ? tip("Move to column", "move") : `${tip("Move the issues to a column", "move")}; plain tasks are skipped`}
                 onClick={() => open("column")}
               >
                 Column ▾
@@ -258,11 +261,11 @@ export function BulkBar(props: {
               ref={tagInput}
               class="ctl bulk-input"
               placeholder="+tag"
-              title="Add a tag (#), Enter applies"
+              title={`${tip("Add a tag", "tags")}, Enter applies`}
               onKeyDown={(e) => onField(e, (v) => (v.trim().replace(/^#/, "") ? { kind: "addTag", tag: v } : null))}
             />
             <span class="bulk-anchor">
-              <button class="ctl" title="Remove a tag" onClick={() => setPick("removeTag")}>
+              <button class="ctl" title={tip("Remove a tag", "removeTag")} onClick={() => setPick("removeTag")}>
                 −tag ▾
               </button>
               <Picker
@@ -276,7 +279,7 @@ export function BulkBar(props: {
               />
             </span>
             <span class="bulk-anchor">
-              <button class="ctl" title="Priority (0–3)" onClick={() => setPick("priority")}>
+              <button class="ctl" title={tip("Priority", "priority")} onClick={() => setPick("priority")}>
                 Priority ▾
               </button>
               <Picker
@@ -290,25 +293,25 @@ export function BulkBar(props: {
               ref={dueInput}
               class="ctl bulk-input"
               placeholder="due"
-              title="Due date YYYY-MM-DD (d), Enter applies, empty clears"
+              title={`${tip("Due date YYYY-MM-DD", "due")}, Enter applies, empty clears`}
               onKeyDown={(e) => onField(e, (v) => ({ kind: "due", value: v }))}
             />
             <input
               ref={estInput}
               class="ctl bulk-input"
               placeholder="estimate"
-              title="Estimate like 3h (s), Enter applies, empty clears"
+              title={`${tip("Estimate like 3h", "estimate")}, Enter applies, empty clears`}
               onKeyDown={(e) => onField(e, (v) => ({ kind: "estimate", value: v }))}
             />
-            <button class="ctl" title="Close (c)" onClick={() => void run({ kind: "close" })}>
+            <button class="ctl" title={tip("Close", "close")} onClick={() => void run({ kind: "close" })}>
               Close
             </button>
-            <button class="ctl" title="Reopen (c)" onClick={() => void run({ kind: "reopen" })}>
+            <button class="ctl" title={tip("Reopen", "close")} onClick={() => void run({ kind: "reopen" })}>
               Reopen
             </button>
             <Show when={isList()}>
               <span class="bulk-anchor">
-                <button class="ctl" title="Send to the TODO under a heading (t)" onClick={() => open("heading")}>
+                <button class="ctl" title={tip("Send to the TODO under a heading", "todo")} onClick={() => open("heading")}>
                   To TODO ▾
                 </button>
                 <HeadingPicker
@@ -321,16 +324,16 @@ export function BulkBar(props: {
             </Show>
             <button
               class="ctl"
-              title={isList() ? "Remove from the TODO" : "Remove from the TODO (Delete)"}
+              title={tip("Remove from the TODO", isList() ? "removeFromTodo" : "remove")}
               onClick={() => void run({ kind: "removeFromTodo" })}
             >
               Remove from TODO
             </button>
-            <button class="ctl" title={isList() ? "Delete (Delete)" : "Delete"} onClick={askDelete}>
+            <button class="ctl" title={tip("Delete", isList() ? "remove" : "delete")} onClick={askDelete}>
               Delete…
             </button>
             <span class="bulk-fill" />
-            <button class="ctl bulk-x" title="Clear the selection (Escape)" aria-label="Clear the selection" onClick={clear}>
+            <button class="ctl bulk-x" title={tip("Clear the selection", "escape")} aria-label="Clear the selection" onClick={clear}>
               ×
             </button>
           </div>

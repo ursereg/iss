@@ -11,6 +11,8 @@ import type {
 } from "../api/types";
 import {
   type BulkAction,
+  bulkCommand,
+  bulkCommands,
   bulkOutcome,
   bulkRequest,
   changeSet,
@@ -372,4 +374,63 @@ test("selected task lines follow a bulk write", () => {
   const m2 = rekeyLines([id(2), id(3)], todo, removed);
   expect(m2.get(id(2))).toBeNull();
   expect(m2.get(id(3))).toBe(cursorRef(lineRef(removed.lines[2])));
+});
+
+describe("bulk bar commands", () => {
+  const list = { list: true, closeKind: "close" as const };
+  const todoCtx = { list: false, closeKind: "close" as const };
+
+  test("bulkCommands keep today's keys", () => {
+    const both = ["tags", "due", "estimate", "prio0", "prio1", "prio2", "prio3", "close", "escape", "move", "delete", "removeFromTodo", "removeTag"];
+    expect(new Set(bulkCommands(true))).toEqual(new Set([...both, "todo", "todoPick", "remove"]));
+    expect(new Set(bulkCommands(false))).toEqual(new Set([...both, "remove"]));
+    expect(bulkCommands(true).length).toBe(both.length + 3);
+    expect(bulkCommands(false).length).toBe(both.length + 1);
+  });
+
+  test("move with a column runs it, without opens the picker", () => {
+    expect(bulkCommand("move", "Doing", list)).toEqual({ run: { kind: "column", column: "Doing" } });
+    expect(bulkCommand("move", undefined, list)).toEqual({ open: "column" });
+    expect(bulkCommand("move", undefined, todoCtx)).toEqual({ open: "column" });
+  });
+
+  test("to TODO with a heading on a list sends; on the TODO it is not the bar's", () => {
+    expect(bulkCommand("todo", "Today", list)).toEqual({ run: { kind: "toTodo", heading: "Today" } });
+    expect(bulkCommand("todoPick", "Today", list)).toEqual({ run: { kind: "toTodo", heading: "Today" } });
+    expect(bulkCommand("todo", undefined, list)).toEqual({ open: "heading" });
+    expect(bulkCommand("todoPick", undefined, list)).toEqual({ open: "heading" });
+    expect(bulkCommand("todo", "Today", todoCtx)).toBeNull();
+    expect(bulkCommand("todoPick", undefined, todoCtx)).toBeNull();
+  });
+
+  test("remove keeps its meaning per context", () => {
+    expect(bulkCommand("remove", undefined, list)).toEqual({ confirmDelete: true });
+    expect(bulkCommand("remove", undefined, todoCtx)).toEqual({ run: { kind: "removeFromTodo" } });
+    expect(bulkCommand("removeFromTodo", undefined, list)).toEqual({ run: { kind: "removeFromTodo" } });
+  });
+
+  test("delete asks first", () => {
+    expect(bulkCommand("delete", undefined, list)).toEqual({ confirmDelete: true });
+    expect(bulkCommand("delete", undefined, todoCtx)).toEqual({ confirmDelete: true });
+  });
+
+  test("removeTag needs a tag", () => {
+    expect(bulkCommand("removeTag", "bug", list)).toEqual({ run: { kind: "removeTag", tag: "bug" } });
+    expect(bulkCommand("removeTag", undefined, list)).toBeNull();
+  });
+
+  test("close uses the computed kind", () => {
+    expect(bulkCommand("close", undefined, list)).toEqual({ run: { kind: "close" } });
+    expect(bulkCommand("close", undefined, { list: false, closeKind: "reopen" })).toEqual({ run: { kind: "reopen" } });
+  });
+
+  test("the other commands map as the keys do", () => {
+    expect(bulkCommand("prio2", undefined, list)).toEqual({ run: { kind: "priority", value: 2 } });
+    expect(bulkCommand("tags", undefined, list)).toEqual({ open: "addTag" });
+    expect(bulkCommand("due", undefined, todoCtx)).toEqual({ open: "due" });
+    expect(bulkCommand("estimate", undefined, list)).toEqual({ open: "estimate" });
+    expect(bulkCommand("escape", undefined, list)).toEqual({ clear: true });
+    expect(bulkCommand("down", undefined, list)).toBeNull();
+    expect(bulkCommand("open", undefined, list)).toBeNull();
+  });
 });

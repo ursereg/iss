@@ -10,6 +10,7 @@ import type {
   TodoLineView,
   TodoView,
 } from "../api/types";
+import type { Command } from "./actions";
 import { findLine, lineRef, type LineRef } from "./todo";
 
 export type BulkAction =
@@ -24,6 +25,65 @@ export type BulkAction =
   | { kind: "toTodo"; heading: string }
   | { kind: "removeFromTodo" }
   | { kind: "delete" };
+
+/** What the bar opens for an action that needs a value first. */
+export type BulkOpen = "column" | "addTag" | "due" | "estimate" | "heading";
+
+/** What a command does to the selection: send an action, open a picker or field, ask before
+ * deleting, or clear the selection. */
+export type BulkStep = { run: BulkAction } | { open: BulkOpen } | { confirmDelete: true } | { clear: true };
+
+const BOTH: readonly Command[] = [
+  "tags", "due", "estimate", "prio0", "prio1", "prio2", "prio3", "close", "escape", "move",
+  "delete", "removeFromTodo", "removeTag",
+];
+
+/** The commands the bar takes over while the selection is non-empty (keys and row menu). */
+export function bulkCommands(list: boolean): Command[] {
+  return list ? [...BOTH, "todo", "todoPick", "remove"] : [...BOTH, "remove"];
+}
+
+/** A command (with a row menu's submenu pick as `arg`) on the selection; null when the bar
+ * doesn't take it. */
+export function bulkCommand(
+  cmd: Command,
+  arg: string | undefined,
+  ctx: { list: boolean; closeKind: "close" | "reopen" },
+): BulkStep | null {
+  switch (cmd) {
+    case "move":
+      return arg !== undefined ? { run: { kind: "column", column: arg } } : { open: "column" };
+    case "todo":
+    case "todoPick":
+      if (!ctx.list) return null;
+      return arg !== undefined ? { run: { kind: "toTodo", heading: arg } } : { open: "heading" };
+    case "remove":
+      return ctx.list ? { confirmDelete: true } : { run: { kind: "removeFromTodo" } };
+    case "delete":
+      return { confirmDelete: true };
+    case "removeFromTodo":
+      return { run: { kind: "removeFromTodo" } };
+    case "removeTag":
+      return arg !== undefined ? { run: { kind: "removeTag", tag: arg } } : null;
+    case "close":
+      return { run: { kind: ctx.closeKind } };
+    case "prio0":
+    case "prio1":
+    case "prio2":
+    case "prio3":
+      return { run: { kind: "priority", value: Number(cmd.slice(4)) as 0 | 1 | 2 | 3 } };
+    case "tags":
+      return { open: "addTag" };
+    case "due":
+      return { open: "due" };
+    case "estimate":
+      return { open: "estimate" };
+    case "escape":
+      return { clear: true };
+    default:
+      return null;
+  }
+}
 
 const tagName = (t: string) => t.trim().replace(/^#/, "");
 
