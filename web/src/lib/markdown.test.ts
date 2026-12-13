@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { excerpt, renderMarkdown } from "./markdown";
+import { excerpt, renderInline, renderMarkdown } from "./markdown";
 
 describe("markdown", () => {
   test("renders basic markdown", () => {
@@ -61,5 +61,19 @@ describe("markdown", () => {
     expect(excerpt(long, 3).split("\n").length).toBeLessThanOrEqual(6);
     // Leading blank lines don't count.
     expect(excerpt("\n\n\nx\ny\n\nz", 1)).toBe("x\ny");
+  });
+
+  test("renderInline renders emphasis and safe links without a paragraph", () => {
+    const html = renderInline("**b** [l](https://e.x)");
+    expect(html).toContain("<strong>b</strong>");
+    expect(html).toContain('target="_blank"');
+    expect(html).not.toContain("<p>");
+  });
+
+  test("renderInline drops raw HTML and unsafe links", () => {
+    const html = renderInline("<img src=x onerror=1> [x](javascript:alert(1))");
+    expect(html).not.toContain("<img");
+    // The refused link stays as plain text; what matters is that it is no link.
+    expect(html).not.toMatch(/<a[\s>]|href/);
   });
 });

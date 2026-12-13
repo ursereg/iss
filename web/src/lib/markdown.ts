@@ -2,7 +2,7 @@
 // (Review Focus 1, Decision 2): raw HTML is disabled, so markdown-it escapes it; links are kept only
 // for http:, https:, mailto: and relative targets; every link opens in a new tab without an opener.
 // Images become links (no request to a remote host, no tracking pixels). The output of
-// `renderMarkdown` is the only issue text that may reach `innerHTML`.
+// `renderMarkdown` / `renderInline` is the only issue text that may reach `innerHTML`.
 import MarkdownIt from "markdown-it";
 
 const md = new MarkdownIt({ html: false, linkify: true, breaks: false });
@@ -36,6 +36,11 @@ md.renderer.rules.image = (tokens, idx) => {
 
 export function renderMarkdown(src: string): string {
   return md.render(src);
+}
+
+/** One line of issue text (a checklist item) as inline HTML: no paragraph, same safety as `renderMarkdown`. */
+export function renderInline(src: string): string {
+  return md.renderInline(src);
 }
 
 /**
