@@ -1,6 +1,6 @@
 import json
 
-from iss.state import SyncState
+from iss.state import LabelColor, SyncState
 
 LEGACY = {
     "bubbles": ["work/example/api/1-a.md"],
@@ -32,6 +32,7 @@ def test_state_legacy_roundtrip(tmp_path):
     st.save(p)
     expected = json.loads(json.dumps(LEGACY))  # keys added since come back empty
     expected["groups"] = {}
+    expected["label_colors"] = {}
     expected["repos"]["work/example/api"]["next_iid"] = None
     assert json.loads(p.read_text()) == expected
 
@@ -57,3 +58,17 @@ def test_state_groups_roundtrip(tmp_path):
     st.groups["a:grp"] = ["grp/api", "grp/sub/web"]
     st.save(p)
     assert SyncState.load(p).groups == {"a:grp": ["grp/api", "grp/sub/web"]}
+
+
+def test_state_label_colors_roundtrip(tmp_path):
+    p = tmp_path / "state.json"
+    st = SyncState.load(p)
+    st.label_colors["work/example/api"] = {"backend": LabelColor(color="#d9534f", text_color="#FFFFFF")}
+    st.save(p)
+    assert SyncState.load(p).label_colors == st.label_colors
+
+
+def test_state_without_label_colors_loads(tmp_path):
+    p = tmp_path / "state.json"
+    p.write_text(json.dumps(LEGACY))
+    assert SyncState.load(p).label_colors == {}

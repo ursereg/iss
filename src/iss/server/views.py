@@ -12,7 +12,7 @@ import yaml
 
 from iss import ops
 from iss.address import short_ref
-from iss.config import CONFIG, Root
+from iss.config import CONFIG, Repo, Root
 from iss.errors import UserError
 from iss.issuefile import load_base_one, read_comments, read_local, revision
 from iss.lists import Item
@@ -25,6 +25,7 @@ from iss.server.models import (
     ConfigView,
     IssueFull,
     IssueSummary,
+    LabelColorView,
     LogEntryView,
     ProjectView,
     RemoteView,
@@ -170,6 +171,13 @@ def todo_view(st: TodoStructure) -> TodoView:
 # --------------------------------------------------------------------------- config
 
 
+def _label_colors(root: Root, repo: Repo) -> dict[str, LabelColorView] | None:
+    colors = None if repo.local else root.state.label_colors.get(repo.key)
+    if colors is None:
+        return None
+    return {name: LabelColorView(color=c.color, text_color=c.text_color) for name, c in colors.items()}
+
+
 def config_view(root: Root) -> ConfigView:
     """The structured config; no token, token_env or token_cmd anywhere."""
     workspaces = []
@@ -187,6 +195,7 @@ def config_view(root: Root) -> ConfigView:
                     catchall=r.catchall,
                     watch=r.watch,
                     labels=root.state.labels.get(r.key),
+                    label_colors=_label_colors(root, r),
                 )
                 for r in ws.repos
                 if r.project == pname

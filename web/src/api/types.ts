@@ -13,6 +13,7 @@ export type ConfigView = S["ConfigView"];
 export type WorkspaceView = S["WorkspaceView"];
 export type ProjectConf = S["ProjectView"];
 export type RepoView = S["RepoView"];
+export type LabelColorView = S["LabelColorView"];
 export type ColumnView = S["ColumnView"];
 export type RemoteView = S["RemoteView"];
 export type StateView = S["StateView"];

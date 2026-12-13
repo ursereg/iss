@@ -135,6 +135,7 @@ def sync_repo(
 
     if gate.known is not None and not dry:
         root.state.labels[repo.key] = sorted(gate.known)  # after the loop: includes labels created here
+        root.state.label_colors[repo.key] = gate.colors
     if not dry and max_upd:
         st.last_sync = max_upd
     if not dry:

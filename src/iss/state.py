@@ -54,11 +54,19 @@ class InboxRemoteState(StateModel):
     groups: dict[str, list[str]] = Field(default_factory=dict, description="Watched group -> issue references.")
 
 
+class LabelColor(StateModel):
+    color: str = Field(description="GitLab's label colour, as GitLab gives it (usually #rrggbb).")
+    text_color: str | None = None
+
+
 class SyncState(StateModel):
     repos: dict[str, RepoState] = Field(default_factory=dict, description="Repo key -> its sync state.")
     rendered: dict[str, LineAttrs] = Field(default_factory=dict, description="Issue key -> line as last rendered.")
     labels: dict[str, list[str]] = Field(
         default_factory=dict, description="Repo key -> label names the project could use at the last sync."
+    )
+    label_colors: dict[str, dict[str, LabelColor]] = Field(
+        default_factory=dict, description="Repo key -> label name -> its colours at the last sync."
     )
     bubbles: list[str] = Field(default_factory=list, description="Issue keys whose TODO.md lines show 💬.")
     catchall: dict[str, list[str]] = Field(

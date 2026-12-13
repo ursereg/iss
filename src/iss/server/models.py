@@ -115,6 +115,11 @@ class ColumnView(BaseModel):
     mark: str
 
 
+class LabelColorView(BaseModel):
+    color: str
+    text_color: str | None
+
+
 class RepoView(BaseModel):
     name: str
     key: str
@@ -125,6 +130,8 @@ class RepoView(BaseModel):
     catchall: bool
     watch: bool
     labels: list[str] | None  # labels seen at the last sync; None if never synced
+    # label name -> colours at the last sync; None if never synced or local (default: optional to the frontend)
+    label_colors: dict[str, LabelColorView] | None = None
 
 
 class ProjectView(BaseModel):

@@ -5,6 +5,7 @@ from iss.errors import ApiError
 from iss.gitlab import GitLab
 from iss.issuefile import IssueRecord
 from iss.report import Report
+from iss.state import LabelColor
 
 
 class LabelGate:
@@ -14,10 +15,18 @@ class LabelGate:
     def __init__(self, gl: GitLab, repo: Repo, policy: LabelPolicy, rep: Report, dry: bool, push: bool = True):
         self.gl, self.repo, self.policy, self.rep, self.dry = gl, repo, policy, rep, dry
         self.known: set[str] | None = None
+        # colours of the listed labels that have one; labels created during the run get theirs next sync
+        self.colors: dict[str, LabelColor] = {}
         if gl.labels_unreadable:  # already reported for this remote
             return
         try:
-            self.known = {l["name"] for l in gl.labels(repo.path)}
+            listed = gl.labels(repo.path)
+            self.known = {l["name"] for l in listed}
+            self.colors = {
+                l["name"]: LabelColor(color=l["color"], text_color=l.get("text_color") or None)
+                for l in listed
+                if l.get("color")
+            }
         except ApiError as e:
             if push and e.status not in (401, 403, 404):
                 raise

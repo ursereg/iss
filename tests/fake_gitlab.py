@@ -19,6 +19,7 @@ class FakeGitLab:
         self.version_forbidden = False  # like a fine-grained token without Metadata
         self.boards = {}  # ("groups"|"projects", path) -> [board]
         self.labels: dict[tuple[str, str], set[str]] = {}  # ("groups"|"projects", path) -> names
+        self.label_colors: dict[tuple[str, str, str], dict] = {}  # (kind, path, name) -> {color, text_color}
         self.labels_forbidden = False  # 403 on listing labels (token without Label: Read)
         self.group_labels_forbidden = False  # 403 on creating group labels
         self.labels_broken = False  # 500 on listing labels
@@ -49,8 +50,25 @@ class FakeGitLab:
     def archive(self, path):
         self.project(path)["archived"] = True
 
-    def add_label(self, kind, path, name):
+    def add_label(self, kind, path, name, color=None, text_color=None):
         self.labels.setdefault((kind, path), set()).add(name)
+        if color is not None:
+            self.label_colors[(kind, path, name)] = {"color": color, "text_color": text_color}
+
+    def listed_label(self, kind, path, name, is_project_label):
+        """A label as the listing shows it: colours only for labels added with one; for a
+        project, its own label's colour wins over a group's (like `known`)."""
+        out = {"name": name, "is_project_label": is_project_label}
+        if kind == "projects":
+            parts = path.split("/")
+            owners = [("groups", "/".join(parts[:n])) for n in range(1, len(parts))] + [("projects", path)]
+            owners = [o for o in owners if name in self.labels.get(o, ())]
+            owner = owners[-1] if owners else None
+        else:
+            owner = (kind, path)
+        if owner and (c := self.label_colors.get((*owner, name))):
+            out.update(c)
+        return out
 
     def known(self, path):
         """Labels a project can use: its own (True) and its ancestor groups' (False)."""
@@ -197,7 +215,9 @@ class Handler(BaseHTTPRequestHandler):
                     else:
                         found = {n: False for n in gl.labels.get(("groups", path), ())}
                     return self.send(
-                        200, [{"name": n, "is_project_label": v} for n, v in sorted(found.items())], {"X-Next-Page": ""}
+                        200,
+                        [gl.listed_label(kind, path, n, v) for n, v in sorted(found.items())],
+                        {"X-Next-Page": ""},
                     )
                 if method == "POST" and kind == "groups":
                     if gl.group_labels_forbidden:

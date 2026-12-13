@@ -154,6 +154,22 @@ def test_config_view_has_no_tokens(seeded):
     assert err.error == "iss.yaml: bad" and err.workspaces == [] and err.remotes == []
 
 
+def test_config_view_label_colors(seeded):
+    state = seeded / ".sync" / "state.json"
+    data = json.loads(state.read_text())
+    data["label_colors"] = {
+        "work/example/api": {"backend": {"color": "#d9534f", "text_color": "#FFFFFF"}},
+        "work/mgmt/mgmt": {"x": {"color": "#000000"}},  # never written for a local repo; ignored if there
+    }
+    state.write_text(json.dumps(data))
+    repos = {r.key: r for ws in config_view(Root(seeded)).workspaces for p in ws.projects for r in p.repos}
+    api = repos["work/example/api"]
+    assert api.label_colors is not None
+    assert api.label_colors["backend"].color == "#d9534f" and api.label_colors["backend"].text_color == "#FFFFFF"
+    assert repos["work/mgmt/mgmt"].label_colors is None  # local
+    assert repos["work/second/vpn"].label_colors is None  # never synced
+
+
 def test_redact_tokens():
     text = (
         "remotes:\n"

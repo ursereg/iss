@@ -1194,6 +1194,31 @@
     "title": "IssueSummary",
     "type": "object"
    },
+   "LabelColorView": {
+    "properties": {
+     "color": {
+      "title": "Color",
+      "type": "string"
+     },
+     "text_color": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Text Color"
+     }
+    },
+    "required": [
+     "color",
+     "text_color"
+    ],
+    "title": "LabelColorView",
+    "type": "object"
+   },
    "LabelsView": {
     "properties": {
      "entry_id": {
@@ -1688,6 +1713,20 @@
      "key": {
       "title": "Key",
       "type": "string"
+     },
+     "label_colors": {
+      "anyOf": [
+       {
+        "additionalProperties": {
+         "$ref": "#/components/schemas/LabelColorView"
+        },
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Label Colors"
      },
      "labels": {
       "anyOf": [

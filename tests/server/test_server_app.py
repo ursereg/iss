@@ -277,3 +277,15 @@ def test_config_change_resets_only_the_changed_remotes(srv):
     cfg.write_text(cfg.read_text().replace("token_env: TOK, timeout: 3}\n  b:", "token_env: TOK, timeout: 5}\n  b:"))
     assert srv.ctx.rescan().config
     assert states() == {"a": "unknown", "b": "down", "hidden": "unknown", "me": "local"}
+
+
+def test_label_colour_change_is_a_config_change(srv):
+    state = srv.root / ".sync" / "state.json"
+    srv.ctx.rescan()
+    data = json.loads(state.read_text())
+    data["label_colors"] = {"work/example/api": {"backend": {"color": "#d9534f", "text_color": "#FFFFFF"}}}
+    state.write_text(json.dumps(data))
+    assert srv.ctx.rescan().config
+    cfg = srv.client.get("/api/config").json()
+    repos = {r["key"]: r for ws in cfg["workspaces"] for p in ws["projects"] for r in p["repos"]}
+    assert repos["work/example/api"]["label_colors"] == {"backend": {"color": "#d9534f", "text_color": "#FFFFFF"}}

@@ -1102,6 +1102,13 @@ export interface components {
             /** Workspace */
             workspace: string;
         };
+        /** LabelColorView */
+        LabelColorView: {
+            /** Color */
+            color: string;
+            /** Text Color */
+            text_color: string | null;
+        };
         /** LabelsView */
         LabelsView: {
             /** Entry Id */
@@ -1275,6 +1282,10 @@ export interface components {
             catchall: boolean;
             /** Key */
             key: string;
+            /** Label Colors */
+            label_colors?: {
+                [key: string]: components["schemas"]["LabelColorView"];
+            } | null;
             /** Labels */
             labels: string[] | null;
             /** Local */
