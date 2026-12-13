@@ -14,7 +14,7 @@ import { notify } from "../../data/notices";
 import { useConfig, useIssueMap, useTodo } from "../../data/queries";
 import { columnChoicesFor, tagsInSelection } from "../../lib/bulk";
 import { isTextTarget } from "../../lib/keys";
-import { openView, type Tab } from "../../lib/layout";
+import { openAside, openView, type Tab } from "../../lib/layout";
 import type { MenuContext, MenuTarget, RowFacts } from "../../lib/rowMenu";
 import { all, range, toggle } from "../../lib/selection";
 import { headings } from "../../lib/todo";
@@ -137,6 +137,7 @@ export function BoardMode(props: { tab: Tab; focused: boolean; issues: IssueSumm
   };
 
   const openIssue = (s: IssueSummary) => layoutStore.update((l) => openView(l, { kind: "issue", address: s.address }));
+  const openIssueAside = (s: IssueSummary) => layoutStore.update((l) => openAside(l, { kind: "issue", address: s.address }));
   const allSelected = () => order().length > 0 && order().every((a) => selected(tabId()).has(a));
   let handingOver = false;
   const menuAt = (address: string, x: number, y: number) => openRowMenu({ tabId: tabId(), rowId: address, x, y });
@@ -176,6 +177,7 @@ export function BoardMode(props: { tab: Tab; focused: boolean; issues: IssueSumm
           setAnchor(tabId(), s.address);
         }),
         open: withCurrent(openIssue),
+        openAside: withCurrent(openIssueAside),
         // A row menu's pick (`arg`) goes straight to that column or heading.
         move: withCurrent((s, col) => {
           const c = cfg();

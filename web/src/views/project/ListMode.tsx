@@ -18,7 +18,7 @@ import { editIssue } from "../../data/mutations";
 import { notify } from "../../data/notices";
 import { useConfig, useTodo } from "../../data/queries";
 import { columnChoicesFor, tagsInSelection } from "../../lib/bulk";
-import { openView, setSort, type Tab } from "../../lib/layout";
+import { openAside, openView, setSort, type Tab } from "../../lib/layout";
 import type { MenuContext, MenuTarget, RowFacts } from "../../lib/rowMenu";
 import { all, range, toggle } from "../../lib/selection";
 import { headings } from "../../lib/todo";
@@ -39,6 +39,7 @@ import { PriorityCell } from "../../ui/quick/PriorityCell";
 import { TagsCell } from "../../ui/quick/TagsCell";
 import { RefLink } from "../../ui/RefLink";
 import { RowMore } from "../../ui/RowMore";
+import { dblClickOpens, keepsContextMenu } from "../../ui/rowMouse";
 import "./list.css";
 
 type Editing = { address: string; field: QuickField | "column" | "heading" };
@@ -249,6 +250,7 @@ export function ListMode(props: {
   };
 
   const openIssue = (s: IssueSummary) => layoutStore.update((l) => openView(l, { kind: "issue", address: s.address }));
+  const openIssueAside = (s: IssueSummary) => layoutStore.update((l) => openAside(l, { kind: "issue", address: s.address }));
 
   const issueMap = createMemo(() => new Map(props.issues.map((s) => [s.address, s])));
 
@@ -311,6 +313,7 @@ export function ListMode(props: {
         up: () => step(-1),
         select: withCurrent(toggleOne),
         open: withCurrent(openIssue),
+        openAside: withCurrent(openIssueAside),
         move: (arg) => (arg !== undefined ? withCurrent((s) => moveToColumn(s, arg))() : field("column")()),
         todo: (arg) =>
           withCurrent((s) => {
@@ -471,13 +474,9 @@ function ListRow(props: {
   const apply = (f: QuickField, v: string | number) => void applyIssueField(qc, props.s, f, v, props.config);
   const opened = (f: Editing["field"]) => props.edit === f;
   const end = () => props.onEditEnd();
-  // A field, button or picker of the row keeps its own double-click and context menu (the title's
-  // field, opened by the double-click's second click, is not one of them: Call 1).
-  const inControl = (e: MouseEvent) => {
-    const t = e.target instanceof Element ? e.target : null;
-    const c = t?.closest("input, textarea, select, button, a, [role=listbox], [role=dialog], [role=menu]");
-    return !!c && !c.classList.contains("issue-title");
-  };
+  // A field, button or picker of the row keeps its own double-click and context menu (ui/rowMouse.ts);
+  // the title's field a click of the double-click opened is not one of them (Call 1).
+  let titleClickAt = Number.NEGATIVE_INFINITY;
 
   return (
     <div
@@ -487,12 +486,12 @@ function ListRow(props: {
       data-address={props.s.address}
       onClick={(e) => props.onClick(e)}
       onContextMenu={(e) => {
-        if (inControl(e)) return;
+        if (keepsContextMenu(e.target)) return;
         e.preventDefault();
         props.onMenu(e.clientX, e.clientY);
       }}
       onDblClick={(e) => {
-        if (inControl(e)) return;
+        if (!dblClickOpens(e, titleClickAt)) return;
         // Call 1: the double-click wins; an edit its second click started ends unwritten.
         e.preventDefault();
         setTitleEdit(false);
@@ -512,7 +511,10 @@ function ListRow(props: {
           class="issue-title"
           textClass={props.s.closed ? "struck" : ""}
           onStart={(e) => {
-            if (props.cursor && !e.shiftKey && !e.ctrlKey && !e.metaKey) setTitleEdit(true);
+            if (props.cursor && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
+              titleClickAt = e.timeStamp;
+              setTitleEdit(true);
+            }
           }}
           onCommit={(v) => {
             setTitleEdit(false);
@@ -524,6 +526,8 @@ function ListRow(props: {
             end();
           }}
         />
+        {/* Inside the title's cell, after the title: no column (the last one included) is covered. */}
+        <RowMore onOpen={(x, y) => props.onMenu(x, y)} />
         <Show when={props.s.bubble}>
           <span class="bubble" title="new comment">
             ◆
@@ -584,7 +588,6 @@ function ListRow(props: {
         {props.s.todo_heading ?? ""}
         <HeadingPicker headings={props.headings} open={opened("heading")} onPick={props.onHeading} onClose={end} />
       </span>
-      <RowMore onOpen={(x, y) => props.onMenu(x, y)} />
     </div>
   );
 }

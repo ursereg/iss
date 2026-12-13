@@ -6,7 +6,6 @@ import { useQueryClient } from "@tanstack/solid-query";
 import { Show, createMemo, createSignal } from "solid-js";
 import type { ConfigView, IssueSummary } from "../api/types";
 import { applyIssueField, type QuickField } from "../data/actions";
-import { isTextTarget } from "../lib/keys";
 import { remoteColorVar, workspaceMarks } from "../lib/views";
 import { DueCell } from "./quick/DueCell";
 import { EstCell } from "./quick/EstCell";
@@ -16,6 +15,7 @@ import { PriorityCell } from "./quick/PriorityCell";
 import { TagsCell } from "./quick/TagsCell";
 import { RefLink } from "./RefLink";
 import { RowMore } from "./RowMore";
+import { dblClickOpens, keepsContextMenu } from "./rowMouse";
 
 export function IssueRow(props: {
   s: IssueSummary;
@@ -34,6 +34,8 @@ export function IssueRow(props: {
 }) {
   const qc = useQueryClient();
   const [titleEdit, setTitleEdit] = createSignal(false);
+  // When a click last started the title edit (Call 1: a double-click's own click).
+  let titleClickAt = Number.NEGATIVE_INFINITY;
 
   const marks = createMemo(() => workspaceMarks(props.config, props.s.workspace));
   const apply = (field: QuickField, value: string | number) =>
@@ -48,14 +50,15 @@ export function IssueRow(props: {
       data-address={props.s.address}
       onClick={(e) => props.onClick(e)}
       onContextMenu={(e) => {
-        // A text field keeps the browser's menu (copy, paste).
-        if (!props.onMenu || isTextTarget(e.target as Element)) return;
+        // A text field or open picker keeps the browser's menu (copy, paste).
+        if (!props.onMenu || keepsContextMenu(e.target)) return;
         e.preventDefault();
         props.onMenu(e.clientX, e.clientY);
       }}
       onDblClick={(e) => {
-        if (!props.onOpen || (e.target as Element).closest?.("a.ref, .row-more")) return;
-        // Call 1: the edit the second click started is dropped (an unchanged field writes nothing).
+        // Inside a field the double-click is the field's (select a word), except Call 1.
+        if (!props.onOpen || !dblClickOpens(e, titleClickAt)) return;
+        // Call 1: the edit a click of the double-click started is dropped (an unchanged field writes nothing).
         setTitleEdit(false);
         end();
         props.onOpen();
@@ -71,7 +74,10 @@ export function IssueRow(props: {
         textClass={props.s.closed ? "struck" : ""}
         // A click on the title of the row under the cursor edits it; the first click only moves the cursor.
         onStart={(e) => {
-          if (props.cursor && !e.shiftKey && !e.ctrlKey && !e.metaKey) setTitleEdit(true);
+          if (props.cursor && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
+            titleClickAt = e.timeStamp;
+            setTitleEdit(true);
+          }
         }}
         onCommit={(v) => {
           setTitleEdit(false);
@@ -83,6 +89,8 @@ export function IssueRow(props: {
           end();
         }}
       />
+      {/* After the title, taking its room only: the fields and flags after it never move or hide. */}
+      <Show when={props.onMenu}>{(menu) => <RowMore onOpen={(x, y) => menu()(x, y)} />}</Show>
       <TagsCell tags={props.s.tags} repo={props.s.repo} open={opened("tags")} onClose={end} onCommit={(v) => apply("tags", v)} />
       <Show when={props.showColumn}>
         <span class="dim">{props.s.column}</span>
@@ -108,7 +116,6 @@ export function IssueRow(props: {
           !
         </span>
       </Show>
-      <Show when={props.onMenu}>{(menu) => <RowMore onOpen={(x, y) => menu()(x, y)} />}</Show>
     </div>
   );
 }

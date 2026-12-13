@@ -35,7 +35,7 @@ test("card menu has the spec's items with keys", async ({ page }) => {
     );
   expect(rows.slice(0, 11)).toEqual([
     "Open|Enter",
-    "Open beside|Ctrl+\\",
+    "Open beside|Ctrl+Enter",
     "To TODO…|t/T",
     "Move to column|m",
     "Priority|0–3",

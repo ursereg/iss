@@ -97,12 +97,11 @@ test("dock tabs name their keys", async ({ page }) => {
   );
 });
 
-test("top bar fits one line at 1280 px", async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 800 });
-  await start(page);
+async function fitsOneLine(page: Page): Promise<void> {
   const pull = (await button(page, "Pull").boundingBox())!;
+  // Buttons and the indicators (edits to push, list edits waiting) when they show.
   const boxes = await bar(page)
-    .locator("button")
+    .locator("button, .to-push, .list-edits")
     .evaluateAll((els) => els.map((e) => e.getBoundingClientRect()).map((r) => ({ x: r.x, y: r.y, w: r.width, h: r.height })));
   expect(boxes.length).toBeGreaterThan(6);
   for (const b of boxes) {
@@ -113,4 +112,35 @@ test("top bar fits one line at 1280 px", async ({ page }) => {
   }
   const fits = await bar(page).evaluate((el) => el.scrollWidth <= el.clientWidth);
   expect(fits).toBe(true);
+}
+
+test("top bar fits one line at 1280 px", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await start(page);
+  await fitsOneLine(page);
+});
+
+test("top bar fits one line at 1280 px with edits to push and list edits waiting", async ({ page }) => {
+  // The fixture is local-only (nothing to push) and its lists are clean: mock both indicators.
+  await page.route(
+    (url) => url.pathname === "/api/issues",
+    async (route) => {
+      const res = await route.fetch();
+      const body = await res.json();
+      for (const s of body.issues.slice(0, 12)) Object.assign(s, { local: false, unpushed: ["title"] });
+      await route.fulfill({ response: res, json: body });
+    },
+  );
+  await page.route(
+    (url) => url.pathname === "/api/state",
+    async (route) => {
+      const res = await route.fetch();
+      await route.fulfill({ response: res, json: { ...(await res.json()), pending: 12 } });
+    },
+  );
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await start(page);
+  await expect(bar(page).locator(".to-push")).toHaveText("12 to push");
+  await expect(bar(page).locator(".list-edits")).toContainText("12 list edits waiting");
+  await fitsOneLine(page);
 });

@@ -37,29 +37,31 @@
   color: var(--warn);
 }
 
-/* Rows that host the button. Zero specificity: List rows keep their own absolute position
-   (already a containing block) and transform. */
-:where(.row:has(> .row-more)) {
-  position: relative;
-}
-
+/* In the row's flow, right after the title, and only on the cursor row and the hovered row: it
+   takes its room from the title (which truncates) and from nothing else, so no field, flag or
+   column is covered or moved, and rows keep their height. No box of its own: it is a glyph on the
+   row's background. */
 .row-more {
-  position: absolute;
-  top: 0;
-  right: 0;
   display: none;
+  flex: none;
   height: var(--row);
-  padding: 0 6px;
+  padding: 0 4px;
   border: 0;
-  background: var(--panel);
+  background: transparent;
   color: var(--dim);
   cursor: pointer;
   line-height: 1;
 }
 
-.row.cursor > .row-more,
-.row:hover > .row-more {
+.row.cursor .row-more,
+.row:hover .row-more {
   display: block;
+}
+
+/* A narrow card's title gives the button its room (button and gap) out of its minimum share,
+   so the flags at the card's end are not pushed out of it. */
+.issue-row:is(.cursor, :hover):has(> .row-more) > .issue-title {
+  min-width: max(0px, calc(min(12ch, 100%) - 28px));
 }
 
 .row-more:hover {

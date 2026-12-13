@@ -36,7 +36,7 @@ describe("rowMenuItems", () => {
     const items = rowMenuItems(boardIssue, row, ctx);
     expect(items.map((i) => [i.id, i.keys])).toEqual([
       ["open", "Enter"],
-      ["openBeside", "Ctrl+\\"],
+      ["openBeside", "Ctrl+Enter"],
       ["todoPick", "t/T"],
       ["move", "m"],
       ["priority", "0–3"],

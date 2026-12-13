@@ -41,7 +41,7 @@ describe("action table", () => {
   test("bindings equal the key map before the table", () => {
     expect(bindings()).toEqual({
       plain: { ...PLAIN_BEFORE, "?": "keysHelp", ContextMenu: "rowMenu" },
-      ctrl: CTRL_BEFORE,
+      ctrl: { ...CTRL_BEFORE, Enter: "openAside" },
       alt: ALT_BEFORE,
       shiftNamed: { F10: "rowMenu" },
     });
@@ -79,6 +79,15 @@ describe("action table", () => {
     expect(keysOf("prio2")).toBe("0–3");
     expect(keysOf("splitAside")).toBe("Ctrl+\\");
     expect(() => keysOf("nope")).toThrow();
+  });
+
+  test("open beside is Ctrl+Enter on the row views, in hints and the overlay", () => {
+    expect(keysOf("openAside")).toBe("Ctrl+Enter");
+    for (const v of ["todo", "board", "list"] as const) {
+      expect(hintsFor(v).map(([key]) => key)).toContain("Ctrl+Enter");
+      const items = overlayGroups(v).flatMap((g) => g.items);
+      expect(items).toContainEqual({ keys: "Ctrl+Enter", label: "Open beside" });
+    }
   });
 
   test("board hints have X and Esc", () => {

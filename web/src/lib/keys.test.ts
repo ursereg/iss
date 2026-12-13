@@ -34,6 +34,7 @@ describe("resolveKey", () => {
       [k("i"), "toIssue"],
       [k("ArrowUp", { alt: true }), "lineUp"], [k("ArrowDown", { alt: true }), "lineDown"],
       [k("Escape"), "escape"],
+      [k("Enter", { ctrl: true }), "openAside"],
     ];
     for (const [input, cmd] of table) expect([input, resolveKey(input)]).toEqual([input, cmd]);
   });
@@ -54,6 +55,10 @@ describe("resolveKey", () => {
     expect(resolveKey(k("\\", { ctrl: true, inText: true }))).toBe("splitAside");
     expect(resolveKey(k("ArrowDown", { alt: true, inText: true }))).toBe("lineDown");
     expect(resolveKey(k("2", { alt: true, inText: true }))).toBe("focus2");
+  });
+
+  test("ctrl+enter in a text field is the field's own (comment box, new issue)", () => {
+    expect(resolveKey(k("Enter", { ctrl: true, inText: true }))).toBeNull();
   });
 
   test("ctrl+z in a text field is the field's own undo", () => {

@@ -22,8 +22,9 @@ export interface KeyInput {
 // Delete) need Shift up, except the few bound with Shift (Shift+F10).
 const { plain: PLAIN, ctrl: CTRL, alt: ALT, shiftNamed: SHIFT_NAMED } = bindings();
 
-// Commands a text field keeps for itself: Ctrl+Z there is the field's own undo.
-const TEXT_NATIVE: ReadonlySet<Command> = new Set<Command>(["undo"]);
+// Commands a text field keeps for itself: Ctrl+Z there is the field's own undo, Ctrl+Enter its
+// own submit (comment box, new issue dialog).
+const TEXT_NATIVE: ReadonlySet<Command> = new Set<Command>(["undo", "openAside"]);
 
 export function resolveKey(e: KeyInput): Command | null {
   if (e.composing || e.key === "Process" || e.key === "Dead") return null;

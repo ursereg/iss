@@ -121,7 +121,7 @@ function rowItems(f: RowFacts, ctx: MenuContext): MenuItem[] {
   const open: MenuItem[] = [];
   if (f.address !== null) {
     open.push(item("open", "open"));
-    open.push({ id: "openBeside", label: labelOf("splitAside"), keys: keysOf("splitAside"), local: "openBeside" });
+    open.push({ id: "openBeside", label: labelOf("openAside"), keys: keysOf("openAside"), local: "openBeside" });
   }
 
   const todo: MenuItem[] = [];

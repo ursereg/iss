@@ -4,7 +4,7 @@
 
 export type Command =
   | "down" | "up" | "select" | "open" | "todo" | "todoPick" | "move" | "editTitle" | "close"
-  | "new" | "filter" | "goto" | "splitAside" | "focus1" | "focus2" | "focus3" | "toggleDock"
+  | "new" | "filter" | "goto" | "splitAside" | "openAside" | "focus1" | "focus2" | "focus3" | "toggleDock"
   | "undo" | "prio0" | "prio1" | "prio2" | "prio3" | "due" | "estimate" | "tags" | "toHeading"
   | "addTask" | "addHeading" | "remove" | "toIssue" | "lineUp" | "lineDown" | "escape"
   | "selectAll" | "search" | "dockPreview" | "dockLog" | "dockSync" | "dockConflicts" | "dockLabels"
@@ -82,6 +82,12 @@ export const ACTIONS: readonly ActionDef[] = [
     group: "move", views: ROWS,
   },
   {
+    // The cursor row's issue beside the current group (layout openAside), as the row menu's item.
+    // A text field keeps Ctrl+Enter for itself (lib/keys.ts TEXT_NATIVE: comment box, new issue).
+    id: "openAside", commands: ["openAside"], bind: { openAside: [{ key: "Enter", mod: "ctrl" }] },
+    keys: "Ctrl+Enter", label: "Open beside", hint: "beside", group: "move", views: ROWS,
+  },
+  {
     id: "toTodo", commands: ["todo", "todoPick"], bind: { todo: k("t"), todoPick: k("T") },
     keys: "t/T", cmdKeys: { todo: "t", todoPick: "T" }, label: "To TODO…", hint: "to TODO",
     group: "todo", views: ISSUE_ONLY_ROWS,
@@ -135,7 +141,7 @@ export const ACTIONS: readonly ActionDef[] = [
   },
   {
     id: "splitAside", commands: ["splitAside"], bind: { splitAside: [{ key: "\\", mod: "ctrl" }] }, keys: "Ctrl+\\",
-    label: "Open beside", hint: "split aside", group: "global", views: ["issue"],
+    label: "Split the tab aside", hint: "split aside", group: "global", views: ["issue"],
   },
   {
     id: "rowMenu", commands: ["rowMenu"], bind: { rowMenu: [{ key: "ContextMenu" }, { key: "F10", mod: "shift" }] },

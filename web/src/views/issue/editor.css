@@ -122,6 +122,13 @@ input.ed-est {
   caret-color: var(--text);
 }
 
+/* The input's text is transparent (the mirror shows it); selected text is painted, on the
+   selection colour, so a selection reads as one. */
+.tag-input .tag-field::selection {
+  color: var(--text);
+  background: var(--sel);
+}
+
 .tag-input .tag-field::placeholder {
   color: var(--dim);
 }

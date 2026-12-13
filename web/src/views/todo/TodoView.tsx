@@ -30,7 +30,7 @@ import { tip } from "../../lib/actions";
 import { columnChoicesFor, tagsInSelection } from "../../lib/bulk";
 import { matches, parseFilter, subjectOfTodoLine } from "../../lib/filter";
 import type { Command } from "../../lib/keys";
-import { openView, type Tab } from "../../lib/layout";
+import { openAside, openView, type Tab } from "../../lib/layout";
 import type { MenuChoice, MenuContext, MenuTarget, RowFacts } from "../../lib/rowMenu";
 import { range, toggle } from "../../lib/selection";
 import {
@@ -496,6 +496,12 @@ export function TodoView(props: { tab: Tab; focused: boolean }) {
       if (l.kind === "issue" && l.address) {
         const address = l.address;
         layoutStore.update((x) => openView(x, { kind: "issue", address }));
+      }
+    }),
+    openAside: onCursor((_, l) => {
+      if (l.kind === "issue" && l.address) {
+        const address = l.address;
+        layoutStore.update((x) => openAside(x, { kind: "issue", address }));
       }
     }),
     todo: () => notify("already on the TODO"),

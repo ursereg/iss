@@ -18,6 +18,7 @@ import { PriorityCell } from "../../ui/quick/PriorityCell";
 import { TagsCell } from "../../ui/quick/TagsCell";
 import { RefLink } from "../../ui/RefLink";
 import { RowMore } from "../../ui/RowMore";
+import { dblClickOpens, keepsContextMenu } from "../../ui/rowMouse";
 import "./todo.css";
 
 export type DropWhere = "top" | "bottom" | "into";
@@ -98,8 +99,13 @@ export function TodoRow(props: {
   const end = () => props.onEditEnd();
   const draftFor = (f: QuickField) => (opened(f) ? props.draft : undefined);
   // A click on the text of the row under the cursor edits it; the first click only moves the cursor.
+  // When a click last started the title edit (Call 1: a double-click's own click).
+  let titleClickAt = Number.NEGATIVE_INFINITY;
   const startTitle = (e: MouseEvent) => {
-    if (props.cursor && !e.shiftKey && !e.ctrlKey && !e.metaKey) props.onEditStart("title");
+    if (props.cursor && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
+      titleClickAt = e.timeStamp;
+      props.onEditStart("title");
+    }
   };
 
   const marks = createMemo(() => {
@@ -136,11 +142,14 @@ export function TodoRow(props: {
       title={props.pending ? "edited on the list; Apply list edits to write it" : undefined}
       onClick={(e) => props.onClick(e)}
       onContextMenu={(e) => {
+        // A text field or open picker keeps the browser's menu (copy, paste).
+        if (keepsContextMenu(e.target)) return;
         e.preventDefault();
         props.onMenu(e.clientX, e.clientY);
       }}
       onDblClick={(e) => {
-        if ((e.target as Element).closest?.(".row-more")) return;
+        // Inside a field the double-click is the field's (select a word), except Call 1.
+        if (!dblClickOpens(e, titleClickAt)) return;
         props.onOpen();
       }}
     >
@@ -162,6 +171,7 @@ export function TodoRow(props: {
               onCancel={end}
             />
             <span class="dim count">{props.count ?? 0}</span>
+            <RowMore onOpen={(x, y) => props.onMenu(x, y)} />
             {props.children}
           </>
         }
@@ -209,6 +219,8 @@ export function TodoRow(props: {
           }}
           onCancel={end}
         />
+        {/* After the title, taking its room only: the slots after it stay lined up and uncovered. */}
+        <RowMore onOpen={(x, y) => props.onMenu(x, y)} />
         <Show when={props.summary?.bubble}>
           <span class="bubble" title="new comment">
             ◆
@@ -260,7 +272,6 @@ export function TodoRow(props: {
         </span>
         {props.children}
       </Show>
-      <RowMore onOpen={(x, y) => props.onMenu(x, y)} />
     </div>
   );
 }
