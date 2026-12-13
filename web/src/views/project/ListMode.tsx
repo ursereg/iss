@@ -13,28 +13,34 @@ import {
 import { createVirtualizer } from "@tanstack/solid-virtual";
 import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount } from "solid-js";
 import type { ColumnView, ConfigView, IssueSummary } from "../../api/types";
-import { applyIssueCloseToggle, applyIssueField, sendToTodo, todoHeadingFor, type QuickField } from "../../data/actions";
+import { applyIssueCloseToggle, applyIssueField, moveTo, sendToTodo, todoHeadingFor, type QuickField } from "../../data/actions";
+import { panelHeight } from "../../data/checklist";
 import { editIssue } from "../../data/mutations";
 import { notify } from "../../data/notices";
 import { useConfig, useTodo } from "../../data/queries";
 import { columnChoicesFor, tagsInSelection } from "../../lib/bulk";
+import { checklistFraction } from "../../lib/checklist";
 import { openAside, openView, setSort, type Tab } from "../../lib/layout";
 import type { MenuContext, MenuTarget, RowFacts } from "../../lib/rowMenu";
 import { all, range, toggle } from "../../lib/selection";
+import { canMove } from "../../lib/moveTarget";
 import { headings } from "../../lib/todo";
 import { remoteColorVar } from "../../lib/views";
 import { registerCommands, runCommandIn } from "../../state/commands";
 import { layoutStore } from "../../state/layoutStore";
+import { setShowChecklistColumn, showChecklistColumn } from "../../state/listColumns";
 import { openRowMenu, registerRowMenu } from "../../state/rowMenu";
 import { anchor, cursor, selected, setAnchor, setCursor, setSelected } from "../../state/selectionStore";
 import { settings } from "../../state/settingsStore";
 import { BulkBar } from "../../ui/BulkBar";
+import { ChecklistPanel, ChecklistProgress } from "../../ui/Checklist";
 import { ColumnPicker } from "../../ui/quick/ColumnPicker";
 import { DueCell } from "../../ui/quick/DueCell";
 import { EstCell } from "../../ui/quick/EstCell";
 import { HeadingPicker } from "../../ui/quick/HeadingPicker";
 import { InlineEdit } from "../../ui/quick/InlineEdit";
 import { MarkCell } from "../../ui/quick/MarkCell";
+import { MoveRepoPicker } from "../../ui/quick/MoveRepoPicker";
 import { PriorityCell } from "../../ui/quick/PriorityCell";
 import { TagsCell } from "../../ui/quick/TagsCell";
 import { RefLink } from "../../ui/RefLink";
@@ -42,7 +48,7 @@ import { RowMore } from "../../ui/RowMore";
 import { dblClickOpens, keepsContextMenu } from "../../ui/rowMouse";
 import "./list.css";
 
-type Editing = { address: string; field: QuickField | "column" | "heading" };
+type Editing = { address: string; field: QuickField | "column" | "heading" | "moveRepo" };
 
 const OVERSCAN = 10;
 
@@ -75,9 +81,11 @@ interface Col {
 }
 
 // Header labels; widths are the grid template in list.css (same order, after the checkbox).
+const CHECKLIST_COL: Col = { id: "checklist", label: "☑", title: "Checklist done/total" };
 const COLS: Col[] = [
   { id: "ref", label: "ref", title: "Repo and number" },
   { id: "title", label: "title", title: "Title" },
+  CHECKLIST_COL,
   { id: "tags", label: "tags", title: "Tags" },
   { id: "column", label: "column", title: "Board column (board order)" },
   { id: "priority", label: "pri", title: "Priority" },
@@ -103,6 +111,7 @@ export function ListMode(props: {
   const columnDefs: ColumnDef<IssueSummary, unknown>[] = [
     { id: "ref", accessorFn: (s) => `${s.key}#${String(s.iid ?? 0).padStart(9, "0")}`, sortingFn: "alphanumeric" },
     { id: "title", accessorFn: (s) => s.title.toLowerCase(), sortingFn: "text" },
+    { id: "checklist", accessorFn: (s) => checklistFraction(s.checklist), sortingFn: "basic", sortUndefined: "last" },
     { id: "tags", accessorFn: (s) => orNone(s.tags.length ? s.tags.join(" ") : null), sortUndefined: "last" },
     { id: "column", accessorFn: (s) => columnIndex(s, cfg()), sortingFn: "basic" },
     { id: "priority", accessorFn: (s) => s.priority, sortingFn: "basic" },
@@ -112,12 +121,16 @@ export function ListMode(props: {
     { id: "todo", accessorFn: (s) => orNone(s.todo_heading ?? (s.on_todo ? "" : null)), sortingFn: "basic", sortUndefined: "last" },
   ];
 
+  // The checklist column is in the header (and sorts) only while shown (Decision 12).
+  const cols = createMemo(() => (showChecklistColumn() ? COLS : COLS.filter((c) => c !== CHECKLIST_COL)));
+
   const sorting = createMemo<SortingState>(() => {
     const s = props.tab.sort;
-    return s && COLS.some((c) => c.id === s.id) ? [{ id: s.id, desc: s.desc }] : [];
+    return s && cols().some((c) => c.id === s.id) ? [{ id: s.id, desc: s.desc }] : [];
   });
 
   const data = createMemo(() => defaultOrder(props.issues, cfg()));
+  const issueMap = createMemo(() => new Map(props.issues.map((s) => [s.address, s])));
 
   const table = createSolidTable<IssueSummary>({
     get data() {
@@ -165,6 +178,18 @@ export function ListMode(props: {
   const [scrollEl, setScrollEl] = createSignal<HTMLDivElement | null>(null);
   onMount(() => setScrollEl(scrollRef ?? null));
   const rowPx = () => settings().density;
+
+  // The unfolded checklist (Decision 4: one address per view tab). Its panel sits in the virtual
+  // item below the row, so the item is that much taller and the following rows move down
+  // (Decision 6). The estimate is items × row; the panel's measured height replaces it once
+  // rendered (the "changed elsewhere" note adds a line).
+  const [unfolded, setUnfolded] = createSignal<string | null>(null);
+  const [panelPx, setPanelPx] = createSignal<number | null>(null);
+  const unfoldedCount = () => {
+    const a = unfolded();
+    return (a !== null && issueMap().get(a)?.checklist?.[1]) || 0;
+  };
+  const extraPx = () => (unfolded() === null ? 0 : (panelPx() ?? panelHeight(unfoldedCount(), rowPx())));
   const virtualizer = createVirtualizer<HTMLDivElement, HTMLDivElement>({
     get count() {
       return rows().length;
@@ -175,7 +200,10 @@ export function ListMode(props: {
     },
     get estimateSize() {
       const px = rowPx();
-      return () => px;
+      const u = unfolded();
+      const extra = extraPx();
+      const list = order();
+      return (i: number) => px + (u !== null && list[i] === u ? extra : 0);
     },
     // The sticky header sits above the rows inside the scroll box.
     get scrollMargin() {
@@ -187,7 +215,26 @@ export function ListMode(props: {
     overscan: OVERSCAN,
     getItemKey: (i) => order()[i] ?? i,
   });
-  createEffect(on(rowPx, () => virtualizer.measure(), { defer: true }));
+  createEffect(on([rowPx, unfolded, extraPx], () => virtualizer.measure(), { defer: true }));
+  // A row that leaves the list (filter, move, delete) folds.
+  createEffect(
+    on(indexOf, (idx) => {
+      const u = unfolded();
+      if (u !== null && !idx.has(u)) setUnfolded(null);
+    }),
+  );
+  createEffect(on(unfolded, () => setPanelPx(null), { defer: true }));
+  const toggleUnfold = (s: IssueSummary) => {
+    if (unfolded() === s.address) return setUnfolded(null);
+    if (!s.checklist) return notify("no checklist on this row");
+    setUnfolded(s.address);
+  };
+  // The panel's real height (loading line, note), watched while it is shown.
+  const measurePanel = (el: HTMLElement) => {
+    const ro = new ResizeObserver(() => setPanelPx(el.offsetHeight || null));
+    ro.observe(el);
+    onCleanup(() => ro.disconnect());
+  };
 
   const current = (): IssueSummary | null => {
     const c = cursor(tabId());
@@ -252,13 +299,20 @@ export function ListMode(props: {
   const openIssue = (s: IssueSummary) => layoutStore.update((l) => openView(l, { kind: "issue", address: s.address }));
   const openIssueAside = (s: IssueSummary) => layoutStore.update((l) => openAside(l, { kind: "issue", address: s.address }));
 
-  const issueMap = createMemo(() => new Map(props.issues.map((s) => [s.address, s])));
-
   // The row menu (usability spec "Row menu"): what a row is, and what its submenus offer.
   const facts = (rowId: string): RowFacts | null => {
     const s = issueMap().get(rowId);
     if (!s || !indexOf().has(rowId)) return null;
-    return { view: "list", kind: "issue", address: s.address, closed: s.closed, deletable: s.local || s.new_issue };
+    const c = cfg();
+    return {
+      view: "list",
+      kind: "issue",
+      address: s.address,
+      closed: s.closed,
+      deletable: s.local || s.new_issue,
+      checklist: !!s.checklist,
+      movable: c ? canMove(c, s) : false,
+    };
   };
   const menuContext = (rowId: string, t: MenuTarget): MenuContext => {
     const c = cfg();
@@ -288,6 +342,19 @@ export function ListMode(props: {
       if (r) openMenuAt(s, r.left, r.bottom);
     };
     requestAnimationFrame(place);
+  };
+
+  // Move to repo…: the picker opens in the cursor row, scrolled into view first.
+  const askMoveRepo = (s: IssueSummary) => {
+    const c = cfg();
+    if (!c || !canMove(c, s)) return notify("only a local issue moves, and only to another local repo");
+    const i = indexOf().get(s.address);
+    if (i !== undefined) virtualizer.scrollToIndex(i, { align: "auto" });
+    setEditing({ address: s.address, field: "moveRepo" });
+  };
+  const moveRepo = (s: IssueSummary, key: string) => {
+    endEdit();
+    void moveTo(qc, s, key);
   };
 
   // Delete… on a row outside a selection: that row becomes the selection, so the bulk bar asks
@@ -322,6 +389,8 @@ export function ListMode(props: {
           })(),
         todoPick: (arg) => withCurrent((s) => (arg !== undefined ? void send(s, arg) : askHeading(s)))(),
         rowMenu: withCurrent(menuOnCursor),
+        checklist: withCurrent(toggleUnfold),
+        moveRepo: withCurrent(askMoveRepo),
         delete: withCurrent(deleteOne),
         editTitle: field("title"),
         close: withCurrent((s) => void applyIssueCloseToggle(qc, s)),
@@ -335,7 +404,8 @@ export function ListMode(props: {
         // X: select all shown, or clear when all are (2.7 "select all filtered").
         selectAll: () => setSelected(tabId(), allSelected() ? new Set() : all(order())),
         escape: () => {
-          if (selCount() > 0) setSelected(tabId(), new Set());
+          if (unfolded() !== null) setUnfolded(null);
+          else if (selCount() > 0) setSelected(tabId(), new Set());
           else {
             const el = document.activeElement;
             if (el instanceof HTMLElement && el !== document.body) el.blur();
@@ -377,7 +447,7 @@ export function ListMode(props: {
     <div class="list-mode" data-list-tab={tabId()}>
       <BulkBar tabId={tabId()} context="list" ids={selected(tabId())} onClear={() => setSelected(tabId(), new Set())} />
       <div class="list-scroll" ref={scrollRef}>
-        <div class="list-head list-grid" role="row">
+        <div class="list-head list-grid" classList={{ "with-checklist": showChecklistColumn() }} role="row">
           <span class="list-check">
             <input
               type="checkbox"
@@ -387,7 +457,7 @@ export function ListMode(props: {
               onClick={() => setSelected(tabId(), allSelected() ? new Set() : all(order()))}
             />
           </span>
-          <For each={COLS}>
+          <For each={cols()}>
             {(c) => (
               <span
                 class="list-th"
@@ -402,6 +472,16 @@ export function ListMode(props: {
               </span>
             )}
           </For>
+          <button
+            type="button"
+            class="list-col-toggle"
+            classList={{ on: showChecklistColumn() }}
+            aria-pressed={showChecklistColumn()}
+            title={showChecklistColumn() ? "Hide checklist column" : "Show checklist column"}
+            onClick={() => setShowChecklistColumn(!showChecklistColumn())}
+          >
+            ☑
+          </button>
         </div>
         <div class="list-body" style={{ height: `${virtualizer.getTotalSize()}px` }}>
           <For each={virtualizer.getVirtualItems()}>
@@ -410,26 +490,41 @@ export function ListMode(props: {
                 {(s) => (
                   <Show when={cfg()}>
                     {(conf) => (
-                      <ListRow
-                        s={s()}
-                        config={conf()}
-                        top={item.start - virtualizer.options.scrollMargin}
-                        cursor={cursor(tabId()) === s().address}
-                        selected={selected(tabId()).has(s().address)}
-                        edit={editOf(s())}
-                        headings={todo.data ? headings(todo.data.lines) : []}
-                        note={props.note?.(s().address)}
-                        onEditEnd={endEdit}
-                        onClick={(e) => onRowClick(s(), e)}
-                        onCheck={(e) => onCheck(s(), e)}
-                        onMenu={(x, y) => openMenuAt(s(), x, y)}
-                        onOpen={() => openIssue(s())}
-                        onColumn={(c) => moveToColumn(s(), c)}
-                        onHeading={(h) => {
-                          endEdit();
-                          void send(s(), h);
-                        }}
-                      />
+                      <>
+                        <ListRow
+                          s={s()}
+                          config={conf()}
+                          top={item.start - virtualizer.options.scrollMargin}
+                          checklistColumn={showChecklistColumn()}
+                          unfolded={unfolded() === s().address}
+                          onChecklist={() => toggleUnfold(s())}
+                          onMoveRepo={(key) => moveRepo(s(), key)}
+                          cursor={cursor(tabId()) === s().address}
+                          selected={selected(tabId()).has(s().address)}
+                          edit={editOf(s())}
+                          headings={todo.data ? headings(todo.data.lines) : []}
+                          note={props.note?.(s().address)}
+                          onEditEnd={endEdit}
+                          onClick={(e) => onRowClick(s(), e)}
+                          onCheck={(e) => onCheck(s(), e)}
+                          onMenu={(x, y) => openMenuAt(s(), x, y)}
+                          onOpen={() => openIssue(s())}
+                          onColumn={(c) => moveToColumn(s(), c)}
+                          onHeading={(h) => {
+                            endEdit();
+                            void send(s(), h);
+                          }}
+                        />
+                        <Show when={unfolded() === s().address}>
+                          <div
+                            class="list-panel"
+                            ref={measurePanel}
+                            style={{ transform: `translateY(${item.start - virtualizer.options.scrollMargin + rowPx()}px)` }}
+                          >
+                            <ChecklistPanel address={s().address} onClose={() => setUnfolded(null)} />
+                          </div>
+                        </Show>
+                      </>
                     )}
                   </Show>
                 )}
@@ -449,6 +544,11 @@ function ListRow(props: {
   s: IssueSummary;
   config: ConfigView;
   top: number;
+  /** The checklist column is shown: progress goes there, not after the title. */
+  checklistColumn: boolean;
+  unfolded: boolean;
+  onChecklist(): void;
+  onMoveRepo(key: string): void;
   cursor: boolean;
   selected: boolean;
   edit: Editing["field"] | null;
@@ -481,7 +581,7 @@ function ListRow(props: {
   return (
     <div
       class="row list-row list-grid"
-      classList={{ cursor: props.cursor, selected: props.selected }}
+      classList={{ cursor: props.cursor, selected: props.selected, "with-checklist": props.checklistColumn }}
       style={{ transform: `translateY(${props.top}px)` }}
       data-address={props.s.address}
       onClick={(e) => props.onClick(e)}
@@ -528,6 +628,9 @@ function ListRow(props: {
         />
         {/* Inside the title's cell, after the title: no column (the last one included) is covered. */}
         <RowMore onOpen={(x, y) => props.onMenu(x, y)} />
+        <Show when={!props.checklistColumn && props.s.checklist}>
+          {(c) => <ChecklistProgress counts={c()} open={props.unfolded} onToggle={props.onChecklist} />}
+        </Show>
         <Show when={props.s.bubble}>
           <span class="bubble" title="new comment">
             ◆
@@ -554,7 +657,21 @@ function ListRow(props: {
             </span>
           )}
         </Show>
+        <MoveRepoPicker
+          config={props.config}
+          from={props.s}
+          open={opened("moveRepo")}
+          onPick={props.onMoveRepo}
+          onClose={end}
+        />
       </span>
+      <Show when={props.checklistColumn}>
+        <span class="list-checklist">
+          <Show when={props.s.checklist}>
+            {(c) => <ChecklistProgress counts={c()} open={props.unfolded} onToggle={props.onChecklist} />}
+          </Show>
+        </span>
+      </Show>
       <span class="list-clip">
         <TagsCell tags={props.s.tags} repo={props.s.repo} open={opened("tags")} onClose={end} onCommit={(v) => apply("tags", v)} />
       </span>
