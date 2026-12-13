@@ -137,13 +137,8 @@ test("tick from the board writes the line", async ({ page }) => {
 });
 
 test.describe("move", () => {
-  // The Preview follows the cursor card; the `issues` event of the move (and of its undo) can reach
-  // the page before the `renamed` that moves the cursor, so the Preview refetches the old address
-  // once and gets a 404 (the browser logs it). Nothing else may log.
-  test.use({
-    allowErrors: [/^Failed to load resource: the server responded with a status of 404 \(Not Found\)$/],
-  });
-
+  // The Preview follows the cursor card: the `renamed` moves it before anything refetches the old
+  // address, so no 404 may be logged.
   test("Move to repo… on web#7 moves it to home/misc/mgmt; the board drops it; Ctrl+Z brings it back as web#7", async ({
     page,
   }) => {

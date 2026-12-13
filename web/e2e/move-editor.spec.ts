@@ -31,11 +31,8 @@ const mgmtFilesWith = (title: string): string[] =>
 /** The file without its `updated:` line (a move and its undo stamp it). */
 const unstamped = (text: string): string => text.replace(/^updated: .*\n/m, "");
 
-// The old address's issue query may be refetched once before the tab follows the rename and
-// answer 404 (as in stage4-editor.spec.ts "renamed"): the browser logs that.
+// The tab follows the rename before anything refetches the old address: no 404 may be logged.
 test.describe("move", () => {
-  test.use({ allowErrors: [/status of 404/] });
-
   test("Move… lists local repos without web, grouped; the move and its undo carry the tab", async ({
     page,
   }) => {

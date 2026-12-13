@@ -254,10 +254,8 @@ test("an editor open on api#13 follows a tick", async ({ page }) => {
 });
 
 test.describe("move", () => {
-  // The dock's Preview follows the cursor row's issue: when the issue under it moves away (and back),
-  // the `issues` event refetches the old address once before the cursor moves on (a 404).
-  test.use({ allowErrors: [/status of 404/] });
-
+  // No 404 is allowed: the Preview follows the cursor row's issue, and the `renamed` (from the write's
+  // answer or the event stream) moves it before anything refetches the old address.
   test("Move to repo… moves mgmt#5; its TODO line follows; Ctrl+Z moves it back", async ({ page }) => {
     await writeTodo(page, todoWritten);
     await open(page);

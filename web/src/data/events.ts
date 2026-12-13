@@ -24,6 +24,18 @@ export const EVENT_TYPES: readonly EventType[] = [
   "hello", "issues", "lists", "config", "log", "sync", "remotes", "renamed",
 ];
 
+/** Addresses a rename took away, per client: an `issues` event that reports one as removed must not
+ * refetch it (it answers 404) - the rename already moved its readers to the new address. */
+const renamedAway = new WeakMap<QueryClient, Set<string>>();
+
+/** Records a `renamed` map (from the event stream or a write's answer) before its `issues` event. */
+export function noteRenamed(qc: QueryClient, map: Record<string, string>): void {
+  let gone = renamedAway.get(qc);
+  if (!gone) renamedAway.set(qc, (gone = new Set()));
+  for (const old of Object.keys(map)) gone.add(old);
+  for (const now of Object.values(map)) gone.delete(now); // a move back makes the address live again
+}
+
 function patchState(qc: QueryClient, patch: Partial<StateView>): void {
   qc.setQueryData<StateView>(qk.state, (s) => (s ? { ...s, ...patch } : s));
 }
@@ -36,8 +48,12 @@ export function applyEvent(qc: QueryClient, type: EventType, data: unknown, hook
     case "issues": {
       const ev = data as IssuesEvent;
       qc.setQueryData<IssueList>(qk.issues, (l) => (l ? patchIssues(l, ev.changed, ev.removed) : l));
-      for (const a of new Set([...ev.changed, ...ev.removed].map((x) => x.address)))
+      const gone = renamedAway.get(qc);
+      const removed = new Set(ev.removed.map((x) => x.address));
+      for (const a of new Set([...ev.changed.map((x) => x.address), ...removed])) {
+        if (removed.has(a) && gone?.delete(a)) continue;
         void qc.invalidateQueries({ queryKey: qk.issue(a), exact: true });
+      }
       void qc.invalidateQueries({ queryKey: qk.conflicts });
       void qc.invalidateQueries({ queryKey: ["search"] });
       return;
@@ -64,6 +80,7 @@ export function applyEvent(qc: QueryClient, type: EventType, data: unknown, hook
       void qc.invalidateQueries({ queryKey: ["log"] });
       return;
     case "renamed":
+      noteRenamed(qc, (data as RenamedEvent).renamed);
       hooks.renamed((data as RenamedEvent).renamed);
       return;
   }

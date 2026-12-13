@@ -1,7 +1,8 @@
 // TODO alignment (checklists/move/align plan Task 6): tags sit right after the title; the right
 // slots (priority, due, estimate) line up within a heading section and collapse when no row of
-// the section uses them. Reads the fixture's TODO as it is; writes nothing.
-import { cursorOn, expect, read, start, test, todoRow, todoView } from "./helpers";
+// the section uses them. Reads the fixture's TODO as it is; the last test adds a line and puts the
+// file back.
+import { cursorOn, expect, read, start, test, todoRow, todoView, writeTodo } from "./helpers";
 
 test.describe.configure({ mode: "serial" });
 
@@ -101,4 +102,53 @@ test("Due… on a Someday row opens a visible field and Escape writes nothing", 
   await expect(input).toHaveCount(0);
   await page.waitForTimeout(300);
   expect(read("TODO.md")).toBe(before);
+});
+
+test("a section without fields leaves no right margin", async ({ page }) => {
+  await start(page);
+  const some = todoView(page).locator(".todo-row:not(.todo-heading)", { hasText: "read the SRE book" });
+  // The right edge of the row's last child that takes room, against the row's content box.
+  const { last, edge } = await some.evaluate((r) => {
+    const kids = [...r.children].filter((c) => c.getBoundingClientRect().width > 0);
+    const box = r.getBoundingClientRect();
+    return {
+      last: kids[kids.length - 1].getBoundingClientRect().right,
+      edge: box.right - parseFloat(getComputedStyle(r).paddingRight),
+    };
+  });
+  expect(Math.abs(edge - last)).toBeLessThanOrEqual(2);
+});
+
+test("in a narrow pane the tags truncate before the title does", async ({ page }) => {
+  const before = read("TODO.md");
+  const title = "Write down the long and winding migration plan for the billing service";
+  const line = `- [ ] ${title} #infrastructure-migration #billing-service-rewrite #quarterly-planning`;
+  try {
+    await writeTodo(page, before.replace("- [ ] read the SRE book #reading", `$&\n${line}`));
+    await start(page);
+    const row = todoView(page).locator(".todo-row", { hasText: "winding migration" });
+    await expect(row.locator(".todo-tags .tag-pill").first()).toBeVisible();
+    // Narrow the pane step by step: the width at which each of title and tags first truncates.
+    const at = await todoView(page).evaluate(async (view) => {
+      const r = [...view.querySelectorAll(".todo-row")].find((e) => e.textContent?.includes("winding migration"))!;
+      const cut = (sel: string) => {
+        const el = r.querySelector(sel)!;
+        return el.scrollWidth > el.clientWidth + 1;
+      };
+      const found: { title: number | null; tags: number | null } = { title: null, tags: null };
+      for (let w = 1400; w >= 200 && found.title === null; w -= 10) {
+        (view as HTMLElement).style.width = `${w}px`;
+        await new Promise(requestAnimationFrame);
+        if (found.tags === null && cut(".todo-tags")) found.tags = w;
+        if (cut(".todo-title")) found.title = w;
+      }
+      return found;
+    });
+    expect(at.tags, "tags truncate at some width").not.toBeNull();
+    expect(at.title, "title truncates at some width").not.toBeNull();
+    // The title stays whole while the tags give up their room (each tag pill is ~100px or more).
+    expect(at.tags! - at.title!).toBeGreaterThan(200);
+  } finally {
+    await writeTodo(page, before);
+  }
 });

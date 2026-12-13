@@ -1,6 +1,6 @@
 import { QueryClient } from "@tanstack/query-core";
 import { describe, expect, test } from "vitest";
-import { applyEvent } from "./events";
+import { applyEvent, noteRenamed } from "./events";
 import { qk } from "./queryClient";
 
 const hooks = { renamed: () => undefined };
@@ -36,5 +36,28 @@ describe("applyEvent", () => {
     const { qc } = setup();
     applyEvent(qc, "log", {}, hooks);
     expect(invalidated(qc, qk.log("all", null))).toBe(true);
+  });
+
+  test("an issues event does not refetch an address a rename took away", () => {
+    const { qc } = setup();
+    for (const a of ["me:api#1", "me:web#2", "me:api#3"]) qc.setQueryData(qk.issue(a), { address: a });
+    applyEvent(qc, "renamed", { renamed: { "me:api#1": "me:web#2" } }, hooks);
+    const ev = {
+      changed: [{ key: "k2", address: "me:web#2" }],
+      removed: [{ key: "k1", address: "me:api#1" }, { key: "k3", address: "me:api#3" }],
+    };
+    applyEvent(qc, "issues", ev, hooks);
+    expect(invalidated(qc, qk.issue("me:api#1"))).toBe(false);
+    expect(invalidated(qc, qk.issue("me:web#2"))).toBe(true);
+    expect(invalidated(qc, qk.issue("me:api#3"))).toBe(true);
+  });
+
+  test("a write's rename counts too, and a move back makes the address live again", () => {
+    const { qc } = setup();
+    qc.setQueryData(qk.issue("me:api#1"), { address: "me:api#1" });
+    noteRenamed(qc, { "me:api#1": "me:web#2" });
+    noteRenamed(qc, { "me:web#2": "me:api#1" });
+    applyEvent(qc, "issues", { changed: [], removed: [{ key: "k1", address: "me:api#1" }] }, hooks);
+    expect(invalidated(qc, qk.issue("me:api#1"))).toBe(true);
   });
 });

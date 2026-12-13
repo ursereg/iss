@@ -60,9 +60,10 @@ async function run<T>(
     onErr(error);
     return { ok: false, error };
   }
-  onOk(value);
+  // The rename goes first: readers of an old address follow it before the caches change under them.
   const renamed = (value as { renamed?: Record<string, string> } | null)?.renamed;
   if (renamed && Object.keys(renamed).length > 0) renameHook?.(renamed);
+  onOk(value);
   return { ok: true, value };
 }
 

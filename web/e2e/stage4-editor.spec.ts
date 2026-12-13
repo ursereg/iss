@@ -160,10 +160,7 @@ test("a tag is flagged unless it is a label, even when other issues use it", asy
 });
 
 test.describe("renamed", () => {
-  // The old address's issue query may be refetched once (an `issues` event can arrive before the
-  // `renamed` one) and answer 404 before the tab follows the rename: the browser logs that.
-  test.use({ allowErrors: [/status of 404/] });
-
+  // The tab follows the rename before anything refetches the old address: no 404 may be logged.
   test("a hand-made local issue keeps its editor tab when it is numbered", async ({ page }) => {
     const draft = read("home/misc/mgmt/1-plan-offsite.md")
       .split("\n")

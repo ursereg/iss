@@ -32,9 +32,10 @@
   flex: 1 1 auto;
 }
 
-/* Tags after the title: shrink and truncate before the title does not. */
+/* Tags after the title: they shrink and truncate first; the title gives up room only once the tags
+ * are down to nothing (flex shrink is weighted by size, so the weight is overwhelming on purpose). */
 .todo-tags {
-  flex: 0 1 auto;
+  flex: 0 1000000 auto;
   min-width: 0;
   overflow: hidden;
   display: flex;
@@ -79,9 +80,14 @@
   width: 4em;
 }
 
-/* A slot no row of the section uses (Decision 13: still rendered, so its field can open). */
+/* A slot no row of the section uses (Decision 13: still rendered, so its field can open). Not
+ * displayed while closed, so the row's gap does not leave a margin per unused slot on the right. */
 .todo-slot.todo-slot-off {
   width: 0;
+}
+
+.todo-slot.todo-slot-off:not(:has(.quick-input)) {
+  display: none;
 }
 
 /* An open editor may need more room than its slot. */

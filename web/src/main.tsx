@@ -5,7 +5,7 @@ import "./shell/shell.css";
 import { QueryClientProvider, type QueryClient } from "@tanstack/solid-query";
 import { RouterProvider } from "@tanstack/solid-router";
 import { render } from "solid-js/web";
-import { connectEvents } from "./data/events";
+import { connectEvents, noteRenamed } from "./data/events";
 import { onRenamed } from "./data/mutations";
 import { createIssQueryClient } from "./data/queryClient";
 import { renameAddresses } from "./lib/layout";
@@ -21,7 +21,10 @@ const followRenames = (map: Record<string, string>) => {
   layoutStore.update((l) => renameAddresses(l, map));
   renameInSelections(map);
 };
-onRenamed(followRenames);
+onRenamed((map) => {
+  noteRenamed(qc, map);
+  followRenames(map);
+});
 const events = connectEvents(qc, { renamed: followRenames });
 installKeyboard();
 

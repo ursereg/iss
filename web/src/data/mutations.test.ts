@@ -113,6 +113,16 @@ describe("mutations", () => {
     expect(hook).toHaveBeenCalledWith({ a: "b" });
   });
 
+  test("the rename hook runs before the caches change (readers follow first)", async () => {
+    vi.stubGlobal("fetch", respond(200, { address: "b", issue: full("b", "moved"), revision: "r2", renamed: { a: "b" }, report: [] }));
+    const qc = new QueryClient();
+    qc.setQueryData<IssueList>(qk.issues, { issues: [summary("a")], problems: [] });
+    const seen: string[][] = [];
+    onRenamed(() => seen.push(qc.getQueryData<IssueList>(qk.issues)!.issues.map((s) => s.address)));
+    await moveIssue(qc, { address: "a", to: "w/p/web", revision: "r1" });
+    expect(seen).toEqual([["a"]]);
+  });
+
   test("network error becomes a notice and ok false", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("Failed to fetch"); }));
     const r = await todoMove(new QueryClient(), { revision: "t1", line: 0 } as never);
