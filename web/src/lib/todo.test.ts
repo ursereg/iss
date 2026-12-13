@@ -12,6 +12,7 @@ import {
   priorityText,
   relocate,
   rowKeys,
+  sectionSlots,
   sections,
   visibleRows,
 } from "./todo";
@@ -207,5 +208,30 @@ describe("linesToMove", () => {
     expect(linesToMove(l, ids, "Later")).toEqual([lineRef(l[1]), lineRef(l[2])]);
     expect(linesToMove(l, ids, "Now")).toEqual([lineRef(l[4]), lineRef(l[5])]);
     expect(linesToMove(l, new Set(), "Now")).toEqual([]);
+  });
+});
+
+describe("sectionSlots", () => {
+  test("sectionSlots marks a slot used when any item of the section has it", () => {
+    const ls = build([
+      ["heading", "## Now"], // 0
+      ["issue", "- [ ] me:api#1 A [2026-12-15]", { address: "me:api#1", mark: " ", title: "A", due: "2026-12-15" }], // 1
+      ["task", "- [ ] b !", { mark: " ", title: "b", priority: 1 }], // 2
+      ["heading", "## Someday"], // 3
+      ["task", "- [ ] c #x", { mark: " ", title: "c", tags: ["x"], priority: 0 }], // 4
+      ["task", "- [ ] d", { mark: " ", title: "d" }], // 5
+      ["heading", "## Later"], // 6
+      ["task", "- [ ] e est:2h", { mark: " ", title: "e", est: "2h" }], // 7
+    ]);
+    const m = sectionSlots(ls, sections(ls));
+    const now = { prio: true, due: true, est: false };
+    expect(m.get(1)).toEqual(now);
+    expect(m.get(2)).toEqual(now);
+    expect(m.get(4)).toEqual({ prio: false, due: false, est: false });
+    expect(m.get(5)).toEqual({ prio: false, due: false, est: false });
+    // A plain task with an estimate counts.
+    expect(m.get(7)).toEqual({ prio: false, due: false, est: true });
+    expect(m.has(0)).toBe(false);
+    expect(m.has(3)).toBe(false);
   });
 });

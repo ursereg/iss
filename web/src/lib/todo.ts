@@ -34,6 +34,26 @@ export function sections(lines: TodoLineView[]): Section[] {
   return out;
 }
 
+/** Which right-hand slots a TODO section uses: a slot whose field no item of the section has collapses. */
+export type SlotUse = { prio: boolean; due: boolean; est: boolean };
+
+/** Line index of every item → its section's slot use (a slot is used when any item line of the
+ * section, issue or plain task, has a value). */
+export function sectionSlots(lines: TodoLineView[], secs: Section[]): Map<number, SlotUse> {
+  const out = new Map<number, SlotUse>();
+  for (const s of secs) {
+    const use: SlotUse = { prio: false, due: false, est: false };
+    for (const i of s.items) {
+      const l = lines[i];
+      if ((l.priority ?? 0) > 0) use.prio = true;
+      if (l.due) use.due = true;
+      if (l.est) use.est = true;
+    }
+    for (const i of s.items) out.set(i, use);
+  }
+  return out;
+}
+
 /** Indices of headings and items in file order. With `keep`, items failing it are hidden, and so are
  * headings whose section keeps no item. Title, blank and comment lines are never rows. */
 export function visibleRows(lines: TodoLineView[], keep?: (l: TodoLineView) => boolean): number[] {

@@ -407,21 +407,31 @@ test("list rows are exactly one row high, with or without priority", async ({ pa
 
 test("TODO fields line up in columns", async ({ page }) => {
   await start(page);
+  // Within each heading section (tags follow the title; a slot no row of the section uses has width 0).
   const edges = await todoView(page).evaluate((el) => {
-    const out: Record<string, number[]> = {};
-    for (const r of el.querySelectorAll(".todo-row:not(.todo-heading)"))
-      for (const c of ["todo-tags", "todo-prio", "todo-due", "todo-est"]) {
-        const b = r.querySelector(`.${c}`)?.getBoundingClientRect();
-        if (b) (out[c] ??= []).push(Math.round(b.left), Math.round(b.right));
+    const out: Record<string, Record<string, number[]>> = {};
+    let section = "";
+    for (const r of el.querySelectorAll(".todo-row")) {
+      if (r.classList.contains("todo-heading")) {
+        section = (r.querySelector(".todo-heading-name")?.textContent ?? "").trim();
+        continue;
       }
+      for (const c of ["todo-prio", "todo-due", "todo-est"]) {
+        const b = r.querySelector(`.${c}`)?.getBoundingClientRect();
+        if (b && b.width > 0) ((out[section] ??= {})[c] ??= []).push(Math.round(b.left), Math.round(b.right));
+      }
+    }
     return out;
   });
-  for (const c of ["todo-tags", "todo-prio", "todo-due", "todo-est"]) {
-    expect(edges[c]?.length, c).toBeGreaterThan(4);
-    // Every row has the slot at the same left and right edges.
-    expect(new Set(edges[c].filter((_, i) => i % 2 === 0)).size, `${c} left`).toBe(1);
-    expect(new Set(edges[c].filter((_, i) => i % 2 === 1)).size, `${c} right`).toBe(1);
-  }
+  let multi = 0;
+  for (const [section, slots] of Object.entries(edges))
+    for (const [c, e] of Object.entries(slots)) {
+      if (e.length > 2) multi++;
+      // Every row of the section has the slot at the same left and right edges.
+      expect(new Set(e.filter((_, i) => i % 2 === 0)).size, `${section} ${c} left`).toBe(1);
+      expect(new Set(e.filter((_, i) => i % 2 === 1)).size, `${section} ${c} right`).toBe(1);
+    }
+  expect(multi, "slots shared by more than one row").toBeGreaterThanOrEqual(3);
 });
 
 test("a project tab whose scope is missing from the config stays, says so, and closes", async ({ page }) => {

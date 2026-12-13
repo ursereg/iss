@@ -42,9 +42,11 @@ import {
   moveTarget,
   relocate,
   rowKeys,
+  sectionSlots,
   sections,
   visibleRows,
   type LineRef,
+  type SlotUse,
 } from "../../lib/todo";
 import { workspaceMarks } from "../../lib/views";
 import type { DragData } from "../../shell/dnd";
@@ -84,6 +86,8 @@ type Editing = {
 /** An edit that could not be written because its line changed; kept until the user acts on it. */
 type Kept = { field: QuickField; text: string; label: string; why: string };
 
+/** Slot use for a row not in the map (headings: they ignore it). */
+const NO_SLOTS: SlotUse = { prio: false, due: false, est: false };
 const TEXT_FIELDS: ReadonlySet<QuickField> = new Set<QuickField>(["title", "tags", "due", "estimate"]);
 
 function refOfId(id: string): LineRef | null {
@@ -109,6 +113,7 @@ export function TodoView(props: { tab: Tab; focused: boolean }) {
 
   const filter = createMemo(() => parseFilter(props.tab.filter));
   const secs = createMemo(() => sections(lines()));
+  const slots = createMemo(() => sectionSlots(lines(), secs()));
   const rows = createMemo(() => {
     const f = filter();
     const keep = f.terms.length ? (l: TodoLineView) => matches(f, subjectOfTodoLine(l, summaryOf(l))) : undefined;
@@ -731,6 +736,7 @@ export function TodoView(props: { tab: Tab; focused: boolean }) {
                     summary={summaryOf(l())}
                     config={config.data!}
                     count={sectionOf(i())?.items.length}
+                    slots={slots().get(i()) ?? NO_SLOTS}
                     cursor={isCursor()}
                     selected={selected(tabId()).has(idOf(i()))}
                     pending={!!l().address && pendingSet().has(l().address as string)}

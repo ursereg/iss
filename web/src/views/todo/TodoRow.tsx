@@ -7,7 +7,7 @@ import { attachClosestEdge, extractClosestEdge } from "@atlaskit/pragmatic-drag-
 import { Show, createMemo, createSignal, onCleanup, onMount, type JSX } from "solid-js";
 import type { ConfigView, IssueSummary, TodoLineView } from "../../api/types";
 import type { QuickField } from "../../data/actions";
-import { isItem } from "../../lib/todo";
+import { isItem, type SlotUse } from "../../lib/todo";
 import { remoteColorVar, workspaceMarks } from "../../lib/views";
 import { dragData, readDrag, type DragData } from "../../shell/dnd";
 import { DueCell } from "../../ui/quick/DueCell";
@@ -30,6 +30,8 @@ export function TodoRow(props: {
   config: ConfigView;
   /** Items in the section (heading rows). */
   count?: number;
+  /** Which right-hand slots the row's section uses; an unused one collapses (headings ignore it). */
+  slots: SlotUse;
   cursor: boolean;
   selected: boolean;
   pending: boolean;
@@ -226,8 +228,8 @@ export function TodoRow(props: {
             ◆
           </span>
         </Show>
-        {/* Fixed-width, right-aligned slots, so the fields line up down the TODO (tags truncate). */}
-        <span class="todo-slot todo-tags">
+        {/* Tags right after the title, truncating; a spacer pushes the slots to the right. */}
+        <span class="todo-tags">
           <TagsCell
             tags={tags()}
             repo={props.summary?.repo ?? null}
@@ -239,7 +241,10 @@ export function TodoRow(props: {
             onCommit={(v) => props.onApply("tags", v)}
           />
         </span>
-        <span class="todo-slot todo-prio">
+        <span class="todo-fill" />
+        {/* Fixed-width, right-aligned slots, lined up within the heading section; a slot no row of
+            the section uses collapses to width 0 but stays, so its field can still open. */}
+        <span class="todo-slot todo-prio" classList={{ "todo-slot-off": !props.slots.prio }}>
           <PriorityCell
             value={props.line.priority ?? 0}
             open={opened("priority")}
@@ -248,7 +253,7 @@ export function TodoRow(props: {
             onPick={(p) => props.onApply("priority", p)}
           />
         </span>
-        <span class="todo-slot todo-due">
+        <span class="todo-slot todo-due" classList={{ "todo-slot-off": !props.slots.due }}>
           <DueCell
             value={props.line.due ?? null}
             open={opened("due")}
@@ -259,7 +264,7 @@ export function TodoRow(props: {
             onCommit={(v) => props.onApply("due", v)}
           />
         </span>
-        <span class="todo-slot todo-est">
+        <span class="todo-slot todo-est" classList={{ "todo-slot-off": !props.slots.est }}>
           <EstCell
             value={props.line.est ?? null}
             open={opened("estimate")}

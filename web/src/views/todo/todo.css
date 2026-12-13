@@ -8,8 +8,9 @@
   font-weight: 400;
 }
 
+/* The title takes its text's room only, so the tags sit right after it. */
 .todo-title {
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -31,7 +32,26 @@
   flex: 1 1 auto;
 }
 
-/* Fields in fixed-width, right-aligned slots so they line up down the file; tags truncate. */
+/* Tags after the title: shrink and truncate before the title does not. */
+.todo-tags {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  height: var(--row);
+}
+
+.todo-tags:has(.quick-input) {
+  flex: 1 1 auto;
+}
+
+.todo-fill {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+/* Fields in fixed-width, right-aligned slots so they line up within a heading section. */
 .todo-slot {
   flex: none;
   display: flex;
@@ -47,10 +67,6 @@
   text-overflow: ellipsis;
 }
 
-.todo-tags {
-  width: 12em;
-}
-
 .todo-prio {
   width: 2em;
 }
@@ -63,8 +79,14 @@
   width: 4em;
 }
 
+/* A slot no row of the section uses (Decision 13: still rendered, so its field can open). */
+.todo-slot.todo-slot-off {
+  width: 0;
+}
+
 /* An open editor may need more room than its slot. */
-.todo-slot:has(.quick-input) {
+.todo-slot:has(.quick-input),
+.todo-slot.todo-slot-off:has(.quick-input) {
   width: auto;
   overflow: visible;
 }
