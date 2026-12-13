@@ -113,3 +113,8 @@
 .todo-prio button.quick-prio {
   text-align: right;
 }
+
+/* The unfolded checklist: full width, its items starting under the row's title. */
+.todo-checklist > .checklist-panel {
+  padding-left: var(--todo-title-x, 24px);
+}

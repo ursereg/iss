@@ -9,6 +9,7 @@ import {
   applyIssueCloseToggle,
   applyTaskCloseToggle,
   issueEditRequest,
+  moveTo,
   sendToTodo,
   taskEditRequest,
   type QuickField,
@@ -29,6 +30,7 @@ import { qk, useConfig, useIssueMap, usePending, useTodo } from "../../data/quer
 import { tip } from "../../lib/actions";
 import { columnChoicesFor, tagsInSelection } from "../../lib/bulk";
 import { matches, parseFilter, subjectOfTodoLine } from "../../lib/filter";
+import { canMove } from "../../lib/moveTarget";
 import type { Command } from "../../lib/keys";
 import { openAside, openView, type Tab } from "../../lib/layout";
 import type { MenuChoice, MenuContext, MenuTarget, RowFacts } from "../../lib/rowMenu";
@@ -55,8 +57,10 @@ import { layoutStore } from "../../state/layoutStore";
 import { openRowMenu, registerRowMenu } from "../../state/rowMenu";
 import { anchor, cursor, cursorRef, selected, setAnchor, setCursor, setSelected } from "../../state/selectionStore";
 import { BulkBar } from "../../ui/BulkBar";
+import { ChecklistPanel } from "../../ui/Checklist";
 import { HeadingPicker } from "../../ui/quick/HeadingPicker";
 import { InlineEdit } from "../../ui/quick/InlineEdit";
+import { MoveRepoPicker } from "../../ui/quick/MoveRepoPicker";
 import { RepoPicker } from "../../ui/quick/RepoPicker";
 import { TodoRow, type DropWhere } from "./TodoRow";
 import "./todo.css";
@@ -89,6 +93,23 @@ type Kept = { field: QuickField; text: string; label: string; why: string };
 /** Slot use for a row not in the map (headings: they ignore it). */
 const NO_SLOTS: SlotUse = { prio: false, due: false, est: false };
 const TEXT_FIELDS: ReadonlySet<QuickField> = new Set<QuickField>(["title", "tags", "due", "estimate"]);
+
+/** The unfolded checklist panel, in a full-width block whose items start under the row's title. */
+function TodoChecklist(props: { address: string; onClose(): void }) {
+  let el!: HTMLDivElement;
+  onMount(() => {
+    const row = el.previousElementSibling;
+    const title = row?.querySelector(".todo-title");
+    if (!row || !title) return;
+    const x = Math.round(title.getBoundingClientRect().left - row.getBoundingClientRect().left);
+    el.style.setProperty("--todo-title-x", `${x}px`);
+  });
+  return (
+    <div ref={el} class="todo-checklist" data-address={props.address}>
+      <ChecklistPanel address={props.address} onClose={props.onClose} />
+    </div>
+  );
+}
 
 function refOfId(id: string): LineRef | null {
   if (!id.startsWith("line:")) return { address: id };
@@ -202,7 +223,15 @@ export function TodoView(props: { tab: Tab; focused: boolean }) {
 
   const [editing, setEditing] = createSignal<Editing | null>(null);
   const [kept, setKept] = createSignal<Kept | null>(null);
-  const [picker, setPicker] = createSignal<{ kind: "heading" | "repo"; target: EditTarget } | null>(null);
+  const [picker, setPicker] = createSignal<{ kind: "heading" | "repo" | "moveRepo"; target: EditTarget } | null>(null);
+  // The issue whose checklist is unfolded (one per view, Decision 4).
+  const [unfolded, setUnfolded] = createSignal<string | null>(null);
+  const toggleChecklist = (address: string) => setUnfolded((u) => (u === address ? null : address));
+  // A row that disappears (removed, filtered out, moved to another repo) folds.
+  createEffect(() => {
+    const u = unfolded();
+    if (u !== null && !rows().some((i) => lines()[i]?.address === u)) setUnfolded(null);
+  });
   const [adding, setAdding] = createSignal<Adding | null>(null);
 
   const localRepos = createMemo(() => {
@@ -434,7 +463,7 @@ export function TodoView(props: { tab: Tab; focused: boolean }) {
   };
   const onItem = (fn: (i: number, l: TodoLineView) => void) => onCursor((i, l) => isItem(l) && fn(i, l));
   const openField = (f: QuickField) => onItem((i) => startEdit(i, f));
-  const openPicker = (kind: "heading" | "repo") => {
+  const openPicker = (kind: "heading" | "repo" | "moveRepo") => {
     const i = cursorIndex();
     const tg = i === null ? null : capture(i);
     if (tg) setPicker({ kind, target: tg });
@@ -536,6 +565,17 @@ export function TodoView(props: { tab: Tab; focused: boolean }) {
       if (localRepos().length === 0) return notify("no local repo to put the issue in", "error");
       openPicker("repo");
     }),
+    checklist: onCursor((_, l) => {
+      const s = summaryOf(l);
+      if (l.kind !== "issue" || !s?.checklist) return notify("no checklist on this row");
+      toggleChecklist(s.address);
+    }),
+    moveRepo: onCursor((_, l) => {
+      const s = summaryOf(l);
+      if (l.kind !== "issue" || !s || !config.data || !canMove(config.data, s))
+        return notify("only a local issue moves, and only to another local repo");
+      openPicker("moveRepo");
+    }),
     // X: select every shown issue and task line, or clear when they all are (2.7 "select all filtered").
     selectAll: () => {
       const ids = rows()
@@ -546,7 +586,8 @@ export function TodoView(props: { tab: Tab; focused: boolean }) {
       setSelected(tabId(), allIn ? new Set() : new Set(ids));
     },
     escape: () => {
-      if (selected(tabId()).size > 0) setSelected(tabId(), new Set());
+      if (unfolded() !== null) setUnfolded(null);
+      else if (selected(tabId()).size > 0) setSelected(tabId(), new Set());
       else {
         const el = document.activeElement;
         if (el instanceof HTMLElement && el !== document.body) el.blur();
@@ -588,6 +629,8 @@ export function TodoView(props: { tab: Tab; focused: boolean }) {
             address: l.kind === "issue" ? (l.address ?? null) : null,
             closed: l.kind === "task" ? !!l.struck : !!s?.closed,
             deletable: !!s && (s.local || s.new_issue),
+            checklist: !!s?.checklist,
+            movable: s && config.data ? canMove(config.data, s) : false,
           };
         },
         context: (rowId, t: MenuTarget): MenuContext => {
@@ -667,6 +710,23 @@ export function TodoView(props: { tab: Tab; focused: boolean }) {
           }}
           onClose={() => setPicker(null)}
         />
+      </Show>
+      <Show when={picker()?.kind === "moveRepo" && picker()?.target.summary}>
+        {(from) => (
+          <MoveRepoPicker
+            config={config.data!}
+            from={from()}
+            open
+            onPick={(key) => {
+              const s = from();
+              setPicker(null);
+              if (!issueMap().has(s.address))
+                return notify("The issue changed while the picker was open; nothing was written.", "error");
+              void moveTo(qc, s, key);
+            }}
+            onClose={() => setPicker(null)}
+          />
+        )}
       </Show>
     </>
   );
@@ -751,9 +811,19 @@ export function TodoView(props: { tab: Tab; focused: boolean }) {
                     onDrop={(d, w) => onDrop(i(), d, w)}
                     onMenu={(x, y) => openRowMenu({ tabId: tabId(), rowId: idOf(i()), x, y })}
                     onOpen={() => openByMouse(i())}
+                    unfolded={!!l().address && unfolded() === l().address}
+                    onChecklist={() => {
+                      const a = l().address;
+                      if (!a) return;
+                      setCursorAt(i());
+                      toggleChecklist(a);
+                    }}
                   >
                     <Show when={isCursor() && picker()}>{pickerFor(l())}</Show>
                   </TodoRow>
+                  <Show when={l().kind === "issue" && l().address && unfolded() === l().address}>
+                    <TodoChecklist address={l().address!} onClose={() => setUnfolded(null)} />
+                  </Show>
                   <Show when={adding() && adding()?.after === key}>{addRow()}</Show>
                 </Show>
               );

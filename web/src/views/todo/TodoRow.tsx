@@ -13,6 +13,7 @@ import { dragData, readDrag, type DragData } from "../../shell/dnd";
 import { DueCell } from "../../ui/quick/DueCell";
 import { EstCell } from "../../ui/quick/EstCell";
 import { InlineEdit } from "../../ui/quick/InlineEdit";
+import { ChecklistProgress } from "../../ui/Checklist";
 import { MarkCell } from "../../ui/quick/MarkCell";
 import { PriorityCell } from "../../ui/quick/PriorityCell";
 import { TagsCell } from "../../ui/quick/TagsCell";
@@ -52,7 +53,11 @@ export function TodoRow(props: {
   onMenu(x: number, y: number): void;
   /** Double click: open the row's issue (issue lines; the view ignores other lines). */
   onOpen(): void;
-  /** Pickers anchored in the row (move to heading, task into issue). */
+  /** This row's checklist panel is open (the view renders it after the row). */
+  unfolded: boolean;
+  /** The checklist progress was clicked: unfold or fold. */
+  onChecklist(): void;
+  /** Pickers anchored in the row (move to heading, task into issue, move to repo). */
   children?: JSX.Element;
 }) {
   let el!: HTMLDivElement;
@@ -227,6 +232,10 @@ export function TodoRow(props: {
           <span class="bubble" title="new comment">
             ◆
           </span>
+        </Show>
+        {/* Checklist progress between the bubble and the tags; nothing when there are no items. */}
+        <Show when={props.summary?.checklist}>
+          {(c) => <ChecklistProgress counts={c()} open={props.unfolded} onToggle={() => props.onChecklist()} />}
         </Show>
         {/* Tags right after the title, truncating; a spacer pushes the slots to the right. */}
         <span class="todo-tags">
