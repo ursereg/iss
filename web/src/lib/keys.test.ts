@@ -170,3 +170,18 @@ describe("isTextTarget", () => {
     expect(isTextTarget(el("DIV", { contenteditable: "false" }))).toBe(false);
   });
 });
+
+describe("usability keys", () => {
+  test("Shift+F10 and ContextMenu open the row menu", () => {
+    expect(resolveKey(k("F10", { shift: true }))).toBe("rowMenu");
+    expect(resolveKey(k("ContextMenu"))).toBe("rowMenu");
+    expect(resolveKey(k("F10"))).toBeNull();
+    expect(resolveKey(k("F10", { shift: true, inText: true }))).toBeNull();
+    expect(resolveKey(k("ContextMenu", { inText: true }))).toBeNull();
+  });
+
+  test("? opens the keys overlay", () => {
+    expect(resolveKey(k("?", { shift: true }))).toBe("keysHelp");
+    expect(resolveKey(k("?", { shift: true, inText: true }))).toBeNull();
+  });
+});

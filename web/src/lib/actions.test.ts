@@ -1,0 +1,125 @@
+import { describe, expect, test } from "vitest";
+import { ACTIONS, bindings, hintsFor, keysOf, overlayGroups, tip, type Command, type HintView } from "./actions";
+
+// The literal key maps of lib/keys.ts at 2c3646d, before the table, plus the two new keys.
+const PLAIN_BEFORE: Record<string, Command> = {
+  j: "down", ArrowDown: "down",
+  k: "up", ArrowUp: "up",
+  x: "select",
+  Enter: "open",
+  t: "todo", T: "todoPick",
+  m: "move",
+  e: "editTitle",
+  c: "close",
+  n: "new",
+  "/": "filter",
+  g: "goto",
+  "0": "prio0", "1": "prio1", "2": "prio2", "3": "prio3",
+  d: "due",
+  s: "estimate",
+  "#": "tags",
+  h: "toHeading",
+  a: "addTask", A: "addHeading",
+  Delete: "remove",
+  i: "toIssue",
+  X: "selectAll",
+  F: "search",
+  P: "dockPreview", L: "dockLog", S: "dockSync", C: "dockConflicts", B: "dockLabels",
+};
+const CTRL_BEFORE: Record<string, Command> = {
+  "\\": "splitAside",
+  "1": "focus1", "2": "focus2", "3": "focus3",
+  j: "toggleDock",
+  z: "undo",
+};
+const ALT_BEFORE: Record<string, Command> = {
+  "1": "focus1", "2": "focus2", "3": "focus3",
+  ArrowUp: "lineUp", ArrowDown: "lineDown",
+};
+
+describe("action table", () => {
+  test("bindings equal the key map before the table", () => {
+    expect(bindings()).toEqual({
+      plain: { ...PLAIN_BEFORE, "?": "keysHelp", ContextMenu: "rowMenu" },
+      ctrl: CTRL_BEFORE,
+      alt: ALT_BEFORE,
+      shiftNamed: { F10: "rowMenu" },
+    });
+  });
+
+  test("no key is bound twice", () => {
+    const seen = new Set<string>();
+    for (const a of ACTIONS)
+      for (const list of Object.values(a.bind))
+        for (const b of list ?? []) {
+          const id = `${b.mod ?? ""}+${b.key}`;
+          expect(seen.has(id), id).toBe(false);
+          seen.add(id);
+        }
+  });
+
+  test("every bound command belongs to exactly one action", () => {
+    for (const a of ACTIONS) {
+      for (const cmd of Object.keys(a.bind) as Command[]) {
+        expect(a.commands, `${a.id}: ${cmd}`).toContain(cmd);
+        expect(ACTIONS.filter((b) => b.commands.includes(cmd)).length, cmd).toBe(1);
+      }
+    }
+    const ids = ACTIONS.map((a) => a.id);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  test("keysOf and tip", () => {
+    expect(tip("Close", "close")).toBe("Close (c)");
+    expect(tip("Delete", "delete")).toBe("Delete");
+    expect(keysOf("addTask")).toBe("a");
+    expect(keysOf("addHeading")).toBe("A");
+    expect(keysOf("toTodo")).toBe("t/T");
+    expect(keysOf("todoPick")).toBe("T");
+    expect(keysOf("prio2")).toBe("0–3");
+    expect(keysOf("splitAside")).toBe("Ctrl+\\");
+    expect(() => keysOf("nope")).toThrow();
+  });
+
+  test("board hints have X and Esc", () => {
+    expect(hintsFor("board")).toContainEqual(["X", "all"]);
+    expect(hintsFor("board")).toContainEqual(["Esc", "clear"]);
+  });
+
+  test("todo says mark and cross out, board says column and close", () => {
+    expect(hintsFor("todo")).toContainEqual(["m", "mark"]);
+    expect(hintsFor("todo")).toContainEqual(["c", "cross out"]);
+    expect(hintsFor("board")).toContainEqual(["m", "column"]);
+    expect(hintsFor("board")).toContainEqual(["c", "close"]);
+    expect(hintsFor("todo")[0]).toEqual(["j/k", "move"]);
+  });
+
+  test("overlay for the board lists ←/→ and X", () => {
+    const keys = overlayGroups("board").flatMap((g) => g.items.map((i) => i.keys));
+    expect(keys).toContain("←/→");
+    expect(keys).toContain("X");
+    expect(hintsFor("board").map(([k]) => k)).not.toContain("←/→");
+  });
+
+  test("overlay for the dock lists only dock and global", () => {
+    const groups = overlayGroups("dock");
+    expect(groups.map((g) => g.group)).toEqual(["global", "dock"]);
+    const keys = groups.flatMap((g) => g.items.map((i) => i.keys));
+    expect(keys).not.toContain("j/k");
+    expect(keys).toContain("Ctrl+J");
+    expect(keys).toContain("P");
+  });
+
+  test("every view's overlay has ?", () => {
+    for (const v of ["todo", "board", "list", "issue", "config", "none", "dock"] as (HintView | "dock")[]) {
+      const keys = overlayGroups(v).flatMap((g) => g.items.map((i) => i.keys));
+      expect(keys, v).toContain("?");
+    }
+  });
+
+  test("overlay groups keep their order", () => {
+    const order = ["move", "select", "edit", "todo", "global", "dock"];
+    const got = overlayGroups("todo").map((g) => g.group);
+    expect(got).toEqual(order);
+  });
+});

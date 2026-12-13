@@ -1,14 +1,16 @@
 // Command handlers: each tab registers its own while mounted; the focused tab's run first, then
-// the global ones. Commands nobody handles yet say so in the status line.
+// the global ones. Commands nobody handles yet say so in the status line. A handler may take an
+// argument (a row menu's submenu pick); keys run commands without one.
 import { notify } from "../data/notices";
 import { focusedTab } from "../lib/layout";
 import type { Command } from "../lib/keys";
 import { layoutStore } from "./layoutStore";
 
-type Handlers = Partial<Record<Command, () => void>>;
+export type Handler = (arg?: string) => void;
+type Handlers = Partial<Record<Command, Handler>>;
 
 const tabHandlers = new Map<string, Handlers[]>();
-const globalHandlers = new Map<Command, () => void>();
+const globalHandlers = new Map<Command, Handler>();
 
 const NOT_BUILT: Partial<Record<Command, string>> = {
   open: "Opening this row",
@@ -28,30 +30,36 @@ export function registerCommands(tabId: string, handlers: Handlers): () => void 
   };
 }
 
-export function registerGlobal(cmd: Command, fn: () => void): () => void {
+export function registerGlobal(cmd: Command, fn: Handler): () => void {
   globalHandlers.set(cmd, fn);
   return () => {
     if (globalHandlers.get(cmd) === fn) globalHandlers.delete(cmd);
   };
 }
 
-/** Runs a command; false when nothing handles it (the key then keeps its browser meaning). */
-export function runCommand(cmd: Command): boolean {
+/** Runs a command in the focused tab; false when nothing handles it (the key then keeps its
+ * browser meaning). */
+export function runCommand(cmd: Command, arg?: string): boolean {
   const tab = focusedTab(layoutStore.layout());
-  const list = tab ? tabHandlers.get(tab.id) : undefined;
+  return runCommandIn(tab?.id ?? null, cmd, arg);
+}
+
+/** Runs a command in the given tab (a row menu's tab, focused or not), then the globals. */
+export function runCommandIn(tabId: string | null, cmd: Command, arg?: string): boolean {
+  const list = tabId !== null ? tabHandlers.get(tabId) : undefined;
   if (list) {
     // Latest registration wins (a mode component over its view).
     for (let i = list.length - 1; i >= 0; i--) {
       const h = list[i][cmd];
       if (h) {
-        h();
+        h(arg);
         return true;
       }
     }
   }
   const g = globalHandlers.get(cmd);
   if (g) {
-    g();
+    g(arg);
     return true;
   }
   const what = NOT_BUILT[cmd];
