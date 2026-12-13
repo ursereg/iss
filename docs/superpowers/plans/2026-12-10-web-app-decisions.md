@@ -562,3 +562,113 @@ Review findings and fixes:
 - **Kept: keys act on a Board selection like List and TODO** (bulk bar on Board). Before, Board
   keys acted only on the cursor card even with cards selected; this follows stage 4 Decision 10
   rather than leaving Board the one view that ignores its own selection.
+
+## Checklists, moving local issues, TODO alignment
+
+Plan: `docs/superpowers/plans/2026-12-13-checklists-move-align.md`; spec:
+`docs/superpowers/specs/2026-12-13-checklists-move-align-design.md`. The plan's "Decisions" section
+has the full text and reasons of 1–14; in short:
+
+- **One checklist rule, written down once** (the plan's Global Constraints), built twice
+  (`src/iss/checklist.py`, `web/src/lib/checklist.ts`) and pinned by one shared case file
+  `tests/fixtures/checklist_cases.json` that both suites run (1). **`IssueSummary.checklist` is
+  required** (`[done, total]` or `null`), so `cache.ts`'s completeness check forces it into
+  `SUMMARY_KEYS` (2). **Key `l`** for Checklist, free in the global map; in `?` and the menu, not
+  on the full status line (3).
+- **Unfold state per view tab**; the panel reads the full issue when it opens, so a **tick is an
+  `editIssue` with only `description`** and that issue's revision: Log, Ctrl+Z, sync and the 409
+  path are the existing ones, and the panel adds its own refusal line (4, 5). **List unfolds
+  through the virtualiser's size estimate**, so the panel pushes rows down as on TODO and Board
+  (6).
+- **Move re-renders the TODO lines itself** (every line that resolves to the issue, found before
+  the rename), so a line copied from BOARD.md doesn't dangle (7); **its undo re-renders them
+  back** rather than replaying a TODO diff (8). **Log shape:** kind `move`, the old place in the
+  target and the new one in optional `to_*` fields, `addresses = [old, new]` (9). **Undo restores
+  the old column only if the move's column is still set** (10).
+- **One picker** (`Picker` with optional group headers) for the row menu and the editor's Move…,
+  disabled while the editor has unsaved edits (11). **List checklist column off by default**, in
+  its own localStorage key (12). **Collapsed TODO slots stay rendered at width 0**, so Due…/
+  Estimate… still open their field there (13). **Unknown target repo is a `UserError` (400)**,
+  the other refusals `Refused` (409) (14).
+
+The spec's three Calls, as built:
+
+1. **Column across workspaces**: kept when the target workspace has it, else the target's default
+   (`move_issue` in `src/iss/ops.py`; `test_move_column_kept_or_default`). The picker says
+   "column: a → b" beside a repo whose workspace lacks the column (`moveChoices` in
+   `web/src/lib/moveTarget.ts`; `column change noted when the target workspace lacks the
+   column`), and undo puts the old column back (`test_undo_move_restores_place_number_todo_column`).
+2. **Undo of a move after later edits keeps them**: the undo renames the file back and re-renders
+   the TODO lines that point at it, without replaying a diff (`_plan_move` in `src/iss/undo.py`;
+   `test_undo_move_keeps_later_edits`, `test_undo_move_keeps_later_column_change`). It is refused
+   only when the old number or path is taken, the old repo is gone, or the moved issue is gone
+   (`test_undo_move_refused`, the texts `_plan_delete` uses).
+3. **Undo of an edit made before a move is refused** with "moved to <new address>; undo the move
+   first": `_moved_later` in `src/iss/undo.py` maps every key moved by a later, not undone `move`
+   entry to its new address, and `_plan` checks targets against it; `undo_status` passes its log
+   through, so the Log shows the same reason (`test_undo_edit_before_move_refused`,
+   `test_undo_move_after_second_move_refused`).
+
+Notes from the build (where the implementation differs from the plan):
+
+- **Both Python tasks (1 and 2) landed in one commit** (`30eab96`): pre-commit's `ty` runs on the
+  whole tree, so neither half passed it alone while the other was half-written.
+- **The TS checklist parser spells out Python's character sets** rather than using JS's own
+  classes; checked against the Python parser on 30,000 random descriptions, besides the shared
+  cases.
+- **The unsafe-link test checks that no `<a` / `href` is rendered** instead of checking that no
+  `javascript:` appears.
+- **`move_issue` returns `MoveResult`**: an `ItemResult` with `moved_from` and `column` (old, new)
+  when the move changed it.
+- **The List measures the unfolded panel with a `ResizeObserver`** for the virtualiser's size,
+  rather than the plan's estimate of row + items × row (Decision 6, Review Focus 5).
+- **Fixture issues have a comments block**, which the plan's E2E assignments said they lacked;
+  the specs insert the checklist before `<!-- iss:comments`, so it lands in the description.
+- **Picker groups follow config order** (home/misc before work/example in the fixture), the order
+  `moveChoices` walks; the current repo is left out.
+- **The editor's Move… is disabled with unsaved edits**, its tooltip "save or discard first"
+  (Decision 11).
+- **The board shows the checklist button only when `onChecklist` is passed** to `IssueRow`;
+  other users of the row show none.
+- **The e2e move spec for the editor matches `mgmt#N`, not `mgmt#6`**: in a full run other specs
+  take numbers first, so the new number isn't fixed.
+
+Differences from the spec:
+
+- None found beyond the notes above; the Calls are built as decided.
+
+Known limits:
+
+- **Items inside a blockquote** (`> - [ ] x`) are neither counted nor tickable (Decision 1).
+- **The picker's column note** only shows when the workspaces' columns differ; the e2e fixture's
+  two workspaces share theirs, so the screenshots mock `/api/config` to show it.
+
+Existing tests changed:
+
+- `web/src/lib/actions.test.ts`: the pinned key map gains `l: "checklist"` (Task 5), the one
+  intended new key.
+- `web/e2e/shell.spec.ts` "TODO fields line up in columns": alignment is now checked within each
+  section (Task 6), since unused slots collapse per section.
+- `web/e2e/usability-board.spec.ts`: the board card menu's item list gains "Move to repo…".
+- Six web fixtures (`web/src/data/{mutations,actions,cache}.test.ts`,
+  `web/src/lib/{bulk,editorDraft}.test.ts`, `web/src/views/issue/description.test.ts`) gain
+  `checklist: null`: the generated type gained a required field; no assertion changes.
+- No Python test changed; Python and Vitest suites otherwise only gained cases.
+
+Screenshots: `web/e2e/checklists-screens.spec.ts` (skipped unless `E2E_SCREENS` names a folder),
+`checklists-{todo,board,move,align}-{dark,light}.png`; this build's set went to
+`/tmp/claude-1000/s/321089014824/scratchpad/screens`.
+
+Review findings and fixes:
+
+- **Undo of a move maps a missing column to the source's default** (Call 1 both ways), and
+  `relocate` checks repo and column before touching any file; an unreadable result is put back
+  and refused. Before, undo could leave an unreadable file and dangling TODO lines.
+- **`renamed` is published right after the index update, before `issues`/`lists`**; the client
+  follows a rename before refreshing and never refetches an address a rename moved away. The
+  e2e move tests no longer allow a 404.
+- **A moved file's `repo:` is rewritten** on move and on undo.
+- **Collapsed TODO slots are hidden** (no row gap left over), and **tags shrink before the title**.
+- **Not done: restoring hand-formatted TODO lines byte for byte on undo.** Every operation
+  re-renders all TODO issue lines (`regen_todo`), so a restored line would be rewritten at once;
+  undo re-renders them like any other write.
