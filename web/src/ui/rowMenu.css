@@ -1,0 +1,75 @@
+/* Row menu host, the row's "⋯" button and the ref link (usability plan Task 5). */
+
+.row-menu-anchor {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.row-menu {
+  min-width: 180px;
+}
+
+.row-menu-label {
+  flex: 1;
+}
+
+.row-menu .kmenu-key {
+  margin-left: auto;
+  padding-left: 16px;
+  color: var(--dim);
+  font: inherit;
+}
+
+/* A submenu's keys sit before its arrow. */
+.row-menu .kmenu-sub .kmenu-key {
+  margin-left: 0;
+}
+
+.row-menu-danger {
+  color: var(--warn);
+}
+
+/* Rows that host the button. Zero specificity: List rows keep their own absolute position
+   (already a containing block) and transform. */
+:where(.row:has(> .row-more)) {
+  position: relative;
+}
+
+.row-more {
+  position: absolute;
+  top: 0;
+  right: 0;
+  display: none;
+  height: var(--row);
+  padding: 0 6px;
+  border: 0;
+  background: var(--panel);
+  color: var(--dim);
+  cursor: pointer;
+  line-height: 1;
+}
+
+.row.cursor > .row-more,
+.row:hover > .row-more {
+  display: block;
+}
+
+.row-more:hover {
+  color: var(--text);
+}
+
+a.ref {
+  text-decoration: none;
+}
+
+a.ref:hover {
+  text-decoration: underline;
+}

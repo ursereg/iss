@@ -15,6 +15,7 @@ import { installFocusArea } from "./state/focusArea";
 import { layoutStore } from "./state/layoutStore";
 import { KeysOverlay } from "./ui/KeysOverlay";
 import { NewIssueDialog } from "./ui/NewIssueDialog";
+import { RowMenu } from "./ui/RowMenu";
 
 export default function App() {
   const config = useConfig();
@@ -55,6 +56,7 @@ export default function App() {
       <StatusLine />
       <KeysOverlay />
       <NewIssueDialog />
+      <RowMenu />
     </div>
   );
 }

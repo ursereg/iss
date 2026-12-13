@@ -107,6 +107,15 @@ export async function viewOf(page: Page, title: string): Promise<Locator> {
 export const boardRow = (view: Locator, ref: string): Locator =>
   view.locator(".issue-row", { has: view.page().locator(".ref", { hasText: new RegExp(`^${esc(ref)}$`) }) });
 
+/** Puts the cursor on a row: a first click on a non-cursor row's title only moves the cursor
+ *  (stage 3), so nothing is edited; a row that already has the cursor is left alone (a click
+ *  there would start an edit). Refs are links that open the issue, so they are not clicked. */
+export async function cursorOn(row: Locator): Promise<void> {
+  if (((await row.getAttribute("class")) ?? "").split(/\s+/).includes("cursor")) return;
+  await row.locator(".todo-title, .issue-title, .todo-heading-name").first().click();
+  await expect(row).toHaveClass(/(^|\s)cursor(\s|$)/);
+}
+
 export const listRow = (view: Locator, text: string): Locator => view.locator(".list-row", { hasText: text });
 
 /** A dock tab by its name (its label may carry a count or a running dot after the name). */

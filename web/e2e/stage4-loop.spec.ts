@@ -10,6 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   boardRow,
+  cursorOn,
   dockTab,
   expect,
   file,
@@ -59,7 +60,7 @@ async function openWorkList(page: Page, fresh = true): Promise<Locator> {
 async function onWeb3(page: Page): Promise<Locator> {
   await start(page);
   const board = await openWorkBoard(page);
-  await boardRow(board, "web#3").locator(".ref").click();
+  await cursorOn(boardRow(board, "web#3"));
   return board;
 }
 
@@ -288,7 +289,7 @@ test("screenshots", async ({ page }) => {
 
     // TODO + board + Preview.
     const board = await openWorkBoard(page);
-    await boardRow(board, "web#3").locator(".ref").click();
+    await cursorOn(boardRow(board, "web#3"));
     await expect(page.locator(".pv-issue")).toBeVisible();
     await shot(page, dir, `stage4-main-${theme}.png`);
 

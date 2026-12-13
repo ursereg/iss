@@ -1,6 +1,6 @@
 // Dock: Log (stage 4 Task 9). Touches api#15 only (Bulk import endpoint, no priority at first).
 import type { Locator, Page } from "@playwright/test";
-import { boardRow, dockTab, expect, issuePath, openWorkBoard, read, start, test } from "./helpers";
+import { boardRow, cursorOn, dockTab, expect, issuePath, openWorkBoard, read, start, test } from "./helpers";
 
 const API15 = "work/example/api/15";
 const priority = (): number => Number(read(issuePath(API15)).match(/^priority: (\d+)$/m)?.[1] ?? 0);
@@ -16,7 +16,7 @@ const filterButton = (page: Page, name: string): Locator =>
 async function onApi15(page: Page): Promise<Locator> {
   await start(page);
   const view = await openWorkBoard(page);
-  await boardRow(view, "api#15").locator(".ref").click();
+  await cursorOn(boardRow(view, "api#15"));
   await expect(page.locator(".pv-issue .pv-fields")).toBeVisible();
   return view;
 }

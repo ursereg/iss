@@ -1,16 +1,16 @@
 // The `?` keys overlay (usability plan Task 7, spec Call 5). Reads only: changes no file.
 import type { Locator, Page } from "@playwright/test";
-import { boardRow, dockTab, expect, openWorkBoard, start, test, todoRow, todoView } from "./helpers";
+import { boardRow, cursorOn, dockTab, expect, openWorkBoard, start, test, todoRow, todoView } from "./helpers";
 
 const overlay = (page: Page): Locator => page.getByRole("dialog", { name: "Keys" });
 const group = (page: Page, title: string): Locator => overlay(page).getByRole("region", { name: title, exact: true });
 const line = (page: Page, keys: string): Locator =>
   overlay(page).locator(".keys-line kbd").filter({ hasText: new RegExp(`^${keys.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`) });
 
-/** The TODO with the cursor on api#1 (a click on the ref only moves the cursor). */
+/** The TODO with the cursor on api#1. */
 async function onTodo(page: Page): Promise<void> {
   await start(page);
-  await todoRow(page, "api#1").locator(".ref").first().click();
+  await cursorOn(todoRow(page, "api#1"));
   await expect(todoView(page).locator(".todo-row.cursor")).toContainText("api#1");
 }
 
@@ -31,7 +31,7 @@ test("it follows focus to the board", async ({ page }) => {
   await page.keyboard.press("?");
   await expect(line(page, "a/A")).toHaveCount(1);
   const view = await openWorkBoard(page);
-  await boardRow(view, "api#1").locator(".ref").click();
+  await cursorOn(boardRow(view, "api#1"));
   await expect(line(page, "←/→")).toHaveCount(1);
   await expect(line(page, "X")).toHaveCount(1);
   await expect(line(page, "a/A")).toHaveCount(0);

@@ -6,6 +6,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { cursorOn } from "./helpers";
 
 test.describe.configure({ mode: "serial" });
 
@@ -131,7 +132,7 @@ test("send an issue from the board to the TODO", async ({ page }) => {
   const view = await openWorkBoard(page);
   const before = read("TODO.md");
 
-  await boardRow(view, "api#2").locator(".ref").click();
+  await cursorOn(boardRow(view, "api#2"));
   await page.keyboard.press("t");
   await page.getByRole("option", { name: /Later/ }).click();
   await expect.poll(() => shownUnder(page, "Later")).toEqual(["mgmt#1", "api#2"]);
@@ -144,7 +145,7 @@ test("send an issue from the board to the TODO", async ({ page }) => {
   sameOutside(before, after, (l) => l.includes("[api#2]"));
 
   // The heading is remembered: the next send doesn't ask.
-  await boardRow(view, "web#1").locator(".ref").click();
+  await cursorOn(boardRow(view, "web#1"));
   await page.keyboard.press("t");
   await expect.poll(() => shownUnder(page, "Later")).toEqual(["mgmt#1", "api#2", "web#1"]);
   await expect(page.getByRole("option")).toHaveCount(0);
@@ -164,7 +165,7 @@ test("edit a quick field in place", async ({ page }) => {
 
   const issueBefore = read("work/example/api/1-fix-login-timeout.md");
   const todoBefore = read("TODO.md");
-  await todoRow(page, "api#1").locator(".ref").click();
+  await cursorOn(todoRow(page, "api#1"));
   const fields = page.locator(".pv-issue .pv-fields");
   await expect(fields).toBeVisible();
   await fields.locator(".quick-cell", { hasText: "[2026-12-15]" }).click();
@@ -183,7 +184,7 @@ test("edit a quick field in place", async ({ page }) => {
 test("reorder a TODO line", async ({ page }) => {
   await start(page);
   const before = read("TODO.md");
-  await todoRow(page, "api#1").locator(".ref").click();
+  await cursorOn(todoRow(page, "api#1"));
   await page.keyboard.press("Alt+ArrowDown");
   await expect.poll(() => shownUnder(page, "Now")).toEqual(["call bob about budget", "api#1"]);
   await expect.poll(() => under(read("TODO.md"), "Now").map((l) => l.slice(0, 30))).toEqual([
@@ -334,14 +335,14 @@ test("typing is kept when its line changes underneath, and can be re-applied", a
 
 test("Enter opens the issue under the cursor in a tab", async ({ page }) => {
   await start(page);
-  await todoRow(page, "mgmt#1").locator(".ref").click();
+  await cursorOn(todoRow(page, "mgmt#1"));
   await page.keyboard.press("Enter");
   await expect(tab(page, "mgmt#1")).toBeVisible();
   await expect(page.locator('.editor[data-address="me:mgmt#1"] input.ed-title')).toHaveValue("Plan offsite");
   await expect(page).toHaveURL(/\/issue\?address=me%3Amgmt%231$/);
 
   const board = await openWorkBoard(page);
-  await boardRow(board, "web#1").locator(".ref").click();
+  await cursorOn(boardRow(board, "web#1"));
   await page.keyboard.press("Enter");
   await expect(tab(page, "web#1")).toBeVisible();
   await expect(page.locator('.editor[data-address="side:web#1"] input.ed-title')).toHaveValue("Navbar overflow");

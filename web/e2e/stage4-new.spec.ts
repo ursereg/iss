@@ -1,7 +1,7 @@
 // New issue dialog (design 2.5, stage 4 Task 13): `n` from any view, the `iss new` line syntax, the
 // default repo from the focused view. Creates new mgmt and web issues only.
 import fs from "node:fs";
-import { expect, file, listRow, openView, read, start, tab, test, viewOf } from "./helpers";
+import { cursorOn, expect, file, listRow, openView, read, start, tab, test, viewOf } from "./helpers";
 import type { Page } from "@playwright/test";
 
 const dialog = (page: Page) => page.getByRole("dialog", { name: "New issue" });
@@ -44,14 +44,14 @@ test("default repo follows the cursor in a list", async ({ page }) => {
   await page.getByRole("button", { name: "work", exact: true }).click();
   await openView(page, 1, "work list");
   const list = await viewOf(page, "work list");
-  await listRow(list, "Dark mode for settings page").locator(".ref").click(); // web#2
+  await cursorOn(listRow(list, "Dark mode for settings page")); // web#2
   await page.keyboard.press("n");
   const d = dialog(page);
   await expect(d.getByLabel("Repo")).toHaveValue("work/example/web");
   await page.keyboard.press("Escape");
   await expect(d).toBeHidden();
 
-  await listRow(list, "Rate limit the token endpoint").locator(".ref").click(); // api#4
+  await cursorOn(listRow(list, "Rate limit the token endpoint")); // api#4
   await page.keyboard.press("n");
   await expect(d.getByLabel("Repo")).toHaveValue("work/example/api");
 });
