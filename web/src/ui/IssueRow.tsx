@@ -1,4 +1,4 @@
-// One issue, one row (board and list): mark, ref in its remote's colour, title, checklist progress
+// One issue, one row (board and list): mark, ref in its remote's colour, title, `@me`, checklist progress
 // (with `onChecklist`), tags, on-TODO dot, new-comment flag, priority, due, estimate, not-pushed
 // and conflict flags. Every field edits in place and sends one request (actions.ts). `edit` lets
 // the view open a field from a key.
@@ -7,7 +7,9 @@ import { useQueryClient } from "@tanstack/solid-query";
 import { Show, createMemo, createSignal } from "solid-js";
 import type { ConfigView, IssueSummary } from "../api/types";
 import { applyIssueField, type QuickField } from "../data/actions";
+import { assigneeTip, usernamesOf } from "../lib/assignee";
 import { ChecklistProgress } from "./Checklist";
+import { MeMark } from "./MeMark";
 import { remoteColorVar, workspaceMarks } from "../lib/views";
 import { DueCell } from "./quick/DueCell";
 import { EstCell } from "./quick/EstCell";
@@ -44,6 +46,7 @@ export function IssueRow(props: {
   let titleClickAt = Number.NEGATIVE_INFINITY;
 
   const marks = createMemo(() => workspaceMarks(props.config, props.s.workspace));
+  const names = () => usernamesOf(props.config);
   const apply = (field: QuickField, value: string | number) =>
     void applyIssueField(qc, props.s, field, value, props.config);
   const opened = (f: QuickField) => props.edit === f;
@@ -54,6 +57,7 @@ export function IssueRow(props: {
       class="row issue-row"
       classList={{ cursor: props.cursor, selected: props.selected }}
       data-address={props.s.address}
+      title={assigneeTip(props.s, names())}
       onClick={(e) => props.onClick(e)}
       onContextMenu={(e) => {
         // A text field or open picker keeps the browser's menu (copy, paste).
@@ -97,6 +101,7 @@ export function IssueRow(props: {
       />
       {/* After the title, taking its room only: the fields and flags after it never move or hide. */}
       <Show when={props.onMenu}>{(menu) => <RowMore onOpen={(x, y) => menu()(x, y)} />}</Show>
+      <MeMark s={props.s} names={names()} />
       <Show when={props.onChecklist && props.s.checklist}>
         {(counts) => <ChecklistProgress counts={counts()} open={!!props.unfolded} onToggle={() => props.onChecklist?.()} />}
       </Show>

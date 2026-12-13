@@ -7,7 +7,7 @@ import { applyListEdits, startSync } from "../data/mutations";
 import { useConfig, useIssueMap, useIssues, useServerState } from "../data/queries";
 import { previewUndo, undoLast } from "../data/undo";
 import { tip } from "../lib/actions";
-import { parseFilter } from "../lib/filter";
+import { FILTER_HELP, parseFilter } from "../lib/filter";
 import { focusedTab, setFilter } from "../lib/layout";
 import { toggledTheme, type Density, type ThemeSetting } from "../lib/settings";
 import { selectedWorkspace } from "../lib/views";
@@ -155,7 +155,7 @@ export function TopBar() {
         autocomplete="off"
         spellcheck={false}
         aria-label="Filter the focused view"
-        title={bad().length > 0 ? bad().map((b) => `${b.token}: ${b.reason}`).join("\n") : "Filter the focused view"}
+        title={bad().length > 0 ? bad().map((b) => `${b.token}: ${b.reason}`).join("\n") : FILTER_HELP}
         disabled={!tab()}
         value={tab()?.filter ?? ""}
         onInput={(e) => {

@@ -159,3 +159,20 @@ def test_sync_publishes_the_renames(srv_net):
     assert ev.data == {"renamed": {"a:group/api#new-write-docs": "a:group/api#2"}}
     final = [i for i, e in enumerate(srv.events) if e.type == "sync"][-1]
     assert srv.events.index(ev) < final  # the issue is in the index before the sync says it is done
+
+
+def test_issue_list_carries_assignees(srv_net, local_env):
+    srv, (_, fake, _) = srv_net, local_env
+    assert _summary(srv, API1)["assignees"] == []
+    fake.assign("group/api", 1, "jdoe", "max")
+    assert srv.client.post("/api/sync", json={"push": False, "remotes": ["a"]}).status_code == 202
+    assert _sync_done(srv)["last"]["ok"] is True
+    r = srv.client.post("/api/issue/new", json={"where": "work/mgmt/mgmt", "line": "Local note"})
+    assert r.status_code == 200, r.text
+    issues = srv.client.get("/api/issues").json()["issues"]
+    by = {s["address"]: s for s in issues}
+    assert by[API1]["assignees"] == ["jdoe", "max"]
+    local = [s for s in issues if s["local"]]
+    assert local and all(s["assignees"] == [] for s in local)
+    full = srv.client.get("/api/issue", params={"address": API1}).json()
+    assert full["assignees"] == ["jdoe", "max"]

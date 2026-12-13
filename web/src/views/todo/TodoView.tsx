@@ -29,6 +29,7 @@ import { notify } from "../../data/notices";
 import { qk, useConfig, useIssueMap, usePending, useTodo } from "../../data/queries";
 import { tip } from "../../lib/actions";
 import { columnChoicesFor, tagsInSelection } from "../../lib/bulk";
+import { usernamesOf } from "../../lib/assignee";
 import { matches, parseFilter, subjectOfTodoLine } from "../../lib/filter";
 import { canMove } from "../../lib/moveTarget";
 import type { Command } from "../../lib/keys";
@@ -137,7 +138,10 @@ export function TodoView(props: { tab: Tab; focused: boolean }) {
   const slots = createMemo(() => sectionSlots(lines(), secs()));
   const rows = createMemo(() => {
     const f = filter();
-    const keep = f.terms.length ? (l: TodoLineView) => matches(f, subjectOfTodoLine(l, summaryOf(l))) : undefined;
+    const names = usernamesOf(config.data);
+    const keep = f.terms.length
+      ? (l: TodoLineView) => matches(f, subjectOfTodoLine(l, summaryOf(l), names))
+      : undefined;
     return visibleRows(lines(), keep);
   });
   // Rows are keyed by line (not index), so a row and its open editor stay put when TODO.md changes

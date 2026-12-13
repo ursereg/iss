@@ -17,6 +17,8 @@ function subj(o: Partial<FilterSubject> = {}): FilterSubject {
     unpushed: false,
     onTodo: false,
     local: false,
+    assignees: [],
+    me: null,
     ...o,
   };
 }
@@ -111,6 +113,61 @@ describe("filter", () => {
 
   it("unknown key is a word", () => {
     expect(parseFilter("foo:bar").terms).toEqual([{ neg: false, k: "word", v: "foo:bar" }]);
+  });
+
+  it("assignee terms: @me, @user, -@me, @none", () => {
+    const mine = subj({ assignees: ["jdoe", "MMac"], me: "mmac" });
+    const theirs = subj({ assignees: ["jdoe"], me: "mmac" });
+    const nobody = subj({ assignees: [], me: "mmac" });
+    const noMe = subj({ assignees: ["mmac"], me: null });
+    expect(parseFilter("@me").terms).toEqual([{ neg: false, k: "assignee", v: "me" }]);
+    expect(parseFilter("-@Me").terms).toEqual([{ neg: true, k: "assignee", v: "me" }]);
+    expect(m("@me", mine)).toBe(true);
+    expect(m("@me", theirs)).toBe(false);
+    expect(m("@me", nobody)).toBe(false);
+    expect(m("@me", noMe)).toBe(false);
+    expect(m("-@me", mine)).toBe(false);
+    expect(m("-@me", theirs)).toBe(true);
+    expect(m("-@me", noMe)).toBe(true);
+    expect(m("@jdoe", mine)).toBe(true);
+    expect(m("@JDoe", theirs)).toBe(true);
+    expect(m("@mmac", mine)).toBe(true);
+    expect(m("@other", mine)).toBe(false);
+    expect(m("-@jdoe", theirs)).toBe(false);
+    expect(m("@none", nobody)).toBe(true);
+    expect(m("@none", theirs)).toBe(false);
+    expect(m("-@none", theirs)).toBe(true);
+    expect(m("@me login", mine)).toBe(true);
+    expect(parseFilter("@").terms).toEqual([{ neg: false, k: "word", v: "@" }]);
+    expect(parseFilter('"@me"').terms).toEqual([{ neg: false, k: "word", v: "@me" }]);
+  });
+
+  it("assignees and me come from the summary and the remote's username", () => {
+    const summary = {
+      title: "t",
+      short_ref: "api#1",
+      tags: [],
+      priority: 0,
+      column: "todo",
+      remote: "work",
+      repo: "work/example/api",
+      due: null,
+      closed: false,
+      conflict: false,
+      unpushed: [],
+      on_todo: false,
+      local: false,
+      assignees: ["mmac"],
+    } as unknown as IssueSummary;
+    const names = new Map([["work", "mmac"]]);
+    expect(m("@me", subjectOfSummary(summary, names))).toBe(true);
+    expect(m("@me", subjectOfSummary(summary))).toBe(false);
+    expect(m("@me", subjectOfSummary({ ...summary, remote: "other" }, names))).toBe(false);
+    const line: TodoLineView = { index: 1, kind: "issue", text: "- [ ] t", heading: null, title: "t" };
+    expect(m("@me", subjectOfTodoLine(line, summary, names))).toBe(true);
+    const task: TodoLineView = { index: 2, kind: "task", text: "- [ ] milk", heading: null, title: "milk" };
+    expect(m("@me", subjectOfTodoLine(task, undefined, names))).toBe(false);
+    expect(m("@none", subjectOfTodoLine(task, undefined, names))).toBe(true);
   });
 
   it("empty filter matches all", () => {

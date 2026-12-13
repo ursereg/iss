@@ -342,7 +342,7 @@ the same one-line syntax as `iss new` (`Title #tag !! [date] est:2h`), optional 
 - The filter box narrows the focused view, as you type, in the browser.
 - Syntax follows the task lines: free words (title), `#tag`, `!`/`!!`/`!!!`, `col:doing`,
   `remote:work`, `repo:api`, `due<2026-12-15`, `due:none`, `is:closed`, `is:conflict`,
-  `is:unpushed`, `is:todo`, `-` in front to negate.
+  `is:unpushed`, `is:todo`, `@me`, `@username`, `@none` (unassigned), `-` in front to negate.
 - A search view (a project view with scope "all") adds full-text search over descriptions
   and comments, done by the server.
 

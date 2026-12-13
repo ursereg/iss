@@ -7,6 +7,7 @@ import datetime as dt
 import re
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import yaml
 
@@ -109,6 +110,7 @@ def issue_summary(
         recent=_recent(it),
         tags=list(r["tags"]),
         unknown_tags=list(unknown_tags),
+        assignees=[] if repo.local else [str(a) for a in it.meta.get("assignees") or []],
         priority=r["priority"],
         due=_str(r["due"]),
         estimate=int(r["estimate"] or 0),
@@ -138,12 +140,13 @@ def issue_full(root: Root, it: Item, summary: IssueSummary) -> IssueFull:
     if summary.unpushed and iid is not None and not it.repo.local:
         snap = load_base_one(root, it.repo, iid) or {}
         base = {f: snap[f] for f in summary.unpushed if f in snap}
+    # The file's assignees as read now (the summary's come from the index).
+    fields: dict[str, Any] = summary.model_dump() | {"revision": rev, "assignees": list(L.meta.get("assignees") or [])}
     return IssueFull(
-        **(summary.model_dump() | {"revision": rev}),
+        **fields,
         description=L.rec["description"],
         new_comment=L.new_comment,
         comments=[Comment(**c) for c in read_comments(it.path)],
-        assignees=list(L.meta.get("assignees") or []),
         milestone=_str(L.meta.get("milestone")),
         author=_str(L.meta.get("author")),
         base=base,

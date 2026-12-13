@@ -36,6 +36,7 @@ class IssueSummary(BaseModel):
     recent: bool  # open, or closed within the workspace's closed_days (as BOARD.md)
     tags: list[str]
     unknown_tags: list[str]
+    assignees: list[str]  # GitLab usernames, read-only; [] for local issues
     priority: int
     due: str | None
     estimate: int  # seconds
@@ -63,7 +64,6 @@ class IssueFull(IssueSummary):
     description: str
     new_comment: str
     comments: list[Comment]
-    assignees: list[str]
     milestone: str | None
     author: str | None
     base: dict[str, Any]  # last-synced value of each field in `unpushed`

@@ -2,7 +2,7 @@
 import type { IssueList, IssueSummary } from "../api/types";
 
 const SUMMARY_KEYS = [
-  "address", "bubble", "checklist", "closed", "column", "comment_count", "comment_waiting", "conflict",
+  "address", "assignees", "bubble", "checklist", "closed", "column", "comment_count", "comment_waiting", "conflict",
   "due", "estimate", "estimate_text", "iid", "key", "local", "mark", "new_issue", "on_todo", "path",
   "priority", "project", "recent", "remote", "repo", "revision", "short_ref", "tags", "title",
   "todo_heading", "unknown_tags", "unpushed", "updated", "url", "workspace",

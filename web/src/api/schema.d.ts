@@ -1066,6 +1066,8 @@ export interface components {
         IssueSummary: {
             /** Address */
             address: string;
+            /** Assignees */
+            assignees: string[];
             /** Bubble */
             bubble: boolean;
             /** Checklist */

@@ -4,6 +4,7 @@
 // candidates are the server's hits (closed ones included), List mode only, snippets as notes.
 import { createMemo, Show } from "solid-js";
 import { useConfig, useIssueMap, useIssues, useSearch } from "../../data/queries";
+import { usernamesOf } from "../../lib/assignee";
 import { parseFilter, matches, subjectOfSummary } from "../../lib/filter";
 import { closeTab, replaceView, type Tab } from "../../lib/layout";
 import { boardColumns, inScope, scopeExists, viewTitle, type View } from "../../lib/views";
@@ -49,7 +50,8 @@ export function ProjectView(props: { tab: Tab; focused: boolean }) {
   const shown = createMemo(() => {
     const f = filter();
     if (f.terms.length === 0) return candidates();
-    return candidates().filter((s) => matches(f, subjectOfSummary(s)));
+    const names = usernamesOf(config.data);
+    return candidates().filter((s) => matches(f, subjectOfSummary(s, names)));
   });
 
   const set = (patch: Partial<ProjectViewT>) =>

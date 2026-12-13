@@ -31,6 +31,7 @@
   --warn: #e3ad55;     /* priority, not pushed, local remote */
   --ok: #6cc5a4;       /* done, remote 2 */
   --special: #b49cf0;  /* on hold, conflict, new comment */
+  --me: #ff9e64;       /* the @me marker (assigned to you) */
   --sel: #2b3a55;
   --remote-3: #e58fb4;
   --remote-4: #7fd0e3;
@@ -61,6 +62,7 @@
   --warn: #8f5400;
   --ok: #0f6e52;
   --special: #6541c2;
+  --me: #a33a00;
   --sel: #dbe7fb;
   --remote-3: #a8306a;
   --remote-4: #0b6b84;

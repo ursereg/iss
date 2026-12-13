@@ -14,6 +14,8 @@ import { DueCell } from "../../ui/quick/DueCell";
 import { EstCell } from "../../ui/quick/EstCell";
 import { InlineEdit } from "../../ui/quick/InlineEdit";
 import { ChecklistProgress } from "../../ui/Checklist";
+import { MeMark } from "../../ui/MeMark";
+import { assigneeTip, usernamesOf } from "../../lib/assignee";
 import { MarkCell } from "../../ui/quick/MarkCell";
 import { PriorityCell } from "../../ui/quick/PriorityCell";
 import { TagsCell } from "../../ui/quick/TagsCell";
@@ -129,6 +131,14 @@ export function TodoRow(props: {
   });
   const ref = () => props.summary?.short_ref ?? props.line.key ?? props.line.address ?? "";
   const remote = () => props.summary?.remote ?? (props.line.address ?? "").split(":")[0];
+  // The pending note first; then every assignee of the line's issue (assignees spec).
+  const rowTip = () => {
+    const tips = [
+      props.pending ? "edited on the list; Apply list edits to write it" : undefined,
+      props.summary ? assigneeTip(props.summary, usernamesOf(props.config)) : undefined,
+    ].filter((t) => t !== undefined);
+    return tips.length ? tips.join("\n") : undefined;
+  };
 
   return (
     <div
@@ -146,7 +156,7 @@ export function TodoRow(props: {
       data-line={props.line.index}
       data-kind={props.line.kind}
       data-address={props.line.address ?? undefined}
-      title={props.pending ? "edited on the list; Apply list edits to write it" : undefined}
+      title={rowTip()}
       onClick={(e) => props.onClick(e)}
       onContextMenu={(e) => {
         // A text field or open picker keeps the browser's menu (copy, paste).
@@ -228,6 +238,7 @@ export function TodoRow(props: {
         />
         {/* After the title, taking its room only: the slots after it stay lined up and uncovered. */}
         <RowMore onOpen={(x, y) => props.onMenu(x, y)} />
+        <Show when={props.summary}>{(s) => <MeMark s={s()} names={usernamesOf(props.config)} />}</Show>
         <Show when={props.summary?.bubble}>
           <span class="bubble" title="new comment">
             ◆

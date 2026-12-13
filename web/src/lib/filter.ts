@@ -1,5 +1,6 @@
 // Filter syntax (design 2.6, plan Decision 5): parsed and matched in the browser.
 import type { IssueSummary, TodoLineView } from "../api/types";
+import { meOf, type Usernames } from "./assignee";
 
 export type IsKey = "closed" | "open" | "conflict" | "unpushed" | "todo" | "local";
 
@@ -13,6 +14,8 @@ export type Term = { neg: boolean } & (
   | { k: "due"; op: DueOp; v: string }
   | { k: "due-none" }
   | { k: "is"; v: IsKey }
+  // `@me`, `@none` (unassigned) or `@<username>`
+  | { k: "assignee"; v: string }
 );
 
 export interface Filter {
@@ -34,7 +37,16 @@ export interface FilterSubject {
   unpushed: boolean;
   onTodo: boolean;
   local: boolean;
+  /** GitLab usernames ([] for local issues and task lines). */
+  assignees: string[];
+  /** The user's username for this issue's remote (lower case), or null: nothing is "me". */
+  me: string | null;
 }
+
+/** The filter's grammar in one line, for the filter box's tooltip. */
+export const FILTER_HELP =
+  "Filter the focused view: words, #tag, ! !! !!!, col:, remote:, repo:, due<YYYY-MM-DD, due:none, " +
+  "is:closed|open|conflict|unpushed|todo|local, @me, @username, @none (unassigned); - in front negates";
 
 const IS_KEYS: readonly IsKey[] = ["closed", "open", "conflict", "unpushed", "todo", "local"];
 
@@ -81,6 +93,7 @@ type Parsed = Term | { bad: string } | null;
 function parseBody(body: string, neg: boolean): Parsed {
   const low = body.toLowerCase();
   if (/^#./.test(low)) return { neg, k: "tag", v: low.slice(1) };
+  if (/^@./.test(low)) return { neg, k: "assignee", v: low.slice(1) };
   if (low === "!" || low === "!!" || low === "!!!") return { neg, k: "prio", v: low.length as 1 | 2 | 3 };
   const due = /^due(<=|>=|<|>|=|:)(.*)$/.exec(low);
   if (due) {
@@ -142,6 +155,10 @@ function holds(t: Term, s: FilterSubject): boolean {
       return s.remote?.toLowerCase() === t.v;
     case "repo":
       return repoMatches(s.repoKey, t.v);
+    case "assignee":
+      if (t.v === "none") return s.assignees.length === 0;
+      if (t.v === "me") return s.me !== null && s.assignees.some((a) => a.toLowerCase() === s.me);
+      return s.assignees.some((a) => a.toLowerCase() === t.v);
     case "due-none":
       return s.due === null;
     case "due": {
@@ -184,7 +201,8 @@ export function matches(f: Filter, s: FilterSubject): boolean {
   return f.terms.every((t) => holds(t, s) !== t.neg);
 }
 
-export function subjectOfSummary(s: IssueSummary): FilterSubject {
+/** `names`: the users' usernames per remote (lib/assignee.ts); without it nothing is "me". */
+export function subjectOfSummary(s: IssueSummary, names?: Usernames): FilterSubject {
   return {
     title: s.title,
     ref: s.short_ref,
@@ -199,12 +217,18 @@ export function subjectOfSummary(s: IssueSummary): FilterSubject {
     unpushed: s.unpushed.length > 0,
     onTodo: s.on_todo,
     local: s.local,
+    assignees: s.assignees ?? [],
+    me: names ? meOf(s, names) : null,
   };
 }
 
 /** An issue line uses its issue's summary; a task line (or an issue line without one) its own parts. */
-export function subjectOfTodoLine(line: TodoLineView, summary: IssueSummary | undefined): FilterSubject {
-  if (line.kind === "issue" && summary) return { ...subjectOfSummary(summary), onTodo: true };
+export function subjectOfTodoLine(
+  line: TodoLineView,
+  summary: IssueSummary | undefined,
+  names?: Usernames,
+): FilterSubject {
+  if (line.kind === "issue" && summary) return { ...subjectOfSummary(summary, names), onTodo: true };
   return {
     title: line.title ?? line.text,
     ref: line.kind === "issue" ? (line.key ?? null) : null,
@@ -219,5 +243,7 @@ export function subjectOfTodoLine(line: TodoLineView, summary: IssueSummary | un
     unpushed: false,
     onTodo: true,
     local: false,
+    assignees: [],
+    me: null,
   };
 }

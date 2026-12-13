@@ -672,3 +672,20 @@ Review findings and fixes:
 - **Not done: restoring hand-formatted TODO lines byte for byte on undo.** Every operation
   re-renders all TODO issue lines (`regen_todo`), so a restored line would be rewritten at once;
   undo re-renders them like any other write.
+
+## Assignees on rows and in the filter
+
+Design: `docs/superpowers/specs/2026-12-13-assignees-design.md`. Calls made in building it:
+
+- **"Me" is the issue's remote `username:`**, compared case-insensitively; no username, or a
+  local issue, is never "me". The marker is `@me` in a new `--me` token, ≥4.5:1 on every row
+  background in both themes.
+- **Filter:** `@me`, `@<user>`, `-@me`, `@none`. The app had no filter help, so the filter
+  box's tooltip now lists the grammar (also added to the web-app design's filter line).
+- **List:** with the assignee column shown, `@me` lives in that column (as checklist progress
+  does), not after the title.
+- **e2e:** the fixture's remotes are all local, so `web/e2e/lab.ts` adds a GitLab remote `lab`
+  (username `e2e-me`, a refused port so it is never contacted, issues written as a sync
+  writes them) for the assignee specs only, and removes it afterwards.
+- Existing tests changed: five web fixtures gain `assignees: []` and `filter.test.ts`'s
+  subject helper gains `assignees`/`me`, because the type now requires them; no assertion changed.

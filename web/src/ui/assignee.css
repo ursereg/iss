@@ -1,0 +1,9 @@
+/* The `@me` marker after a row's title (assignees spec): text only, in --me (4.5:1 on every row
+   background, both themes; a test reads tokens.css), so the row keeps its height. */
+.me-mark {
+  flex: none;
+  color: var(--me);
+  font-size: var(--fs-status);
+  font-weight: 600;
+  white-space: nowrap;
+}

@@ -19,6 +19,7 @@ import { editIssue } from "../../data/mutations";
 import { notify } from "../../data/notices";
 import { useConfig, useTodo } from "../../data/queries";
 import { columnChoicesFor, tagsInSelection } from "../../lib/bulk";
+import { assigneeNames, assigneeTip, usernamesOf } from "../../lib/assignee";
 import { checklistFraction } from "../../lib/checklist";
 import { openAside, openView, setSort, type Tab } from "../../lib/layout";
 import type { MenuContext, MenuTarget, RowFacts } from "../../lib/rowMenu";
@@ -28,12 +29,18 @@ import { headings } from "../../lib/todo";
 import { remoteColorVar } from "../../lib/views";
 import { registerCommands, runCommandIn } from "../../state/commands";
 import { layoutStore } from "../../state/layoutStore";
-import { setShowChecklistColumn, showChecklistColumn } from "../../state/listColumns";
+import {
+  setShowAssigneeColumn,
+  setShowChecklistColumn,
+  showAssigneeColumn,
+  showChecklistColumn,
+} from "../../state/listColumns";
 import { openRowMenu, registerRowMenu } from "../../state/rowMenu";
 import { anchor, cursor, selected, setAnchor, setCursor, setSelected } from "../../state/selectionStore";
 import { settings } from "../../state/settingsStore";
 import { BulkBar } from "../../ui/BulkBar";
 import { ChecklistPanel, ChecklistProgress } from "../../ui/Checklist";
+import { MeMark } from "../../ui/MeMark";
 import { ColumnPicker } from "../../ui/quick/ColumnPicker";
 import { DueCell } from "../../ui/quick/DueCell";
 import { EstCell } from "../../ui/quick/EstCell";
@@ -82,10 +89,12 @@ interface Col {
 
 // Header labels; widths are the grid template in list.css (same order, after the checkbox).
 const CHECKLIST_COL: Col = { id: "checklist", label: "☑", title: "Checklist done/total" };
+const ASSIGNEE_COL: Col = { id: "assignee", label: "assignee", title: "Assignees (me: you)" };
 const COLS: Col[] = [
   { id: "ref", label: "ref", title: "Repo and number" },
   { id: "title", label: "title", title: "Title" },
   CHECKLIST_COL,
+  ASSIGNEE_COL,
   { id: "tags", label: "tags", title: "Tags" },
   { id: "column", label: "column", title: "Board column (board order)" },
   { id: "priority", label: "pri", title: "Priority" },
@@ -112,6 +121,12 @@ export function ListMode(props: {
     { id: "ref", accessorFn: (s) => `${s.key}#${String(s.iid ?? 0).padStart(9, "0")}`, sortingFn: "alphanumeric" },
     { id: "title", accessorFn: (s) => s.title.toLowerCase(), sortingFn: "text" },
     { id: "checklist", accessorFn: (s) => checklistFraction(s.checklist), sortingFn: "basic", sortUndefined: "last" },
+    {
+      id: "assignee",
+      accessorFn: (s) => orNone(s.assignees.length ? assigneeNames(s, usernamesOf(cfg())).join(", ") : null),
+      sortingFn: "text",
+      sortUndefined: "last",
+    },
     { id: "tags", accessorFn: (s) => orNone(s.tags.length ? s.tags.join(" ") : null), sortUndefined: "last" },
     { id: "column", accessorFn: (s) => columnIndex(s, cfg()), sortingFn: "basic" },
     { id: "priority", accessorFn: (s) => s.priority, sortingFn: "basic" },
@@ -121,8 +136,12 @@ export function ListMode(props: {
     { id: "todo", accessorFn: (s) => orNone(s.todo_heading ?? (s.on_todo ? "" : null)), sortingFn: "basic", sortUndefined: "last" },
   ];
 
-  // The checklist column is in the header (and sorts) only while shown (Decision 12).
-  const cols = createMemo(() => (showChecklistColumn() ? COLS : COLS.filter((c) => c !== CHECKLIST_COL)));
+  // An optional column is in the header (and sorts) only while shown (Decision 12).
+  const cols = createMemo(() =>
+    COLS.filter(
+      (c) => (c !== CHECKLIST_COL || showChecklistColumn()) && (c !== ASSIGNEE_COL || showAssigneeColumn()),
+    ),
+  );
 
   const sorting = createMemo<SortingState>(() => {
     const s = props.tab.sort;
@@ -447,7 +466,11 @@ export function ListMode(props: {
     <div class="list-mode" data-list-tab={tabId()}>
       <BulkBar tabId={tabId()} context="list" ids={selected(tabId())} onClear={() => setSelected(tabId(), new Set())} />
       <div class="list-scroll" ref={scrollRef}>
-        <div class="list-head list-grid" classList={{ "with-checklist": showChecklistColumn() }} role="row">
+        <div
+          class="list-head list-grid"
+          classList={{ "with-checklist": showChecklistColumn(), "with-assignee": showAssigneeColumn() }}
+          role="row"
+        >
           <span class="list-check">
             <input
               type="checkbox"
@@ -472,16 +495,28 @@ export function ListMode(props: {
               </span>
             )}
           </For>
-          <button
-            type="button"
-            class="list-col-toggle"
-            classList={{ on: showChecklistColumn() }}
-            aria-pressed={showChecklistColumn()}
-            title={showChecklistColumn() ? "Hide checklist column" : "Show checklist column"}
-            onClick={() => setShowChecklistColumn(!showChecklistColumn())}
-          >
-            ☑
-          </button>
+          <span class="list-col-toggles">
+            <button
+              type="button"
+              class="list-as-toggle"
+              classList={{ on: showAssigneeColumn() }}
+              aria-pressed={showAssigneeColumn()}
+              title={showAssigneeColumn() ? "Hide assignee column" : "Show assignee column"}
+              onClick={() => setShowAssigneeColumn(!showAssigneeColumn())}
+            >
+              @
+            </button>
+            <button
+              type="button"
+              class="list-col-toggle"
+              classList={{ on: showChecklistColumn() }}
+              aria-pressed={showChecklistColumn()}
+              title={showChecklistColumn() ? "Hide checklist column" : "Show checklist column"}
+              onClick={() => setShowChecklistColumn(!showChecklistColumn())}
+            >
+              ☑
+            </button>
+          </span>
         </div>
         <div class="list-body" style={{ height: `${virtualizer.getTotalSize()}px` }}>
           <For each={virtualizer.getVirtualItems()}>
@@ -496,6 +531,7 @@ export function ListMode(props: {
                           config={conf()}
                           top={item.start - virtualizer.options.scrollMargin}
                           checklistColumn={showChecklistColumn()}
+                          assigneeColumn={showAssigneeColumn()}
                           unfolded={unfolded() === s().address}
                           onChecklist={() => toggleUnfold(s())}
                           onMoveRepo={(key) => moveRepo(s(), key)}
@@ -546,6 +582,8 @@ function ListRow(props: {
   top: number;
   /** The checklist column is shown: progress goes there, not after the title. */
   checklistColumn: boolean;
+  /** The assignee column is shown. */
+  assigneeColumn: boolean;
   unfolded: boolean;
   onChecklist(): void;
   onMoveRepo(key: string): void;
@@ -571,6 +609,7 @@ function ListRow(props: {
   );
   // A column's `label` is its GitLab label; the list shows the column's name.
   const marks = createMemo(() => columns().map((c) => ({ mark: c.mark, label: c.name })));
+  const names = () => usernamesOf(props.config);
   const apply = (f: QuickField, v: string | number) => void applyIssueField(qc, props.s, f, v, props.config);
   const opened = (f: Editing["field"]) => props.edit === f;
   const end = () => props.onEditEnd();
@@ -581,9 +620,15 @@ function ListRow(props: {
   return (
     <div
       class="row list-row list-grid"
-      classList={{ cursor: props.cursor, selected: props.selected, "with-checklist": props.checklistColumn }}
+      classList={{
+        cursor: props.cursor,
+        selected: props.selected,
+        "with-checklist": props.checklistColumn,
+        "with-assignee": props.assigneeColumn,
+      }}
       style={{ transform: `translateY(${props.top}px)` }}
       data-address={props.s.address}
+      title={assigneeTip(props.s, names())}
       onClick={(e) => props.onClick(e)}
       onContextMenu={(e) => {
         if (keepsContextMenu(e.target)) return;
@@ -628,6 +673,10 @@ function ListRow(props: {
         />
         {/* Inside the title's cell, after the title: no column (the last one included) is covered. */}
         <RowMore onOpen={(x, y) => props.onMenu(x, y)} />
+        {/* With the assignee column shown, "me" is there instead (as the checklist column does). */}
+        <Show when={!props.assigneeColumn}>
+          <MeMark s={props.s} names={names()} />
+        </Show>
         <Show when={!props.checklistColumn && props.s.checklist}>
           {(c) => <ChecklistProgress counts={c()} open={props.unfolded} onToggle={props.onChecklist} />}
         </Show>
@@ -670,6 +719,18 @@ function ListRow(props: {
           <Show when={props.s.checklist}>
             {(c) => <ChecklistProgress counts={c()} open={props.unfolded} onToggle={props.onChecklist} />}
           </Show>
+        </span>
+      </Show>
+      <Show when={props.assigneeColumn}>
+        <span class="dim list-clip list-assignee">
+          <For each={assigneeNames(props.s, names())}>
+            {(n, i) => (
+              <>
+                {i() > 0 ? ", " : ""}
+                <span classList={{ "me-mark": n === "me" }}>{n}</span>
+              </>
+            )}
+          </For>
         </span>
       </Show>
       <span class="list-clip">

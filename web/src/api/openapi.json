@@ -892,6 +892,7 @@
      "recent",
      "tags",
      "unknown_tags",
+     "assignees",
      "priority",
      "due",
      "estimate",
@@ -910,7 +911,6 @@
      "description",
      "new_comment",
      "comments",
-     "assignees",
      "milestone",
      "author",
      "base",
@@ -1002,6 +1002,13 @@
      "address": {
       "title": "Address",
       "type": "string"
+     },
+     "assignees": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Assignees",
+      "type": "array"
      },
      "bubble": {
       "title": "Bubble",
@@ -1219,6 +1226,7 @@
      "recent",
      "tags",
      "unknown_tags",
+     "assignees",
      "priority",
      "due",
      "estimate",
