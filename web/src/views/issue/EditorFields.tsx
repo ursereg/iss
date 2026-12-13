@@ -2,19 +2,14 @@
 // row — column, tags, priority, due, estimate, Close/Reopen, actions. No Save button: single-line
 // inputs are written when left (blur, Enter); pickers and Close at once; Escape restores the file's
 // value. A field that moved on disk while being typed shows both versions under the row.
-// The pickers live here, so this registers `m`, `t` and `T` for the tab.
-import { useQueryClient } from "@tanstack/solid-query";
+// The column picker lives here, so this registers `m` for the tab (`t`/`T`: EditorActions).
 import { For, Show, createMemo, createSignal, onCleanup, onMount } from "solid-js";
-import type { ColumnView, ConfigView, IssueFull, IssueSummary, RepoView } from "../../api/types";
-import { sendToTodo, todoHeadingFor } from "../../data/actions";
-import { notify } from "../../data/notices";
-import { useConfig, useIssueMap, useTodo } from "../../data/queries";
+import type { ColumnView, ConfigView, IssueFull, RepoView } from "../../api/types";
+import { useConfig, useIssueMap } from "../../data/queries";
 import { valueOf, type EditField } from "../../lib/editorDraft";
-import { headings } from "../../lib/todo";
 import { remoteColorVar } from "../../lib/views";
 import { registerCommands } from "../../state/commands";
 import { ColumnPicker } from "../../ui/quick/ColumnPicker";
-import { HeadingPicker } from "../../ui/quick/HeadingPicker";
 import { PriorityCell } from "../../ui/quick/PriorityCell";
 import { TagInput } from "../../ui/quick/TagInput";
 import { BothVersions } from "./BothVersions";
@@ -30,14 +25,11 @@ function repoOf(config: ConfigView | undefined, key: string): RepoView | undefin
 }
 
 export function EditorFields(props: { ed: Editor }) {
-  const qc = useQueryClient();
   const config = useConfig();
-  const todo = useTodo();
   const map = useIssueMap();
   const ed = props.ed;
   const issue = () => ed.issue() as IssueFull;
   const [moving, setMoving] = createSignal(false);
-  const [sending, setSending] = createSignal(false);
 
   const columns = createMemo<ColumnView[]>(
     () => config.data?.workspaces.find((w) => w.name === issue().workspace)?.columns ?? [],
@@ -83,27 +75,10 @@ export function EditorFields(props: { ed: Editor }) {
     />
   );
 
-  // --- send to TODO (as the Preview and the views do) ---
-  const summary = (): IssueSummary => map().get(ed.address()) ?? issue();
-  const send = async (heading: string | null) => {
-    const t = todo.data;
-    if (!t) return notify("the TODO hasn't loaded yet", "error");
-    if ((await sendToTodo(qc, summary(), heading, t)) === "ask") setSending(true);
-  };
-  const askHeading = () => {
-    const t = todo.data;
-    if (!t) return notify("the TODO hasn't loaded yet", "error");
-    if (summary().on_todo) return void sendToTodo(qc, summary(), null, t);
-    if (headings(t.lines).length === 0) return void send(null);
-    setSending(true);
-  };
-
   onMount(() => {
     onCleanup(
       registerCommands(ed.tabId, {
         move: () => setMoving(true),
-        todo: () => void send(todo.data ? todoHeadingFor(todo.data) : null),
-        todoPick: askHeading,
       }),
     );
   });
@@ -151,18 +126,6 @@ export function EditorFields(props: { ed: Editor }) {
         <button class="ctl" title="close or reopen (c)" onClick={() => ed.toggleClosed()}>
           {issue().closed ? "Reopen" : "Close"}
         </button>
-        <span class="ed-anchor">
-          <HeadingPicker
-            headings={todo.data ? headings(todo.data.lines) : []}
-            current={todo.data ? (todoHeadingFor(todo.data) ?? undefined) : undefined}
-            open={sending()}
-            onPick={(h) => {
-              setSending(false);
-              void send(h);
-            }}
-            onClose={() => setSending(false)}
-          />
-        </span>
         <Show when={ed.busy()}>
           <span class="dim ed-saving">saving…</span>
         </Show>
