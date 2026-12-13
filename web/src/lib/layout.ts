@@ -238,6 +238,20 @@ export function splitAside(l: Layout, id: string): Layout {
   return moveTab(l, id, to, l.groups[to].tabs.length);
 }
 
+/** Open beside (usability Decision 7): a view already open in a group other than the focused
+ * one is activated and focused there; otherwise it opens in the focused group and is split aside. */
+export function openAside(l: Layout, view: View): Layout {
+  const key = viewKey(view);
+  const existing = Object.values(l.tabs).find((t) => viewKey(t.view) === key);
+  if (existing) {
+    const gi = groupOf(l, existing.id);
+    if (gi >= 0 && gi !== l.focus) return activateTab(l, existing.id);
+  }
+  const opened = openView(l, view);
+  const id = focusedTab(opened)?.id;
+  return id === undefined ? opened : splitAside(opened, id);
+}
+
 export function focusGroup(l: Layout, n: number): Layout {
   if (!Number.isInteger(n) || n < 0 || n >= l.groups.length || n === l.focus) return l;
   return { ...l, focus: n };

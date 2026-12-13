@@ -6,6 +6,7 @@ import {
   focusedTab,
   moveTab,
   normalize,
+  openAside,
   openView,
   renameAddresses,
   setDock,
@@ -241,5 +242,48 @@ describe("layout", () => {
     expect(normalize({ v: 1, tabs: { a: { view: { kind: "weird" } } }, groups: [{ tabs: ["a"] }] }, null)).toEqual(
       defaultLayout(null),
     );
+  });
+});
+
+describe("openAside", () => {
+  it("openAside opens in a new group beside", () => {
+    let l = defaultLayout(null);
+    l = openAside(l, issue("a:b#1"));
+    expect(l.groups.length).toBe(2);
+    expect(keys(l, 0)).toEqual(["todo"]);
+    expect(keys(l, 1)).toEqual(["issue:a:b#1"]);
+    expect(l.focus).toBe(1);
+    expect(focusedTab(l)?.view).toEqual(issue("a:b#1"));
+    valid(l);
+  });
+
+  it("openAside on a tab already open elsewhere just focuses it", () => {
+    let l = defaultLayout("work");
+    l = openView(l, issue("a:b#1"), { group: 1 });
+    l = openView(l, board("work"));
+    l = focusGroup(l, 0);
+    const before = Object.keys(l.tabs).length;
+    l = openAside(l, issue("a:b#1"));
+    expect(l.groups.length).toBe(2);
+    expect(Object.keys(l.tabs).length).toBe(before);
+    expect(l.focus).toBe(1);
+    expect(focusedTab(l)?.view).toEqual(issue("a:b#1"));
+    expect(keys(l, 1)).toEqual(["project:ws:work:board:recent", "issue:a:b#1"]);
+    valid(l);
+  });
+
+  it("openAside at three groups moves to the next group", () => {
+    let l = defaultLayout("work");
+    l = openView(l, issue("a:b#1"), { group: 1 });
+    l = splitAside(l, l.groups[1].active!);
+    expect(l.groups.length).toBe(3);
+    l = focusGroup(l, 0);
+    l = openAside(l, issue("a:b#2"));
+    expect(l.groups.length).toBe(3);
+    expect(keys(l, 0)).toEqual(["todo"]);
+    expect(keys(l, 1)).toEqual(["project:ws:work:board:recent", "issue:a:b#2"]);
+    expect(l.focus).toBe(1);
+    expect(focusedTab(l)?.view).toEqual(issue("a:b#2"));
+    valid(l);
   });
 });
