@@ -20,6 +20,31 @@ iss init ~/issues                    # starter config + example workspace, git i
 Create a GitLab personal access token with the `api` scope and put it in the
 environment variable named in `iss.yaml` (or use `token_cmd: "pass show gitlab/work"`).
 
+### Token permissions
+
+> **Note:** taken from GitLab's fine-grained token documentation and not yet tried against a
+> real server; corrections welcome.
+
+A classic token needs `api`, or `read_api` for a remote with `readonly: true`.
+
+A fine-grained token (GitLab 19.2+; beta from 18.10) needs, in GitLab's
+*Category › Resource: permission* terms, per tab of *Add resource permissions*:
+
+| Tab | Permission | Used for |
+|---|---|---|
+| Group and project | Project Planning › Work Item: Read, Create, Update | issues, comments (posting one is *Create*), boards, new issues, edits, estimates |
+| Group and project | Project Planning › Label: Read | checking tags against labels |
+| Group and project | Project Planning › Label: Create *(optional)* | `--group-labels`, Dock: Labels (also needs Maintainer on the group) |
+| Group and project | Projects › Project: Read *(optional)* | listing the projects of groups named in `project.yaml` |
+| User | Project Planning › Work Item: Read *(optional)* | `assigned: server` |
+| User | Notifications › Todo: Read *(optional)* | `mentions: server` |
+| Global | System Access › Metadata: Read | `iss check` (server version) |
+
+Under *Group and project access*, choose the groups and projects you mirror. Delete,
+Subscribe and Promote are never used. For a read-only start, grant only the Read permissions
+and set `readonly: true` on the remote. A missing permission comes back as a 403 naming it
+(e.g. `[Work Item: Read]`); the token can never do more than your own role allows.
+
 ## Layout
 
 ```
