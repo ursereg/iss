@@ -4,17 +4,27 @@
 // `t`/`T` send it to the TODO. The cursor is the tab's selectionStore cursor (what Preview shows).
 // Cards have the row menu (right click, "⋯", the menu key) and open on a double-click; `X` selects
 // every card shown and the bulk bar acts on a selection, as in List (usability plan Task 11).
+// One card per board tab can unfold its checklist below it (`l`, its progress, the menu); a card
+// can move to another local repo (Move to repo…).
 import { draggable, dropTargetForElements } from "@atlaskit/pragmatic-drag-and-drop/adapter/element-adapter";
 import { useQueryClient } from "@tanstack/solid-query";
-import { For, Show, createMemo, createSignal, onCleanup, onMount } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import type { ColumnView, ConfigView, IssueSummary } from "../../api/types";
-import { applyIssueCloseToggle, applyIssueField, sendToTodo, todoHeadingFor, type QuickField } from "../../data/actions";
+import {
+  applyIssueCloseToggle,
+  applyIssueField,
+  moveTo,
+  sendToTodo,
+  todoHeadingFor,
+  type QuickField,
+} from "../../data/actions";
 import { editIssue } from "../../data/mutations";
 import { notify } from "../../data/notices";
 import { useConfig, useIssueMap, useTodo } from "../../data/queries";
 import { columnChoicesFor, tagsInSelection } from "../../lib/bulk";
 import { isTextTarget } from "../../lib/keys";
 import { openAside, openView, type Tab } from "../../lib/layout";
+import { canMove } from "../../lib/moveTarget";
 import type { MenuContext, MenuTarget, RowFacts } from "../../lib/rowMenu";
 import { all, range, toggle } from "../../lib/selection";
 import { headings } from "../../lib/todo";
@@ -24,9 +34,11 @@ import { openRowMenu, registerRowMenu } from "../../state/rowMenu";
 import { anchor, cursor, selected, setAnchor, setCursor, setSelected } from "../../state/selectionStore";
 import { dragData, readDrag } from "../../shell/dnd";
 import { BulkBar } from "../../ui/BulkBar";
+import { ChecklistPanel } from "../../ui/Checklist";
 import { ColumnPicker } from "../../ui/quick/ColumnPicker";
 import { HeadingPicker } from "../../ui/quick/HeadingPicker";
 import { IssueRow } from "../../ui/IssueRow";
+import { MoveRepoPicker } from "../../ui/quick/MoveRepoPicker";
 import "./board.css";
 
 /** Priority desc, due asc (none last), number asc (none last), then address (Decision 13). */
@@ -92,6 +104,19 @@ export function BoardMode(props: { tab: Tab; focused: boolean; issues: IssueSumm
   const [edit, setEdit] = createSignal<{ address: string; field: QuickField } | null>(null);
   const [moving, setMoving] = createSignal<string | null>(null);
   const [sending, setSending] = createSignal<string | null>(null);
+  // The card whose checklist is unfolded (one per board tab) and the card the repo picker is on.
+  const [unfolded, setUnfolded] = createSignal<string | null>(null);
+  const [movingRepo, setMovingRepo] = createSignal<string | null>(null);
+  // A card that leaves the board (moved, filtered out, deleted) folds.
+  createEffect(() => {
+    const u = unfolded();
+    if (u !== null && !byAddress().has(u)) setUnfolded(null);
+  });
+  const toggleChecklist = (s: IssueSummary) => {
+    if (unfolded() === s.address) return setUnfolded(null);
+    if (!s.checklist) return notify("no checklist on this row");
+    setUnfolded(s.address);
+  };
 
   const moveCursor = (address: string) => {
     setCursor(tabId(), address);
@@ -200,8 +225,14 @@ export function BoardMode(props: { tab: Tab; focused: boolean; issues: IssueSumm
         tags: field("tags"),
         // X: select every card shown, or clear when all are (as List).
         selectAll: () => setSelected(tabId(), allSelected() ? new Set() : all(order())),
+        checklist: withCurrent(toggleChecklist),
+        moveRepo: withCurrent((s) => {
+          const c = cfg();
+          if (c && canMove(c, s)) setMovingRepo(s.address);
+        }),
         escape: () => {
-          if (selected(tabId()).size > 0) setSelected(tabId(), new Set());
+          if (unfolded() !== null) setUnfolded(null);
+          else if (selected(tabId()).size > 0) setSelected(tabId(), new Set());
           else {
             const el = document.activeElement;
             if (el instanceof HTMLElement && el !== document.body) el.blur();
@@ -232,7 +263,16 @@ export function BoardMode(props: { tab: Tab; focused: boolean; issues: IssueSumm
         facts: (id): RowFacts | null => {
           const s = byAddress().get(id);
           if (!s) return null;
-          return { view: "board", kind: "issue", address: s.address, closed: s.closed, deletable: s.local || s.new_issue };
+          const c = cfg();
+          return {
+            view: "board",
+            kind: "issue",
+            address: s.address,
+            closed: s.closed,
+            deletable: s.local || s.new_issue,
+            checklist: !!s.checklist,
+            movable: c ? canMove(c, s) : false,
+          };
         },
         context: (id, t: MenuTarget): MenuContext => {
           const c = cfg();
@@ -303,7 +343,12 @@ export function BoardMode(props: { tab: Tab; focused: boolean; issues: IssueSumm
                 >
                   <For each={c.issues}>
                     {(s) => (
-                      <DraggableRow address={s.address}>
+                      <DraggableRow
+                        address={s.address}
+                        onDragStart={() => {
+                          if (unfolded() === s.address) setUnfolded(null);
+                        }}
+                      >
                         <IssueRow
                           s={s}
                           config={conf()}
@@ -314,7 +359,24 @@ export function BoardMode(props: { tab: Tab; focused: boolean; issues: IssueSumm
                           onClick={(e) => onRowClick(s, e)}
                           onMenu={(x, y) => menuAt(s.address, x, y)}
                           onOpen={() => openIssue(s)}
+                          unfolded={unfolded() === s.address}
+                          onChecklist={() => toggleChecklist(s)}
                         />
+                        <Show when={unfolded() === s.address}>
+                          <ChecklistPanel address={s.address} onClose={() => setUnfolded(null)} />
+                        </Show>
+                        <Show when={movingRepo() === s.address}>
+                          <MoveRepoPicker
+                            config={conf()}
+                            from={s}
+                            open
+                            onPick={(key) => {
+                              setMovingRepo(null);
+                              void moveTo(qc, s, key);
+                            }}
+                            onClose={() => setMovingRepo(null)}
+                          />
+                        </Show>
                         <Show when={moving() === s.address}>
                           <ColumnPicker
                             columns={props.columns}
@@ -384,7 +446,7 @@ function BoardColumn(props: { col: ColumnView; count: number; onDropIssue(addres
   );
 }
 
-function DraggableRow(props: { address: string; children: unknown }) {
+function DraggableRow(props: { address: string; onDragStart?(): void; children: unknown }) {
   let el!: HTMLDivElement;
   const [dragging, setDragging] = createSignal(false);
   onMount(() => {
@@ -394,7 +456,10 @@ function DraggableRow(props: { address: string; children: unknown }) {
         // Not while a field of the row is being edited: text selection must keep working.
         canDrag: () => !isTextTarget(document.activeElement) || !el.contains(document.activeElement),
         getInitialData: () => dragData({ type: "issue", address: props.address }),
-        onDragStart: () => setDragging(true),
+        onDragStart: () => {
+          setDragging(true);
+          props.onDragStart?.();
+        },
         onDrop: () => setDragging(false),
       }),
     );

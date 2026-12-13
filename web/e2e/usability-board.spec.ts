@@ -46,8 +46,8 @@ test("card menu has the spec's items with keys", async ({ page }) => {
     "Close|c",
     "Select|x",
   ]);
-  // Delete… only for a local or unpushed issue, last.
-  expect(rows.slice(11).every((r) => r === "Delete…|")).toBe(true);
+  // Move to repo… (a local issue with another local repo) and Delete… (local or unpushed), last.
+  expect(rows.slice(11)).toEqual(["Move to repo…|", "Delete…|"]);
   // The menu moved the cursor to the card.
   await expect(boardRow(view, "web#11")).toHaveClass(/(^|\s)cursor(\s|$)/);
   await page.keyboard.press("Escape");

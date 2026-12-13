@@ -1,11 +1,13 @@
-// One issue, one row (board and list): mark, ref in its remote's colour, title, tags, on-TODO dot,
-// new-comment flag, priority, due, estimate, not-pushed and conflict flags. Every field edits in
-// place and sends one request (actions.ts). `edit` lets the view open a field from a key.
+// One issue, one row (board and list): mark, ref in its remote's colour, title, checklist progress
+// (with `onChecklist`), tags, on-TODO dot, new-comment flag, priority, due, estimate, not-pushed
+// and conflict flags. Every field edits in place and sends one request (actions.ts). `edit` lets
+// the view open a field from a key.
 // With `onMenu` the row has the row menu (right click, "⋯"); with `onOpen` a double-click opens it.
 import { useQueryClient } from "@tanstack/solid-query";
 import { Show, createMemo, createSignal } from "solid-js";
 import type { ConfigView, IssueSummary } from "../api/types";
 import { applyIssueField, type QuickField } from "../data/actions";
+import { ChecklistProgress } from "./Checklist";
 import { remoteColorVar, workspaceMarks } from "../lib/views";
 import { DueCell } from "./quick/DueCell";
 import { EstCell } from "./quick/EstCell";
@@ -31,6 +33,10 @@ export function IssueRow(props: {
   onMenu?(x: number, y: number): void;
   /** Opens the issue (double-click). */
   onOpen?(): void;
+  /** The row's checklist panel is unfolded (the view renders the panel). */
+  unfolded?: boolean;
+  /** Unfold / fold the checklist; with it, a row whose issue has items shows `done/total`. */
+  onChecklist?(): void;
 }) {
   const qc = useQueryClient();
   const [titleEdit, setTitleEdit] = createSignal(false);
@@ -91,6 +97,9 @@ export function IssueRow(props: {
       />
       {/* After the title, taking its room only: the fields and flags after it never move or hide. */}
       <Show when={props.onMenu}>{(menu) => <RowMore onOpen={(x, y) => menu()(x, y)} />}</Show>
+      <Show when={props.onChecklist && props.s.checklist}>
+        {(counts) => <ChecklistProgress counts={counts()} open={!!props.unfolded} onToggle={() => props.onChecklist?.()} />}
+      </Show>
       <TagsCell tags={props.s.tags} repo={props.s.repo} open={opened("tags")} onClose={end} onCommit={(v) => apply("tags", v)} />
       <Show when={props.showColumn}>
         <span class="dim">{props.s.column}</span>
