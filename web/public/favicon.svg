@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <!-- iss: a ticked box on violet, unlike the orange GitLab and blue/grey tabs beside it. -->
+  <rect x="1" y="1" width="30" height="30" rx="7" fill="#7c3aed"/>
+  <path d="M8.5 16.5l5 5 10-11" fill="none" stroke="#fff" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
