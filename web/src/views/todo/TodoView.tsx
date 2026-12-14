@@ -8,6 +8,7 @@ import type { IssueSummary, RepoView, TodoLineView, TodoView as TodoData } from 
 import {
   applyIssueCloseToggle,
   applyTaskCloseToggle,
+  ensureHeading,
   issueEditRequest,
   moveTo,
   sendToTodo,
@@ -16,6 +17,7 @@ import {
 } from "../../data/actions";
 import {
   editIssue,
+  todoAdd,
   todoAddHeading,
   todoEditTask,
   todoAddTask,
@@ -41,18 +43,26 @@ import {
   headings,
   isItem,
   lineRef,
+  dropAnchor,
+  dropPlan,
+  dropTarget,
   linesToMove,
   moveTarget,
   relocate,
   rowKeys,
+  sectionHeadingOf,
   sectionSlots,
   sections,
+  selectedLines,
   visibleRows,
+  type DropAnchor,
+  type DropWhere,
   type LineRef,
   type SlotUse,
 } from "../../lib/todo";
 import { workspaceMarks } from "../../lib/views";
-import type { DragData } from "../../shell/dnd";
+import { dropTargetForElements } from "@atlaskit/pragmatic-drag-and-drop/adapter/element-adapter";
+import { readDrag, type DragData } from "../../shell/dnd";
 import { registerCommands, runCommandIn, type Handler } from "../../state/commands";
 import { layoutStore } from "../../state/layoutStore";
 import { openRowMenu, registerRowMenu } from "../../state/rowMenu";
@@ -63,7 +73,7 @@ import { HeadingPicker } from "../../ui/quick/HeadingPicker";
 import { InlineEdit } from "../../ui/quick/InlineEdit";
 import { MoveRepoPicker } from "../../ui/quick/MoveRepoPicker";
 import { RepoPicker } from "../../ui/quick/RepoPicker";
-import { TodoRow, type DropWhere } from "./TodoRow";
+import { TodoRow } from "./TodoRow";
 import "./todo.css";
 
 /** Where the inline add row sits: after the row with this key (null: at the top). */
@@ -381,8 +391,7 @@ export function TodoView(props: { tab: Tab; focused: boolean }) {
     else if (isItem(l)) void todoRemove(qc, { line: i, revision: t.revision });
   };
 
-  const move = (i: number, target: { before: number } | { heading: string }) => {
-    const t = todoQ.data;
+  const move = (i: number, target: { before: number } | { heading: string }, t = todoQ.data) => {
     if (!t || !isItem(t.lines[i])) return;
     setCursorAt(i); // the cursor follows the moved line through the response
     void todoMove(qc, { line: i, ...target, revision: t.revision });
@@ -395,24 +404,109 @@ export function TodoView(props: { tab: Tab; focused: boolean }) {
     if (target) move(i, target);
   };
 
-  const onDrop = (target: number, d: DragData, where: DropWhere) => {
+  /** Move `moving` (in that order) to `anchor`, each found again in the TODO the previous move
+   * returned (`todo`: the TODO to start from); stops at the first failure. The cursor follows the
+   * first line. */
+  const dropLines = async (moving: LineRef[], anchor: DropAnchor, todo?: TodoData) => {
+    let t = todo ?? todoQ.data;
+    if (!t) return false;
+    const first = findLine(t.lines, moving[0]);
+    if (first !== null && !todo) setCursorAt(first);
+    for (const step of dropPlan(moving, anchor)) {
+      const i = findLine(t.lines, step.line);
+      if (i === null) return false;
+      const target = dropTarget(t.lines, i, step.anchor);
+      if (!target) continue;
+      const r = await todoMove(qc, { line: i, ...target, revision: t.revision });
+      if (!r.ok) return false;
+      t = r.value.todo;
+    }
+    const at = findLine(t.lines, moving[0]);
+    if (at !== null) followIndex(at, t);
+    return true;
+  };
+
+  /** A drop on row `target` (`where`: the half of an item row, or a heading), or with `"end"` in
+   * the empty space below the section of `target`. A dragged line that is selected brings the whole
+   * selection; a board issue already on the TODO moves, else is added there. */
+  const onDrop = (target: number, d: DragData, where: DropWhere | "end") => {
     const t = todoQ.data;
     const l = t?.lines[target];
     if (!t || !l) return;
+    const anchor = dropAnchor(t.lines, target, where);
+    if (!anchor) return;
     if (d.type === "todo-line") {
-      if (where === "into") {
-        if (l.heading !== null) move(d.index, { heading: l.heading });
-        return;
-      }
-      const before = where === "top" ? target : target + 1;
-      if (before === d.index || before === d.index + 1) return;
-      move(d.index, { before });
-    } else if (d.type === "issue" && where === "into" && l.heading !== null) {
+      const dragged = t.lines[d.index];
+      if (!dragged || !isItem(dragged)) return;
+      const sel = selected(tabId());
+      const many = sel.has(idOf(d.index));
+      const moving = many ? selectedLines(t.lines, sel).map((i) => lineRef(t.lines[i])) : [lineRef(dragged)];
+      void dropLines(moving, anchor).then((ok) => {
+        // Task lines are selected by their index, which the moves changed.
+        if (ok && many) setSelected(tabId(), new Set());
+      });
+    } else if (d.type === "issue") {
       const s = issueMap().get(d.address);
       if (!s) return notify(`${d.address} is not in the issue list`, "error");
-      void sendToTodo(qc, s, l.heading, t);
+      if (where === "into" && l.heading !== null) {
+        void sendToTodo(qc, s, l.heading, t);
+        return;
+      }
+      if (findLine(t.lines, { address: s.address }) !== null) {
+        void dropLines([{ address: s.address }], anchor);
+        return;
+      }
+      const heading = sectionHeadingOf(t.lines, target);
+      void todoAdd(qc, { address: s.address, heading, revision: t.revision }).then((r) => {
+        if (r.ok) void dropLines([{ address: s.address }], anchor, r.value.todo);
+      });
     }
   };
+
+  /** The empty space of the body (below a section's last row, under the last section): a drop
+   * there goes to the end of the section of the nearest row above the pointer. */
+  const [endMark, setEndMark] = createSignal<number | null>(null);
+  /** The row above the point (y) when it is over no row; null over a row or above every row. */
+  const rowAbove = (body: HTMLElement, y: number): number | null => {
+    let above: number | null = null;
+    for (const el of body.querySelectorAll<HTMLElement>(".todo-row[data-line]")) {
+      const r = el.getBoundingClientRect();
+      if (y >= r.top && y < r.bottom) return null;
+      if (r.bottom <= y) above = Number(el.dataset.line);
+    }
+    return above;
+  };
+  /** The last shown row of the section line `i` is in (where the end marker shows). */
+  const lastShownOf = (i: number): number | null => {
+    const sec = sectionOf(i);
+    if (!sec) return null;
+    const shown = rows().filter((x) => x === sec.headingIndex || sec.items.includes(x));
+    return shown.at(-1) ?? null;
+  };
+  let body!: HTMLDivElement;
+  onMount(() => onCleanup(bodyDrop(body)));
+  const markEnd = (el: Element, at: { dropTargets: { element: Element }[]; input: { clientY: number } }) => {
+    const above = at.dropTargets[0]?.element === el ? rowAbove(body, at.input.clientY) : null;
+    setEndMark(above === null ? null : lastShownOf(above));
+  };
+  const bodyDrop = (el: HTMLElement) =>
+    dropTargetForElements({
+      element: el,
+      canDrop: ({ source }) => {
+        const d = readDrag(source);
+        return d?.type === "todo-line" || d?.type === "issue";
+      },
+      onDragEnter: ({ self, location }) => markEnd(self.element, location.current),
+      onDrag: ({ self, location }) => markEnd(self.element, location.current),
+      onDragLeave: () => setEndMark(null),
+      onDrop: ({ source, self, location }) => {
+        setEndMark(null);
+        if (location.current.dropTargets[0]?.element !== self.element) return;
+        const above = rowAbove(body, location.current.input.clientY);
+        const d = readDrag(source);
+        if (above !== null && d) onDrop(above, d, "end");
+      },
+    });
 
   const keyOf = (i: number | undefined) => (i === undefined ? null : keys()[i]);
 
@@ -477,14 +571,15 @@ export function TodoView(props: { tab: Tab; focused: boolean }) {
    * file order, each found again in the TODO the previous move returned; stops at the first
    * failure. */
   const moveToHeading = async (heading: string) => {
+    // A new heading (HeadingPicker's "New heading…") is added at the end first: lines keep their index.
+    let t = todoQ.data && (await ensureHeading(qc, todoQ.data, heading));
+    if (!t) return;
     const sel = selected(tabId());
     if (sel.size === 0) {
       const i = cursorIndex();
-      if (i !== null && isItem(lines()[i])) move(i, { heading });
+      if (i !== null && isItem(lines()[i])) move(i, { heading }, t);
       return;
     }
-    let t = todoQ.data;
-    if (!t) return;
     const refs = linesToMove(t.lines, sel, heading);
     let n = 0;
     for (const ref of refs) {
@@ -696,7 +791,9 @@ export function TodoView(props: { tab: Tab; focused: boolean }) {
             const p = picker();
             setPicker(null);
             const j = p && pickerLine(p.target);
-            if (j != null) move(j, { heading: h });
+            const t = todoQ.data;
+            // A new heading is added at the end first (its own log entry): line j keeps its index.
+            if (j != null && t) void ensureHeading(qc, t, h).then((n) => n && move(j, { heading: h }, n));
           }}
           onClose={() => setPicker(null)}
         />
@@ -771,7 +868,7 @@ export function TodoView(props: { tab: Tab; focused: boolean }) {
           </div>
         )}
       </Show>
-      <div class="view-body">
+      <div class="view-body" ref={body}>
         <Show when={todoQ.data && config.data} fallback={<div class="view-empty dim">{todoQ.isError ? String(todoQ.error) : "Loading…"}</div>}>
           <Show when={adding() && adding()?.after === null}>{addRow()}</Show>
           <For
@@ -813,6 +910,7 @@ export function TodoView(props: { tab: Tab; focused: boolean }) {
                     onRename={(n) => commit(key, "title", n)}
                     onClick={(e) => onRowClick(i(), e)}
                     onDrop={(d, w) => onDrop(i(), d, w)}
+                    mark={endMark() === i() ? "bottom" : null}
                     onMenu={(x, y) => openRowMenu({ tabId: tabId(), rowId: idOf(i()), x, y })}
                     onOpen={() => openByMouse(i())}
                     unfolded={!!l().address && unfolded() === l().address}

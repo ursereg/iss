@@ -11,6 +11,14 @@ export function headings(lines: TodoLineView[]): string[] {
   return lines.filter((l) => l.kind === "heading" && l.heading !== null).map((l) => l.heading as string);
 }
 
+/** What "New heading…" offers for the typed `query`: its trimmed text when that is not empty, one
+ *  line and no heading has that name; else null. The server checks the rest. */
+export function newHeadingName(existing: string[], query: string): string | null {
+  const name = query.trim();
+  if (name === "" || /[\r\n]/.test(name) || existing.includes(name)) return null;
+  return name;
+}
+
 export interface Section {
   heading: string | null;
   headingIndex: number | null;
@@ -158,10 +166,9 @@ export function priorityText(p: number | null | undefined): string {
   return p ? "!".repeat(Math.min(Math.max(p, 0), 3)) : "";
 }
 
-/** The lines a selection names (issue lines by address, other lines by `"line:" + LineRef`),
- * for a move to `heading`: the issue and task lines in file order, leaving out those already
- * under it and ids whose line is gone. */
-export function linesToMove(lines: TodoLineView[], ids: ReadonlySet<string>, heading: string): LineRef[] {
+/** The line indices a selection names (issue lines by address, other lines by `"line:" + LineRef`),
+ * issue and task lines only, in file order; ids whose line is gone are left out. */
+export function selectedLines(lines: TodoLineView[], ids: ReadonlySet<string>): number[] {
   const at = new Set<number>();
   for (const id of ids) {
     let ref: LineRef;
@@ -176,8 +183,67 @@ export function linesToMove(lines: TodoLineView[], ids: ReadonlySet<string>, hea
     const i = findLine(lines, ref);
     if (i !== null) at.add(i);
   }
-  return [...at]
-    .sort((a, b) => a - b)
-    .filter((i) => isItem(lines[i]) && lines[i].heading !== heading)
+  return [...at].sort((a, b) => a - b).filter((i) => isItem(lines[i]));
+}
+
+/** The lines a selection names, for a move to `heading`: the issue and task lines in file order,
+ * leaving out those already under it and ids whose line is gone. */
+export function linesToMove(lines: TodoLineView[], ids: ReadonlySet<string>, heading: string): LineRef[] {
+  return selectedLines(lines, ids)
+    .filter((i) => lines[i].heading !== heading)
     .map((i) => lineRef(lines[i]));
+}
+
+/** Where on a row a drag is: its upper or lower half (item rows), or onto a heading. */
+export type DropWhere = "top" | "bottom" | "into";
+
+/** Where dropped lines go: right before or after a line (found again after each move), or the end
+ * of a section (by heading; null: the lines before the first heading). */
+export type DropAnchor = { before: LineRef } | { after: LineRef } | { end: string | null };
+
+/** The heading of the section line `i` (a heading or an item) is in; null before the first heading. */
+export function sectionHeadingOf(lines: TodoLineView[], i: number): string | null {
+  for (let j = Math.min(i, lines.length - 1); j >= 0; j--) if (lines[j].kind === "heading") return lines[j].heading;
+  return null;
+}
+
+/** The anchor of a drop on row `target`: its upper half → before it, its lower half → after it, a
+ * heading (or `"end"`: the empty space below a section's last row) → the end of its section. */
+export function dropAnchor(lines: TodoLineView[], target: number, where: DropWhere | "end"): DropAnchor | null {
+  const l = lines[target];
+  if (!l) return null;
+  if (where === "end" || l.kind === "heading") return { end: sectionHeadingOf(lines, target) };
+  if (!isItem(l)) return null;
+  return where === "top" ? { before: lineRef(l) } : where === "bottom" ? { after: lineRef(l) } : null;
+}
+
+const sameRef = (a: LineRef, b: LineRef) => JSON.stringify(a) === JSON.stringify(b);
+
+/** The moves of a drop, in order: the first line to the anchor, each next one right after the one
+ * before it (so the lines land together, in the order given). Nothing when the anchor is one of
+ * the moved lines. */
+export function dropPlan(moving: LineRef[], anchor: DropAnchor): { line: LineRef; anchor: DropAnchor }[] {
+  const at = "before" in anchor ? anchor.before : "after" in anchor ? anchor.after : null;
+  if (at && moving.some((m) => sameRef(m, at))) return [];
+  return moving.map((line, k) => ({ line, anchor: k === 0 ? anchor : { after: moving[k - 1] } }));
+}
+
+/** The `TodoMoveRequest` target putting line `line` at `anchor`, or null when it is there already
+ * or the anchor's line is gone. */
+export function dropTarget(lines: TodoLineView[], line: number, anchor: DropAnchor): MoveTarget | null {
+  const before = (b: number): MoveTarget | null => (b === line || b === line + 1 ? null : { before: b });
+  if ("before" in anchor) {
+    const b = findLine(lines, anchor.before);
+    return b === null ? null : before(b);
+  }
+  if ("after" in anchor) {
+    const a = findLine(lines, anchor.after);
+    return a === null || a === line ? null : before(a + 1);
+  }
+  const sec = sections(lines).find((s) => s.heading === anchor.end);
+  if (!sec) return null;
+  const last = sec.items.at(-1);
+  if (last === line) return null;
+  if (anchor.end !== null) return { heading: anchor.end };
+  return last === undefined ? null : before(last + 1);
 }

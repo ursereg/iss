@@ -1,13 +1,14 @@
 // One TODO.md line as a 22 px row (design 2.5 TODO): a heading (name, dim item count) or an issue /
 // task line showing the line's parts as they are in the file (Decision 12). Every field edits in
-// place; the view turns the new value into the request. Item rows drag; every row is a drop target.
+// place; the view turns the new value into the request. Item rows drag; every row is a drop target
+// (TODO lines and board issues: an item row's upper half → before it, lower half → after it).
 import { draggable, dropTargetForElements } from "@atlaskit/pragmatic-drag-and-drop/adapter/element-adapter";
 import { combine } from "@atlaskit/pragmatic-drag-and-drop/combine";
 import { attachClosestEdge, extractClosestEdge } from "@atlaskit/pragmatic-drag-and-drop-hitbox/closest-edge";
 import { Show, createMemo, createSignal, onCleanup, onMount, type JSX } from "solid-js";
 import type { ConfigView, IssueSummary, TodoLineView } from "../../api/types";
 import type { QuickField } from "../../data/actions";
-import { isItem, type SlotUse } from "../../lib/todo";
+import { isItem, type DropWhere, type SlotUse } from "../../lib/todo";
 import { remoteColorVar, workspaceMarks } from "../../lib/views";
 import { dragData, readDrag, type DragData } from "../../shell/dnd";
 import { DueCell } from "../../ui/quick/DueCell";
@@ -24,7 +25,7 @@ import { RowMore } from "../../ui/RowMore";
 import { dblClickOpens, keepsContextMenu } from "../../ui/rowMouse";
 import "./todo.css";
 
-export type DropWhere = "top" | "bottom" | "into";
+export type { DropWhere };
 
 export function TodoRow(props: {
   line: TodoLineView;
@@ -51,6 +52,8 @@ export function TodoRow(props: {
   onRename(name: string): void;
   onClick(e: MouseEvent): void;
   onDrop(d: DragData, where: DropWhere): void;
+  /** A drop marker the view shows on this row (a drop in the empty space below its section: "bottom"). */
+  mark?: DropWhere | null;
   /** Open the row menu at this point (right click, the "⋯" button). */
   onMenu(x: number, y: number): void;
   /** Double click: open the row's issue (issue lines; the view ignores other lines). */
@@ -81,10 +84,11 @@ export function TodoRow(props: {
           canDrop: ({ source }) => {
             const d = readDrag(source);
             if (d?.type === "todo-line") return d.index !== props.line.index;
-            return d?.type === "issue" && heading();
+            return d?.type === "issue";
           },
           getData: ({ input, element }) =>
             heading() ? {} : attachClosestEdge({}, { input, element, allowedEdges: ["top", "bottom"] }),
+          onDragEnter: ({ self }) => setDrop(where(self.data)),
           onDrag: ({ self }) => setDrop(where(self.data)),
           onDragLeave: () => setDrop(null),
           onDrop: ({ source, self }) => {
@@ -149,9 +153,9 @@ export function TodoRow(props: {
         cursor: props.cursor,
         selected: props.selected,
         pending: props.pending,
-        "drop-top": drop() === "top",
-        "drop-bottom": drop() === "bottom",
-        "drop-into": drop() === "into",
+        "drop-top": (drop() ?? props.mark) === "top",
+        "drop-bottom": (drop() ?? props.mark) === "bottom",
+        "drop-into": (drop() ?? props.mark) === "into",
       }}
       data-line={props.line.index}
       data-kind={props.line.kind}

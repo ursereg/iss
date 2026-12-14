@@ -2,6 +2,9 @@ import { describe, expect, test } from "vitest";
 import type { TodoLineView, WorkspaceView } from "../api/types";
 import {
   columnForMark,
+  dropAnchor,
+  dropPlan,
+  dropTarget,
   findLine,
   headings,
   isItem,
@@ -9,12 +12,17 @@ import {
   linesToMove,
   markOfColumn,
   moveTarget,
+  newHeadingName,
   priorityText,
   relocate,
   rowKeys,
+  sectionHeadingOf,
   sectionSlots,
   sections,
+  selectedLines,
   visibleRows,
+  type DropAnchor,
+  type MoveTarget,
 } from "./todo";
 
 // Built like the real /api/todo answer: every line, with the section heading it falls under.
@@ -233,5 +241,107 @@ describe("sectionSlots", () => {
     expect(m.get(7)).toEqual({ prio: false, due: false, est: true });
     expect(m.has(0)).toBe(false);
     expect(m.has(3)).toBe(false);
+  });
+});
+
+describe("newHeadingName", () => {
+  test("offers the trimmed name unless empty, multi-line or already a heading", () => {
+    expect(newHeadingName(["Now", "Later"], "  Soon ")).toBe("Soon");
+    expect(newHeadingName(["Now", "Later"], "Later")).toBeNull();
+    expect(newHeadingName(["Now"], "now")).toBe("now");
+    expect(newHeadingName([], "   ")).toBeNull();
+    expect(newHeadingName([], "a\nb")).toBeNull();
+  });
+});
+
+describe("drop on the TODO", () => {
+  type Row = [string, string, Partial<TodoLineView>?];
+  const task = (t: string): Row => ["task", `- [ ] ${t}`, { mark: " ", title: t }];
+  const rowsOf = (): Row[] => [
+    ["heading", "## Now"], // 0
+    task("a"), // 1
+    task("b"), // 2
+    ["other", ""], // 3
+    ["heading", "## Later"], // 4
+    task("c"), // 5
+    task("d"), // 6
+    ["other", ""], // 7
+    ["heading", "## Empty"], // 8
+  ];
+  // The server's move (iss.todo.move_line): before a line, or to the end of a section before its blank lines.
+  function apply(rows: Row[], i: number, t: MoveTarget): Row[] {
+    const line = rows[i];
+    const rest = [...rows.slice(0, i), ...rows.slice(i + 1)];
+    let at: number;
+    if ("before" in t) at = t.before > i ? t.before - 1 : t.before;
+    else {
+      const h = rest.findIndex((r) => r[0] === "heading" && r[1] === `## ${t.heading}`);
+      let end = rest.findIndex((r, j) => j > h && r[0] === "heading");
+      if (end < 0) end = rest.length;
+      while (end > h + 1 && rest[end - 1][1] === "") end--;
+      at = end;
+    }
+    return [...rest.slice(0, at), line, ...rest.slice(at)];
+  }
+  /** Runs a drop as the view does: each step found again in the lines the previous move left. */
+  function drop(rows: Row[], moving: number[], anchor: DropAnchor): string[] {
+    let l = build(rows);
+    const refs = moving.map((i) => lineRef(l[i]));
+    for (const step of dropPlan(refs, anchor)) {
+      const i = findLine(l, step.line);
+      expect(i).not.toBeNull();
+      const t = dropTarget(l, i as number, step.anchor);
+      if (!t) continue;
+      rows = apply(rows, i as number, t);
+      l = build(rows);
+    }
+    return rows.map((r) => r[1].replace("- [ ] ", ""));
+  }
+  const l = build(rowsOf());
+
+  test("the upper half of a row is before it, the lower half after it, a heading and the space below a section the end of it", () => {
+    expect(dropAnchor(l, 5, "top")).toEqual({ before: lineRef(l[5]) });
+    expect(dropAnchor(l, 5, "bottom")).toEqual({ after: lineRef(l[5]) });
+    expect(dropAnchor(l, 4, "into")).toEqual({ end: "Later" });
+    expect(dropAnchor(l, 1, "end")).toEqual({ end: "Now" });
+    expect(dropAnchor(l, 8, "end")).toEqual({ end: "Empty" });
+    expect(dropAnchor(l, 3, "top")).toBeNull();
+    expect(sectionHeadingOf(l, 6)).toBe("Later");
+  });
+
+  test("dropTarget maps an anchor to the move request", () => {
+    expect(dropTarget(l, 1, { before: lineRef(l[5]) })).toEqual({ before: 5 });
+    expect(dropTarget(l, 1, { after: lineRef(l[5]) })).toEqual({ before: 6 });
+    expect(dropTarget(l, 1, { end: "Later" })).toEqual({ heading: "Later" });
+    expect(dropTarget(l, 1, { end: "Empty" })).toEqual({ heading: "Empty" });
+    // Already there: no write.
+    expect(dropTarget(l, 1, { before: lineRef(l[2]) })).toBeNull();
+    expect(dropTarget(l, 2, { after: lineRef(l[1]) })).toBeNull();
+    expect(dropTarget(l, 2, { end: "Now" })).toBeNull();
+    expect(dropTarget(l, 1, { after: lineRef(l[1]) })).toBeNull();
+    // The anchor's line is gone, or the section is.
+    expect(dropTarget(l, 1, { before: { kind: "task", text: "- [ ] zz", index: 5 } })).toBeNull();
+    expect(dropTarget(l, 1, { end: "Gone" })).toBeNull();
+  });
+
+  test("a line lands before or after a row in another section, or at its end", () => {
+    expect(drop(rowsOf(), [1], { before: lineRef(l[6]) })).toEqual(["## Now", "b", "", "## Later", "c", "a", "d", "", "## Empty"]);
+    expect(drop(rowsOf(), [1], { after: lineRef(l[6]) })).toEqual(["## Now", "b", "", "## Later", "c", "d", "a", "", "## Empty"]);
+    expect(drop(rowsOf(), [6], { before: lineRef(l[1]) })).toEqual(["## Now", "d", "a", "b", "", "## Later", "c", "", "## Empty"]);
+    expect(drop(rowsOf(), [1], { end: "Later" })).toEqual(["## Now", "b", "", "## Later", "c", "d", "a", "", "## Empty"]);
+  });
+
+  test("a selection moves together, in file order", () => {
+    // a and c (two sections) after d; then before b.
+    expect(drop(rowsOf(), [1, 5], { after: lineRef(l[6]) })).toEqual(["## Now", "b", "", "## Later", "d", "a", "c", "", "## Empty"]);
+    expect(drop(rowsOf(), [1, 5], { before: lineRef(l[2]) })).toEqual(["## Now", "a", "c", "b", "", "## Later", "d", "", "## Empty"]);
+    expect(drop(rowsOf(), [2, 6], { end: "Empty" })).toEqual(["## Now", "a", "", "## Later", "c", "", "## Empty", "b", "d"]);
+    // Dropped on one of its own lines: nothing.
+    expect(dropPlan([lineRef(l[1]), lineRef(l[5])], { after: lineRef(l[5]) })).toEqual([]);
+  });
+
+  test("selectedLines: the selection's item lines in file order", () => {
+    const ids = new Set(["line:" + JSON.stringify(lineRef(l[5])), "line:" + JSON.stringify(lineRef(l[0])), "line:" + JSON.stringify(lineRef(l[1]))]);
+    expect(selectedLines(l, ids)).toEqual([1, 5]);
   });
 });
