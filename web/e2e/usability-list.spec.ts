@@ -3,7 +3,7 @@
 // key on a cursor row that had to be scrolled to. Writes web#4, mgmt#3 and mgmt#5 only, each set back.
 import type { Locator, Page } from "@playwright/test";
 import fs from "node:fs";
-import { cursorOn, expect, file, issuePath, listRow, openView, read, start, tab, test, viewOf } from "./helpers";
+import { cursorOn, expect, file, issuePath, listRow, openView, read, revealListRow, start, tab, test, viewOf } from "./helpers";
 
 async function openList(page: Page, ws: "home" | "work"): Promise<Locator> {
   // The menu offers the list of the workspace in use (home is the default).
@@ -43,16 +43,21 @@ test("Move to column for one row without selecting it", async ({ page }) => {
   const p = issuePath("work/example/web/4");
   const before = read(p);
   const row = listRow(view, "Table header sticks under navbar");
+  await revealListRow(view, row);
 
   await pick(page, row, ["Move to column", "backlog"]);
   await expect.poll(() => read(p)).not.toBe(before);
+  // The row moves to its column's place in the order: with the issues earlier specs add it can be
+  // outside the rendered rows.
+  await revealListRow(view, row);
   await expect(row.locator(".list-column")).toContainText("backlog");
   await expect(view.locator(".list-row.selected")).toHaveCount(0);
   await expect(page.locator(".bulk")).toHaveCount(0);
 
   await pick(page, row, ["Move to column", "doing"]);
-  await expect(row.locator(".list-column")).toContainText("doing");
   await expect.poll(() => body(read(p))).toBe(body(before));
+  await revealListRow(view, row);
+  await expect(row.locator(".list-column")).toContainText("doing");
 });
 
 test("on a selection: 2 selected, Priority applies to both", async ({ page }) => {

@@ -118,6 +118,21 @@ export async function cursorOn(row: Locator): Promise<void> {
 
 export const listRow = (view: Locator, text: string): Locator => view.locator(".list-row", { hasText: text });
 
+/** Scrolls a list view until `row` is among its rendered rows (the list is virtualised: with
+ *  enough issues, a row far from the scroll position is not in the page at all). */
+export async function revealListRow(view: Locator, row: Locator): Promise<void> {
+  if (await row.count()) return;
+  const scroll = view.locator(".list-scroll");
+  await scroll.evaluate((el) => el.scrollTo(0, 0));
+  await expect
+    .poll(async () => {
+      if (await row.count()) return true;
+      await scroll.evaluate((el) => el.scrollBy(0, el.clientHeight / 2));
+      return false;
+    }, { intervals: [50] })
+    .toBe(true);
+}
+
 /** A dock tab by its name (its label may carry a count or a running dot after the name). */
 export const dockTab = (page: Page, name: string): Locator =>
   page.locator(".dock-strip [role=tab]", { hasText: new RegExp(`^${esc(name)}\\b`) });
