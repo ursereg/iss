@@ -12,7 +12,7 @@ import type {
 } from "../api/types";
 import { columnForMark, headings } from "../lib/todo";
 import { setSettings, settings } from "../state/settingsStore";
-import { editIssue, moveIssue, todoAdd, todoEditTask } from "./mutations";
+import { editIssue, moveIssue, todoAdd, todoAddHeading, todoEditTask } from "./mutations";
 import { notify } from "./notices";
 
 export type QuickField = "title" | "mark" | "priority" | "due" | "estimate" | "tags";
@@ -201,10 +201,35 @@ export async function sendToTodo(
     return "already";
   }
   if (heading === null && headings(todo.lines).length > 0) return "ask";
-  const r = await todoAdd(qc, { address: s.address, heading, revision: todo.revision });
-  if (!r.ok) return "failed";
+  return (await addToTodo(qc, s.address, heading, todo)) ? "sent" : "failed";
+}
+
+/**
+ * `heading` in the TODO (HeadingPicker's "New heading…"): the TODO as it is when the heading is
+ * there, else the heading is added at the end of TODO.md first — the TODO view's + heading write
+ * (`/api/todo/add-heading`), its own log entry. Returns the TODO to write against next, or null
+ * when adding it failed (the notice is shown).
+ */
+export async function ensureHeading(qc: QueryClient, todo: TodoView, heading: string): Promise<TodoView | null> {
+  if (headings(todo.lines).includes(heading)) return todo;
+  const r = await todoAddHeading(qc, { name: heading, before: null, revision: todo.revision });
+  return r.ok ? r.value.todo : null;
+}
+
+/** Add `address` to the TODO under `heading` (made first when new: two log entries, the heading's
+ * and the line's), or at the end of the file for null; remembers the heading for `t`. */
+export async function addToTodo(
+  qc: QueryClient,
+  address: string,
+  heading: string | null,
+  todo: TodoView,
+): Promise<boolean> {
+  const t = heading === null ? todo : await ensureHeading(qc, todo, heading);
+  if (!t) return false;
+  const r = await todoAdd(qc, { address, heading, revision: t.revision });
+  if (!r.ok) return false;
   if (heading !== null) setSettings({ lastHeading: heading });
-  return "sent";
+  return true;
 }
 
 function sectionHeading(todo: TodoView, index: number): string | null {

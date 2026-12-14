@@ -392,7 +392,7 @@ export function BoardMode(props: { tab: Tab; focused: boolean; issues: IssueSumm
                         <Show when={sending() === s.address}>
                           <HeadingPicker
                             headings={todo.data ? headings(todo.data.lines) : []}
-                            current={todo.data ? (todoHeadingFor(todo.data) ?? undefined) : undefined}
+                            initial={todo.data ? (todoHeadingFor(todo.data) ?? undefined) : undefined}
                             open
                             onPick={(h) => {
                               setSending(null);

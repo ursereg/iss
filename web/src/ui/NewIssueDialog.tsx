@@ -2,17 +2,23 @@
 // line (`Title #tag !! [date] est:2h`) and an optional description. Enter in the line or Ctrl+Enter
 // creates; Alt+Enter (`Create and open`) also opens the issue tab. A refusal stays in the dialog.
 // Escape closes it; the text is kept until the next open, the repo is chosen afresh each time.
+// "To TODO" (none by default, reset on each open) adds the new issue to the TODO under a heading,
+// a new one included: client-side after the create (`/api/issues/new` takes no TODO heading), so
+// the log gets the create, then the heading if new, then the TODO line.
 import { Dialog } from "@kobalte/core/dialog";
 import { useQueryClient } from "@tanstack/solid-query";
 import { createEffect, createSignal, For, on, Show } from "solid-js";
+import { addToTodo } from "../data/actions";
 import { notify } from "../data/notices";
-import { useConfig, useIssueMap } from "../data/queries";
+import { useConfig, useIssueMap, useTodo } from "../data/queries";
 import { newIssue } from "../data/mutations";
 import { focusedTab, openView } from "../lib/layout";
 import { defaultRepo, LAST_REPO_KEY, repoGroups } from "../lib/newIssue";
+import { headings } from "../lib/todo";
 import { closeNewIssue, newIssueOpen } from "../state/dialogs";
 import { layoutStore } from "../state/layoutStore";
 import { cursor } from "../state/selectionStore";
+import { HeadingPicker } from "./quick/HeadingPicker";
 import "./dialog.css";
 
 function lastRepo(): string | null {
@@ -35,12 +41,17 @@ export function NewIssueDialog() {
   const qc = useQueryClient();
   const config = useConfig();
   const issues = useIssueMap();
+  const todo = useTodo();
   const [repo, setRepo] = createSignal("");
   const [line, setLine] = createSignal("");
   const [body, setBody] = createSignal("");
   const [error, setError] = createSignal<string | null>(null);
   const [busy, setBusy] = createSignal(false);
+  const [toTodo, setToTodo] = createSignal<string | null>(null);
+  const [picking, setPicking] = createSignal(false);
   let lineEl: HTMLInputElement | undefined;
+  // A signal, not a `let`: the picker below is created before the ref is set.
+  const [contentEl, setContentEl] = createSignal<HTMLDivElement>();
 
   const groups = () => (config.data ? repoGroups(config.data) : []);
 
@@ -58,6 +69,8 @@ export function NewIssueDialog() {
     on(newIssueOpen, (open) => {
       if (!open) return;
       setError(null);
+      setToTodo(null);
+      setPicking(false);
       setRepo(pickRepo());
     }),
   );
@@ -91,6 +104,12 @@ export function NewIssueDialog() {
     notify(`created ${res.issue?.short_ref ?? res.address}`);
     for (const e of res.report) notify(e.msg, e.kind === "error" ? "error" : "info");
     rememberRepo(where);
+    const heading = toTodo();
+    const t = todo.data;
+    if (heading !== null) {
+      if (!t) notify("the TODO hasn't loaded yet; the issue was not added to it", "error");
+      else await addToTodo(qc, res.address, heading, t); // a failure says why in a notice
+    }
     setLine("");
     setBody("");
     closeNewIssue();
@@ -127,11 +146,16 @@ export function NewIssueDialog() {
         <Dialog.Overlay class="dialog-overlay" />
         <div class="dialog-pos">
           <Dialog.Content
+            ref={setContentEl}
             class="dialog new-issue"
             onKeyDown={onKeyDown}
             onOpenAutoFocus={(e) => {
+              // Focus the line once the focus trap is listening (a microtask: the trap's listener
+              // is attached after this event, in the same flush). Focused before that, the trap
+              // has no element to return to, so a late focus elsewhere — e.g. the `+` menu
+              // closing just before `n` refocusing its trigger — would leave the dialog unfocused.
               e.preventDefault();
-              lineEl?.focus();
+              queueMicrotask(() => lineEl?.focus());
             }}
           >
             <div class="dialog-head">
@@ -171,6 +195,36 @@ export function NewIssueDialog() {
               value={line()}
               onInput={(e) => setLine(e.currentTarget.value)}
             />
+            <div class="new-todo">
+              <span class="dim">To TODO</span>
+              <span class="new-todo-anchor">
+                <button
+                  class="ctl"
+                  aria-label="To TODO"
+                  title="Add the new issue to the TODO under a heading"
+                  onClick={() => setPicking(true)}
+                >
+                  {toTodo() ?? "none"} ▾
+                </button>
+                <HeadingPicker
+                  headings={todo.data ? headings(todo.data.lines) : []}
+                  current={toTodo() ?? undefined}
+                  none="none"
+                  class="dialog-pop"
+                  mount={contentEl()}
+                  open={picking()}
+                  onPick={(h) => {
+                    setPicking(false);
+                    setToTodo(h);
+                  }}
+                  onNone={() => {
+                    setPicking(false);
+                    setToTodo(null);
+                  }}
+                  onClose={() => setPicking(false)}
+                />
+              </span>
+            </div>
             <textarea
               class="mono"
               aria-label="Description"

@@ -19,13 +19,26 @@ export interface PickItem {
 export function Picker(props: {
   items: PickItem[];
   open: boolean;
+  /** Where the thing is now: marked, active on open, and picking it changes nothing (closes). */
   current?: string;
+  /** Active on open without `current`'s meaning (a default such as the last-used heading):
+   *  picking it is an ordinary pick. */
+  initial?: string;
   /** A text box that filters the list (label, key and hint). Without it, letters jump to an item. */
   typeahead?: boolean;
   /** 1–9 pick the n-th item. */
   digits?: boolean;
   placeholder?: string;
   empty?: string;
+  /** With `typeahead`: an extra item after the matches for what is typed (e.g. "New heading…"),
+   *  or null for none. */
+  create?: (query: string) => PickItem | null;
+  /** Extra class on the popover (e.g. to sit above a dialog). */
+  class?: string;
+  /** Where the popover is mounted (default: the body). Inside a modal dialog, pass the dialog's
+   *  content: mounted outside it, the dialog marks the popover aria-hidden and its focus trap
+   *  takes the focus back from the popover's input. */
+  mount?: Node;
   onPick(key: string): void;
   onClose(): void;
 }) {
@@ -36,8 +49,9 @@ export function Picker(props: {
 
   const shown = createMemo(() => {
     const q = query().trim().toLowerCase();
-    if (!q) return props.items;
-    return props.items.filter((i) => `${i.label} ${i.key} ${i.hint ?? ""}`.toLowerCase().includes(q));
+    const found = q ? props.items.filter((i) => `${i.label} ${i.key} ${i.hint ?? ""}`.toLowerCase().includes(q)) : props.items;
+    const extra = props.typeahead && props.create ? props.create(query()) : null;
+    return extra ? [...found, extra] : found;
   });
 
   // Reset only when it opens, not when the list refreshes underneath.
@@ -47,7 +61,10 @@ export function Picker(props: {
       (open) => {
         if (!open) return;
         setQuery("");
-        const cur = untrack(() => props.items.findIndex((i) => i.key === props.current));
+        const cur = untrack(() => {
+          const at = props.current ?? props.initial;
+          return props.items.findIndex((i) => i.key === at);
+        });
         setActive(cur < 0 ? 0 : cur);
       },
     ),
@@ -80,9 +97,9 @@ export function Picker(props: {
   return (
     <Popover open={props.open} onOpenChange={(o) => !o && props.onClose()} placement="bottom-start" gutter={0}>
       <Popover.Anchor as="span" class="quick-anchor" />
-      <Popover.Portal>
+      <Popover.Portal mount={props.mount}>
         <Popover.Content
-          class="quick-pop"
+          class={props.class ? `quick-pop ${props.class}` : "quick-pop"}
           onKeyDown={onKeyDown}
           onOpenAutoFocus={(e: Event) => {
             e.preventDefault();

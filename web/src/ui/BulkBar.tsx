@@ -5,6 +5,7 @@
 import { useQueryClient } from "@tanstack/solid-query";
 import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, untrack } from "solid-js";
 import type { PartResultView, TodoView } from "../api/types";
+import { ensureHeading } from "../data/actions";
 import { bulkEdit, undoEntry } from "../data/mutations";
 import { notify } from "../data/notices";
 import { useConfig, useIssueMap, useTodo } from "../data/queries";
@@ -99,7 +100,7 @@ export function BulkBar(props: {
     setPick(null);
     setConfirm(false);
     if (count() === 0) return;
-    const t = todo.data;
+    let t = todo.data;
     const todoAction = a.kind === "toTodo" || a.kind === "removeFromTodo";
     if (todoAction && !t) return notify("the TODO hasn't loaded yet", "error");
     const { req, ignored } = bulkRequest(props.ids, a, t);
@@ -108,6 +109,13 @@ export function BulkBar(props: {
       return notify("Nothing in the selection takes this; headings and other lines are left alone.");
     }
     setBusy(true);
+    // "New heading…": the heading is added first (its own log entry), the bulk write goes under it.
+    if (a.kind === "toTodo" && t) {
+      const made = await ensureHeading(qc, t, a.heading);
+      if (!made) return setBusy(false);
+      t = made;
+      req.todo_revision = made.revision;
+    }
     const r = await bulkEdit(qc, req);
     setBusy(false);
     if (!r.ok) return setResult(null); // 409: refetched and said why; nothing was written

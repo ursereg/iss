@@ -84,3 +84,20 @@
   margin-right: auto;
   font-size: var(--fs-status);
 }
+
+/* "To TODO" in the new-issue dialog: a label and the heading picker's button. */
+.new-todo {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.new-todo-anchor {
+  display: inline-flex;
+  align-items: center;
+}
+
+/* A picker opened from a dialog sits above it. */
+.quick-pop.dialog-pop {
+  z-index: 210;
+}

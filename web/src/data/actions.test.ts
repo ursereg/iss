@@ -3,7 +3,9 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { ConfigView, IssueSummary, TodoLineView, TodoView } from "../api/types";
 import { setSettings } from "../state/settingsStore";
 import {
+  addToTodo,
   closeToggleRequest,
+  ensureHeading,
   issueEditRequest,
   moveTo,
   sendToTodo,
@@ -135,6 +137,34 @@ describe("send to todo", () => {
     expect(r).toBe("sent");
     expect(JSON.parse(fetchMock.mock.calls[0][1].body as string)).toEqual({ address: "me/api#1", heading: "Later", revision: "t3" });
     expect(todoHeadingFor(todo)).toBe("Later");
+  });
+
+  test("a new heading is added at the end first, then the issue under it", async () => {
+    const withSoon: TodoView = {
+      revision: "t4",
+      lines: [...todo.lines, { index: 3, kind: "heading", text: "## Soon", heading: "Soon" }],
+    };
+    const after: TodoView = { ...withSoon, revision: "t5" };
+    const replies = [withSoon, after];
+    const fetchMock = vi.fn(async (_url: string, _init: RequestInit) =>
+      new Response(JSON.stringify({ todo: replies.shift(), renamed: {}, report: [] }), { status: 200, headers: { "Content-Type": "application/json" } }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await sendToTodo(new QueryClient(), summary(), "Soon", todo)).toBe("sent");
+    expect(fetchMock.mock.calls.map((c) => c[0])).toEqual(["/api/todo/add-heading", "/api/todo/add"]);
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body as string)).toEqual({ name: "Soon", before: null, revision: "t3" });
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body as string)).toEqual({ address: "me/api#1", heading: "Soon", revision: "t4" });
+    expect(todoHeadingFor(withSoon)).toBe("Soon");
+  });
+
+  test("an existing heading is not added again; a failed add-heading sends nothing more", async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ detail: "bad name" }), { status: 400 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const qc = new QueryClient();
+    expect(await ensureHeading(qc, todo, "Later")).toBe(todo);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(await addToTodo(qc, "me/api#1", " x", todo)).toBe(false);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   test("no heading asks when the file has headings", async () => {

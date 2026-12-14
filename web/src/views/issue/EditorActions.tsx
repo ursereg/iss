@@ -106,7 +106,7 @@ export function EditorActions(props: { ed: Editor }) {
         </button>
         <HeadingPicker
           headings={todo.data ? headings(todo.data.lines) : []}
-          current={
+          initial={
             todo.data ? (todoHeadingFor(todo.data) ?? undefined) : undefined
           }
           open={sending()}
