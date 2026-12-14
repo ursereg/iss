@@ -4,6 +4,7 @@
 // Images become links (no request to a remote host, no tracking pixels). The output of
 // `renderMarkdown` / `renderInline` is the only issue text that may reach `innerHTML`.
 import MarkdownIt from "markdown-it";
+import type { ChecklistItem } from "./checklist";
 
 const md = new MarkdownIt({ html: false, linkify: true, breaks: false });
 
@@ -36,6 +37,53 @@ md.renderer.rules.image = (tokens, idx) => {
 
 export function renderMarkdown(src: string): string {
   return md.render(src);
+}
+
+// Task boxes (checklists spec): which list items get a box is decided by `parseChecklist` alone,
+// never by markdown-it, so a box's `data-line` is the line `tickItem` flips. A list item gets one
+// when its bullet line is a parsed item and its paragraph starts with the item's `[ ]`; the box is
+// a token of the app's own (not HTML from the text), so raw HTML stays off.
+type TaskEnv = {
+  tasks?: { byLine: Map<number, ChecklistItem>; offset: number; disabled?: string };
+};
+
+const MARK = /^\[[ xX]\]\s+/;
+
+md.core.ruler.after("block", "task_boxes", (state) => {
+  const tasks = (state.env as TaskEnv).tasks;
+  if (!tasks) return;
+  const ts = state.tokens;
+  for (let i = 0; i + 2 < ts.length; i++) {
+    const li = ts[i];
+    if (li.type !== "list_item_open" || !li.map) continue;
+    const item = tasks.byLine.get(li.map[0] + tasks.offset);
+    const inline = ts[i + 2];
+    if (!item || ts[i + 1].type !== "paragraph_open" || inline.type !== "inline") continue;
+    const m = MARK.exec(inline.content);
+    if (!m) continue;
+    inline.content = inline.content.slice(m[0].length);
+    const box = new state.Token("task_box", "input", 0);
+    box.meta = { line: item.line, checked: item.checked, disabled: tasks.disabled };
+    ts.splice(i + 2, 0, box);
+  }
+});
+
+md.renderer.rules.task_box = (tokens, idx) => {
+  const { line, checked, disabled } = tokens[idx].meta as { line: number; checked: boolean; disabled?: string };
+  const off = disabled === undefined ? "" : ` disabled title="${md.utils.escapeHtml(disabled)}"`;
+  return `<input type="checkbox" class="md-task" data-line="${Number(line)}"${checked ? " checked" : ""}${off}>`;
+};
+
+/**
+ * `renderMarkdown` with a checkbox (`input.md-task[data-line]`) for each of `items` (from
+ * `parseChecklist` of the full description). `src` is the description or a part of it that starts
+ * `offset` lines in (the Preview's excerpt). `disabled` disables every box, with that title.
+ */
+export function renderDescription(src: string, items: ChecklistItem[], opts: { offset?: number; disabled?: string } = {}): string {
+  // markdown-it also breaks lines at a lone "\r", which `parseChecklist` doesn't: no boxes then.
+  if (!items.length || /\r(?!\n)/.test(src)) return md.render(src);
+  const env: TaskEnv = { tasks: { byLine: new Map(items.map((it) => [it.line, it])), offset: opts.offset ?? 0, disabled: opts.disabled } };
+  return md.render(src, env);
 }
 
 /** One line of issue text (a checklist item) as inline HTML: no paragraph, same safety as `renderMarkdown`. */

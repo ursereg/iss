@@ -148,3 +148,17 @@
   position: relative;
   display: inline-flex;
 }
+
+/* Checklist items rendered as boxes (DescriptionHtml): the box replaces the bullet. */
+.pv-md li:has(> input.md-task),
+.pv-md li:has(> p:first-child > input.md-task) {
+  list-style: none;
+}
+.pv-md input.md-task {
+  margin: 0 0.4em 0 -1.3em;
+  vertical-align: middle;
+  cursor: pointer;
+}
+.pv-md input.md-task:disabled {
+  cursor: not-allowed;
+}

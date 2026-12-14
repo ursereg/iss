@@ -12,6 +12,7 @@ import { notify } from "../data/notices";
 import { qk, useConfig, useIssue, useIssueMap, useTodo } from "../data/queries";
 import { focusedTab, openView } from "../lib/layout";
 import { excerpt, renderMarkdown } from "../lib/markdown";
+import { DescriptionHtml } from "../ui/DescriptionHtml";
 import { findLine, lineRef, type LineRef } from "../lib/todo";
 import { remoteColorVar, workspaceMarks } from "../lib/views";
 import { layoutStore } from "../state/layoutStore";
@@ -98,6 +99,11 @@ export function IssueContent(props: { address: string; full?: boolean }) {
     const d = issue.data?.description ?? "";
     return props.full ? d : excerpt(d);
   };
+  // The excerpt drops leading blank lines: its line 0 is this line of the description.
+  const offset = () => {
+    const lead = props.full ? null : /^(\s*\n)+/.exec(issue.data?.description ?? "");
+    return lead ? lead[0].split("\n").length - 1 : 0;
+  };
   const cut = () => !props.full && excerpt(issue.data?.description ?? "") !== (issue.data?.description ?? "").trim();
 
   return (
@@ -174,7 +180,7 @@ export function IssueContent(props: { address: string; full?: boolean }) {
               </div>
             </Show>
             <Show when={description().trim() !== ""}>
-              <div class="pv-md pv-desc" classList={{ cut: cut() }} innerHTML={renderMarkdown(description())} />
+              <DescriptionHtml class="pv-desc" classList={{ cut: cut() }} src={description()} offset={offset()} issue={issue.data} />
             </Show>
             <Show when={issue.data && description().trim() === ""}>
               <div class="row dim">No description.</div>

@@ -2,9 +2,10 @@
 // by side (the default, remembered in the browser). Written after a pause in typing, on blur and
 // when the editor unmounts (useEditor); the typed text stays as typed while the server stores it
 // trimmed (Review Focus 2). `#desc-<tabId>` is what `Enter` focuses. Issue text reaches innerHTML
-// only through renderMarkdown.
+// only through renderDescription (DescriptionHtml); its checklist boxes tick the stored description,
+// so they are disabled while the field holds text the file doesn't.
 import { For, Show, createEffect, createSignal, on } from "solid-js";
-import { renderMarkdown } from "../../lib/markdown";
+import { DescriptionHtml } from "../../ui/DescriptionHtml";
 import { BothVersions } from "./BothVersions";
 import { DESC_MODES, DESC_MODE_KEY, parseDescMode, type DescMode } from "./description";
 import type { Editor } from "./useEditor";
@@ -36,6 +37,13 @@ export function DescriptionPane(props: { ed: Editor }) {
   const id = `desc-${ed.tabId}`;
   const text = () => String(ed.value("description") ?? "");
   const clash = () => ed.clash("description");
+  // The server stores the text trimmed, and a saved draft can stay as typed: compare trimmed, and
+  // render the stored description when they agree, so the boxes' lines are the file's.
+  const unsaved = () => {
+    const issue = ed.issue();
+    return !issue || !!clash() || ed.busy() || text().trim() !== issue.description.trim();
+  };
+  const shown = () => (unsaved() ? text() : (ed.issue()?.description ?? ""));
 
   // "saved" once a write of this editor has finished, "saving…" while one runs.
   const [didSave, setDidSave] = createSignal(false);
@@ -80,7 +88,7 @@ export function DescriptionPane(props: { ed: Editor }) {
         <Show when={mode() !== "source"}>
           <div class="desc-preview" id={mode() === "preview" ? id : undefined} tabIndex={mode() === "preview" ? -1 : undefined}>
             <Show when={text().trim() !== ""} fallback={<div class="row dim">No description.</div>}>
-              <div class="pv-md" innerHTML={renderMarkdown(text())} />
+              <DescriptionHtml src={shown()} issue={ed.issue()} disabled={unsaved() ? "save or discard first" : undefined} />
             </Show>
           </div>
         </Show>

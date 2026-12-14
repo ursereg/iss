@@ -1,5 +1,9 @@
 import { describe, expect, test } from "vitest";
-import { excerpt, renderInline, renderMarkdown } from "./markdown";
+import { parseChecklist } from "./checklist";
+import { excerpt, renderDescription, renderInline, renderMarkdown } from "./markdown";
+
+const boxes = (html: string) => [...html.matchAll(/<input [^>]*>/g)].map((m) => m[0]);
+const desc = (src: string, opts?: { offset?: number; disabled?: string }) => renderDescription(src, parseChecklist(src), opts);
 
 describe("markdown", () => {
   test("renders basic markdown", () => {
@@ -75,5 +79,63 @@ describe("markdown", () => {
     expect(html).not.toContain("<img");
     // The refused link stays as plain text; what matters is that it is no link.
     expect(html).not.toMatch(/<a[\s>]|href/);
+  });
+
+  test("checklist items get boxes on their lines, with their state", () => {
+    const src = "intro\n\n- [ ] one\n- [x] **two**\n  - [X] nested\n- plain\n1. [ ] numbered";
+    const html = desc(src);
+    expect(boxes(html)).toEqual([
+      '<input type="checkbox" class="md-task" data-line="2">',
+      '<input type="checkbox" class="md-task" data-line="3" checked>',
+      '<input type="checkbox" class="md-task" data-line="4" checked>',
+      '<input type="checkbox" class="md-task" data-line="6">',
+    ]);
+    expect(html).not.toContain("[ ]");
+    expect(html).not.toMatch(/\[[xX]\]/);
+    expect(html).toContain("<strong>two</strong>");
+    expect(html).toContain("<li>plain</li>");
+    // Without items (comments, renderMarkdown) the marks stay text.
+    expect(renderMarkdown(src)).not.toContain("<input");
+    expect(renderMarkdown(src)).toContain("[ ] one");
+  });
+
+  test("no boxes in code blocks or where the checklist rule finds no item", () => {
+    for (const src of [
+      "```\n- [ ] fenced\n```",
+      "~~~md\n- [x] tilde\n~~~",
+      "text\n\n    - [ ] indented code",
+      "> - [ ] quoted",
+      "- [ ]",
+      "- [] no space",
+      "`- [ ] inline code`",
+    ]) {
+      expect(parseChecklist(src), src).toEqual([]);
+      expect(desc(src), src).not.toContain("<input");
+    }
+    // A fence inside the description: only the items outside it get boxes.
+    const mixed = "- [ ] a\n\n```\n- [ ] b\n```\n\n- [x] c";
+    expect(boxes(desc(mixed)).map((b) => /data-line="(\d+)"/.exec(b)![1])).toEqual(["0", "6"]);
+  });
+
+  test("an excerpt's boxes keep the description's lines; disabled boxes carry the title", () => {
+    const full = "\n\n- [ ] a\n- [x] b";
+    const html = renderDescription(excerpt(full), parseChecklist(full), { offset: 2, disabled: 'save "first"' });
+    expect(boxes(html)).toEqual([
+      '<input type="checkbox" class="md-task" data-line="2" disabled title="save &quot;first&quot;">',
+      '<input type="checkbox" class="md-task" data-line="3" checked disabled title="save &quot;first&quot;">',
+    ]);
+    // Items of another text don't put boxes on lines that aren't items here.
+    expect(renderDescription("- [ ] x\n- y", parseChecklist("a\n- [ ] x"))).not.toContain("<input");
+  });
+
+  test("boxes keep rendering safe: raw HTML stays escaped and only the app's input appears", () => {
+    const src = '- [ ] <input type="checkbox" checked onclick="alert(1)">\n- [x] <img src=x onerror=alert(1)>\n- [ ] [l](javascript:alert(1))';
+    const html = desc(src);
+    expect(boxes(html)).toHaveLength(3);
+    expect(html).not.toMatch(/<img|<a[\s>]|href|onclick="/);
+    expect(html.match(/<input/g)).toHaveLength(3);
+    expect(html).toContain("&lt;input type=&quot;checkbox&quot;");
+    // A lone CR splits lines differently for markdown-it: no boxes rather than wrong ones.
+    expect(desc("a\r- [ ] x")).not.toContain("<input");
   });
 });
