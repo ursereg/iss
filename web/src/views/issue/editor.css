@@ -116,10 +116,18 @@ input.ed-est {
   border-radius: var(--radius);
 }
 
-/* The tags show through in their pill colours (mirror); the caret and selection stay the input's. */
+/* The tags show through in their pill colours (mirror); the caret and selection stay the input's.
+   The input never paints a background, not even on hover/focus (`.ed-fields input.ctl:focus`):
+   it would cover the mirror and leave the typed text invisible. The mirror paints --panel. */
 .tag-input .tag-field {
   color: transparent;
   caret-color: var(--text);
+}
+
+.ed-fields .tag-input input.tag-field.ctl,
+.ed-fields .tag-input input.tag-field.ctl:hover,
+.ed-fields .tag-input input.tag-field.ctl:focus {
+  background: transparent;
 }
 
 /* The input's text is transparent (the mirror shows it); selected text is painted, on the

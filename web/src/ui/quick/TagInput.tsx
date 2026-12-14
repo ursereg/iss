@@ -1,8 +1,9 @@
 // Tags as space-separated text (a leading `#` is fine) with completion: a popup lists the `known`
 // tags starting with the token under the caret (↑/↓ move, Tab/Enter accept, Escape closes it).
 // With `flag`, tokens not in `known` are underlined in --warn ("not a label in GitLab"; stage 4
-// Decision 9). The text the user typed is kept as typed (a trailing space survives a re-render);
-// a new `value` replaces it only when it names other tags.
+// Decision 9) and drawn in the field's text colour, not a pill colour. The text the user typed
+// is kept as typed (a trailing space survives a re-render); a new `value` replaces it only when
+// it names other tags.
 import { For, Show, createEffect, createMemo, createSignal, on } from "solid-js";
 import { useTagColor } from "../../state/tagColors";
 import { TagPill, tagPillStyle } from "../TagPill";
@@ -122,12 +123,15 @@ export function TagInput(props: {
         <For each={parts()}>
           {(p) => {
             const tag = () => p.replace(/^#+/, "");
+            const isTag = () => p.trim() !== "" && tag() !== "";
+            // Not a label yet: the field's own text colour, with the --warn underline.
+            const isUnknown = () => props.flag && isTag() && unknown().includes(tag());
             return (
               <span
-                class={p.trim() !== "" && tag() !== "" ? "tag-token" : undefined}
-                classList={{ "tag-unknown": props.flag && p.trim() !== "" && unknown().includes(tag()) }}
-                data-tag={p.trim() !== "" && tag() !== "" ? tag() : undefined}
-                style={p.trim() !== "" && tag() !== "" ? tagPillStyle(colorOf, tag(), props.repo ?? null) : undefined}
+                class={isTag() ? "tag-token" : undefined}
+                classList={{ "tag-unknown": isUnknown() }}
+                data-tag={isTag() ? tag() : undefined}
+                style={isTag() && !isUnknown() ? tagPillStyle(colorOf, tag(), props.repo ?? null) : undefined}
               >
                 {p}
               </span>
