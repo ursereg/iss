@@ -97,6 +97,9 @@ pointing there; add the same line to older files. Unknown keys are errors.
 | `iss labels [workspace] [-r remote] [--create-group]` | yes | which column/priority labels each repo is missing, or has only at project level; `--create-group` creates them in the repo's group |
 | `iss serve [--port N] [--open] [--allow-origin URL]` | when asked | run the local [web app](#web-app) on 127.0.0.1 (needs `iss[web]`) |
 
+`-r remote` limits the command to that remote of `iss.yaml` (repeatable on `pull`, `sync`
+and `labels`); a name that is not in `iss.yaml` is an error, nothing runs.
+
 `pull` and `sync` commit to git before and after, so `git log` / `git diff HEAD~1`
 show what each sync did, and `git revert` undoes it locally. If the issues folder is
 inside another repo, those commits go there and contain only the issues folder.

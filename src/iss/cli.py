@@ -24,7 +24,7 @@ import sys
 from pathlib import Path
 
 from iss import __version__, ops, remote_ops
-from iss.config import CONFIG, find_root
+from iss.config import CONFIG, RootConfig, find_root, load_model
 from iss.errors import UserError
 from iss.report import Report
 from iss.schema import SCHEMA_DIR, write_schemas
@@ -33,9 +33,21 @@ from iss.util import rel
 from iss.vcs import git_top
 
 
+def check_remotes(root: Path, names: list[str] | str | None) -> None:
+    """`-r NAME` must name a remote in iss.yaml; an unknown one is an error, not "nothing to do"."""
+    if not names:
+        return
+    known = list(load_model(RootConfig, root / CONFIG, CONFIG).remotes)
+    for name in [names] if isinstance(names, str) else names:
+        if name not in known:
+            raise UserError(f"no remote named '{name}' (remotes: {', '.join(known) or 'none'})")
+
+
 def cmd_sync(args, push: bool):
+    root = find_root()
+    check_remotes(root, args.remote)
     remote_ops.sync(
-        find_root(),
+        root,
         push=push,
         workspaces=args.workspace,
         remotes=args.remote,
@@ -83,7 +95,9 @@ def cmd_move(args):
 
 
 def cmd_boards(args):
-    res = remote_ops.boards(find_root(), args.path, args.remote)
+    root = find_root()
+    check_remotes(root, args.remote)
+    res = remote_ops.boards(root, args.path, args.remote)
     if not res.boards:
         print(f"{res.kind} {res.path} has no boards")
         return
@@ -106,7 +120,9 @@ def cmd_boards(args):
 
 def cmd_labels(args):
     """Which column and priority labels each mirrored repo is missing (or has only at project level)."""
-    remote_ops.labels(find_root(), args.workspace, args.remote, args.create_group).report.show()
+    root = find_root()
+    check_remotes(root, args.remote)
+    remote_ops.labels(root, args.workspace, args.remote, args.create_group).report.show()
 
 
 def cmd_check(args):
