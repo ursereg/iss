@@ -64,8 +64,23 @@ export async function serverSeesTodo(page: Page, text: string): Promise<void> {
     .toBe(want);
 }
 
-/** Writes TODO.md raw (as an outside editor would) and waits until the server has read it. */
+/** Writes TODO.md raw (as an outside editor would) and waits until the server has read it.
+ *  First waits until the file has stopped changing, so it never races an app write (an undo or
+ *  a TODO re-render) that is still finishing; the app would overwrite the raw text. */
 export async function writeTodo(page: Page, text: string): Promise<void> {
+  let last = read("TODO.md");
+  await expect
+    .poll(
+      async () => {
+        await page.waitForTimeout(300);
+        const now = read("TODO.md");
+        const still = now === last;
+        last = now;
+        return still;
+      },
+      { message: "TODO.md stops changing", timeout: 10_000 },
+    )
+    .toBe(true);
   write("TODO.md", text);
   await serverSeesTodo(page, text);
 }
