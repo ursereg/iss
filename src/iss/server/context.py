@@ -88,7 +88,9 @@ class ServerContext:
     instance: str
     watcher: Watcher | None = None
     writes: WriteQueue = field(default_factory=WriteQueue, repr=False)
-    _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+    # held by `rescan` and across a whole operation (`_op`), so a watcher scan never reads the
+    # files an operation moved before that operation has published its `renamed`
+    _lock: threading.RLock = field(default_factory=threading.RLock, repr=False)
 
     def rescan(self, reload: bool = False, renamed: dict[str, str] | None = None) -> Changes:
         """Read what changed and publish it: `renamed` (the given renames, old address -> new
@@ -122,8 +124,10 @@ class ServerContext:
             return ch
 
     def _op[T](self, fn: Callable[[], T]) -> tuple[T, dict[str, str]]:
-        """`fn()` and the renames it made (see `collect_renames`), rescanned and published."""
-        with collect_renames() as renamed:
+        """`fn()` and the renames it made (see `collect_renames`), rescanned and published. The
+        scan lock is held throughout: a watcher scan in between would see a renamed file's old
+        address gone and publish that before `renamed`, and a client would refetch it (404)."""
+        with self._lock, collect_renames() as renamed:
             try:
                 res = fn()
             finally:  # also when it failed: an operation can apply list edits before it refuses

@@ -192,6 +192,37 @@ def test_numbering_a_hand_made_local_file_publishes_the_rename(srv):
     assert len([e for e in srv.events if e.type == "renamed"]) == 1
 
 
+def test_a_watcher_scan_during_a_renaming_write_waits_for_its_rename(srv, monkeypatch):
+    """A watcher scan between a write's file moves and the write's own rescan would publish the
+    old address as removed before `renamed`, and a client would refetch it (404)."""
+    from srv_seed import MGMT2
+
+    from iss import ops
+
+    (srv.root / "work" / "mgmt" / "mgmt" / "new-idea.md").write_text("---\ntitle: Idea\n---\n")
+    srv.ctx.rescan()
+    edit = ops.edit_issue
+
+    def edit_then_watcher_scans(*args, **kwargs):
+        res = edit(*args, **kwargs)
+        watcher = threading.Thread(target=srv.ctx.rescan)
+        watcher.start()
+        watcher.join(0.3)  # what it publishes, if it can publish now
+        return res
+
+    monkeypatch.setattr(ops, "edit_issue", edit_then_watcher_scans)
+    r = srv.client.post("/api/issue/edit", json={"address": MGMT2, "changes": {"priority": 1}})
+    assert r.status_code == 200, r.text
+    assert r.json()["renamed"] == {"me:mgmt#new-idea": "me:mgmt#3"}
+    gone = [
+        i
+        for i, e in enumerate(srv.events)
+        if e.type == "issues" and any(x["address"] == "me:mgmt#new-idea" for x in e.data["removed"])
+    ]
+    (renamed,) = [i for i, e in enumerate(srv.events) if e.type == "renamed"]
+    assert gone and renamed < gone[0]
+
+
 def test_bulk_with_plain_tasks_one_entry_one_undo(srv):
     todo = srv.client.get("/api/todo").json()
     task = next(ln for ln in todo["lines"] if ln["kind"] == "task")

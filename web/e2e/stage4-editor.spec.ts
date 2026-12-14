@@ -168,6 +168,13 @@ test.describe("renamed", () => {
       .map((l) => (l.startsWith("title:") ? "title: Draft idea" : l))
       .join("\n");
     write("home/misc/mgmt/new-draft.md", draft);
+    // The page may load only once the server's watcher has read the new file: before that the
+    // address is unknown and its first fetch would answer 404 (the server is slower in a full run).
+    await expect
+      .poll(async () => (await page.request.get("/api/issue?address=" + encodeURIComponent("me:mgmt#new-draft"))).status(), {
+        message: "the server reads the new file",
+      })
+      .toBe(200);
     await page.goto("/issue?address=" + encodeURIComponent("me:mgmt#new-draft"));
     await expect(titleInput(page)).toHaveValue("Draft idea");
     await page.getByRole("button", { name: "Apply" }).click();
