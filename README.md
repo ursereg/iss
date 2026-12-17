@@ -177,6 +177,26 @@ The app itself needs the `npm run build` line of [Install](#install); `iss serve
 - `--allow-origin http://localhost:5173` (repeatable, loopback origins only) also accepts
   requests from a frontend dev server.
 
+### In a container
+
+The `Dockerfile` builds the frontend and the package, and runs `iss serve --host 0.0.0.0`
+on port 8765:
+
+```sh
+docker build -t iss .
+docker run -d --name iss --user "$(id -u):$(id -g)" \
+  -v ~/notes:/notes -e ISS_ROOT=/notes/issues \
+  -v ~/.secrets/nsf_token:/run/secrets/nsf_token:ro -e ISS_TOKEN_NSF_FILE=/run/secrets/nsf_token \
+  -p 127.0.0.1:8765:8765 iss
+```
+
+- Mount the git repo that holds the issues folder, not only the folder: `pull` and `sync`
+  commit to it. Run as the user who owns it.
+- Your `~/.gitconfig` is not in the container: set `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`,
+  `GIT_COMMITTER_NAME` and `GIT_COMMITTER_EMAIL`, or the commits are by `iss <iss@localhost>`.
+- Publish the port to `127.0.0.1` only. The host's `iss` commands work alongside: the
+  write lock is shared through the mounted folder.
+
 ## Local issues
 
 A remote with `local: true` has no server: its issues live only in your files. Use it

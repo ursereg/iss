@@ -1,0 +1,15 @@
+.git
+.venv
+.secrets
+try
+try.old
+dist
+**/__pycache__
+.pytest_cache
+.ruff_cache
+*.egg-info
+src/iss/static
+web/node_modules
+web/test-results
+web/playwright-report
+tests
