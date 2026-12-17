@@ -18,6 +18,7 @@ import httpx2
 import uvicorn
 from helpers import fm_edit, issue_file
 from srv_seed import API1, wait_until
+from starlette.testclient import TestClient
 
 from iss.errors import UserError
 from iss.server.app import create_app
@@ -160,3 +161,53 @@ def test_server_lock_kept_out_of_git(tmp_path):
     with server_lock(tmp_path, 1):
         assert (tmp_path / ".sync" / ".gitignore").read_text() == "lock\n"
         assert json.loads((tmp_path / ".sync" / "serve" / "lock").read_text())["url"] == "http://127.0.0.1:1"
+
+
+def test_host_not_loopback_is_bound_and_answers_on_a_published_port(seeded):
+    """`--host 0.0.0.0` in a container: the browser asks for localhost:<another port>."""
+    from iss.server import run as run_mod
+
+    seen = {}
+
+    class FakeServer:
+        def __init__(self, config):
+            seen["config"] = config
+
+        def run(self):
+            pass
+
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(run_mod.uvicorn, "Server", FakeServer)
+        serve(seeded, port, host="0.0.0.0")
+    config = seen["config"]
+    assert config.host == "0.0.0.0"
+    with TestClient(config.app, base_url="http://localhost:10042") as client:
+        assert client.get("/api/state").status_code == 200
+    with TestClient(config.app, base_url="http://evil.example:10042") as client:
+        assert client.get("/api/state").status_code == 403
+
+
+def test_default_host_refuses_a_published_port(seeded):
+    app = create_app(seeded, port=8765, watch=False, check_at_start=False)
+    with TestClient(app, base_url="http://localhost:10042") as client:
+        assert client.get("/api/state").status_code == 403
+
+
+def test_host_that_cannot_be_bound_is_named(seeded):
+    with pytest.raises(UserError, match=r"cannot listen on 192\.0\.2\.1"):
+        serve(seeded, 8765, host="192.0.2.1")
+
+
+def test_cli_passes_host(seeded, monkeypatch):
+    from iss.cli import main
+    from iss.server import run as run_mod
+
+    calls = []
+    monkeypatch.setattr(run_mod, "serve", lambda root, **kw: calls.append(kw))
+    monkeypatch.chdir(seeded)
+    assert main(["serve", "--host", "0.0.0.0"]) == 0
+    assert main(["serve"]) == 0
+    assert [c["host"] for c in calls] == ["0.0.0.0", "127.0.0.1"]

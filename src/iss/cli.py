@@ -204,7 +204,7 @@ def cmd_serve(args):
         raise UserError(iss.server.INSTALL_HINT)
     from iss.server.run import serve
 
-    serve(find_root(), port=args.port, open_browser=args.open, allow_origins=args.allow_origin)
+    serve(find_root(), port=args.port, open_browser=args.open, allow_origins=args.allow_origin, host=args.host)
 
 
 def cmd_init(args):
@@ -301,6 +301,13 @@ def main(argv=None):
     p.add_argument("to", help="workspace/project/repo, or a repo ref such as me:notes")
     p.set_defaults(fn=cmd_move)
     p = sub.add_parser("serve", help="run the local web app on 127.0.0.1")
+    p.add_argument(
+        "--host",
+        default="127.0.0.1",
+        metavar="ADDR",
+        help="address to listen on (default 127.0.0.1); 0.0.0.0 in a container whose port is published "
+        "to the host's 127.0.0.1: requests must still ask for 127.0.0.1 or localhost",
+    )
     p.add_argument("--port", type=int, default=DEFAULT_PORT, help=f"port to listen on (default {DEFAULT_PORT})")
     p.add_argument("--open", action="store_true", help="open the app in the browser once it runs")
     p.add_argument(

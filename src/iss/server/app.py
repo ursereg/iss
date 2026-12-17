@@ -150,6 +150,7 @@ def create_app(
     *,
     port: int = DEFAULT_PORT,
     allow_origins: Sequence[str] = (),
+    any_port: bool = False,
     watch: bool = True,
     debounce_ms: int = 200,
     check_at_start: bool = True,
@@ -195,5 +196,7 @@ def create_app(
         app.include_router(module.router)
     app.include_router(frontend_router(ctx.static_dir))
     app.add_middleware(_CatchAll)
-    app.add_middleware(LocalOnly, hosts=allowed_hosts(port), origins=allowed_origins(port, allow_origins))
+    app.add_middleware(
+        LocalOnly, hosts=allowed_hosts(port), origins=allowed_origins(port, allow_origins), any_port=any_port
+    )
     return app

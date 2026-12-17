@@ -20,6 +20,16 @@ iss init ~/issues                    # starter config + example workspace, git i
 Create a GitLab personal access token with the `api` scope and put it in the
 environment variable named in `iss.yaml` (or use `token_cmd: "pass show gitlab/work"`).
 
+The environment can override the token of one remote, whatever `iss.yaml` says:
+`ISS_TOKEN_<REMOTE>` holds the token itself, `ISS_TOKEN_<REMOTE>_FILE` the path of a file
+that holds it (a container secret, e.g. `/run/secrets/nsf_token`; this keeps the token out of
+the process environment and `docker inspect`). `<REMOTE>` is the remote's name in capitals,
+with anything but letters and digits turned into `_`: `ISS_TOKEN_NSF` for `nsf`,
+`ISS_TOKEN_MY_WORK` for `my-work`. With one of them set, `token_env`, `token_cmd` and
+`token:` of that remote are not used (`token_cmd` is not run); setting both, or a file that
+is missing or empty, is an error. So `iss.yaml` can keep `token_cmd: secret-tool …` for the
+host while a container gets the token from a secret.
+
 ### Token permissions
 
 > **Note:** taken from GitLab's fine-grained token documentation and not yet tried against a
@@ -95,7 +105,7 @@ pointing there; add the same line to older files. Unknown keys are errors.
 | `iss pull --all-closed` | yes | also fetch closed issues older than `closed_days` (once, e.g. after a fresh checkout); BOARD.md still shows only recent ones |
 | `iss schema` | no | rewrite `.schema/` (after upgrading iss) |
 | `iss labels [workspace] [-r remote] [--create-group]` | yes | which column/priority labels each repo is missing, or has only at project level; `--create-group` creates them in the repo's group |
-| `iss serve [--port N] [--open] [--allow-origin URL]` | when asked | run the local [web app](#web-app) on 127.0.0.1 (needs `iss[web]`) |
+| `iss serve [--host ADDR] [--port N] [--open] [--allow-origin URL]` | when asked | run the local [web app](#web-app) on 127.0.0.1 (needs `iss[web]`) |
 
 `-r remote` limits the command to that remote of `iss.yaml` (repeatable on `pull`, `sync`
 and `labels`); a name that is not in `iss.yaml` is an error, nothing runs.
@@ -134,10 +144,16 @@ install it and exits. It serves the app and a JSON API (`/api/...`, described at
 
 The app itself needs the `npm run build` line of [Install](#install); `iss serve` says so when it is missing.
 
-- It binds `127.0.0.1` only; there is no option to listen elsewhere. Every request
+- It binds `127.0.0.1` unless `--host` says otherwise. Every request
   (API, events, files) must carry `Host: 127.0.0.1:<port>` or `localhost:<port>`, and an
   `Origin`, if sent, must be the server's own; anything else gets 403. That keeps other
   web pages and DNS rebinding away from the local API.
+- `--host ADDR` is for a container: run `iss serve --host 0.0.0.0` in it and publish the
+  port to the host's loopback only (`127.0.0.1:10042:8765`). The server can't know the
+  published port, so with a `--host` that isn't loopback the port in `Host` may be any;
+  the name must still be `127.0.0.1` or `localhost`, and an `Origin` must be that same
+  `Host`'s. There are still no logins: a port published on another address answers
+  nobody (403), and must not be relied on to stay that way.
 - One server per issues folder: a second `iss serve` there stops and names the first one's
   URL and pid (held in `.sync/serve/lock`). A port already in use is refused before start.
 - At start it reads every issue, TODO.md and the log into memory, then follows changes

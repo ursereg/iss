@@ -13,12 +13,12 @@ from iss.server.security import LocalOnly, allowed_hosts, allowed_origins, check
 PORT = 8777
 
 
-def _client(extra=()):
+def _client(extra=(), any_port=False):
     async def ok(request):
         return PlainTextResponse("ok")
 
     inner = Starlette(routes=[Route("/get", ok, methods=["GET"]), Route("/post", ok, methods=["POST"])])
-    app = LocalOnly(inner, allowed_hosts(PORT), allowed_origins(PORT, extra))
+    app = LocalOnly(inner, allowed_hosts(PORT), allowed_origins(PORT, extra), any_port=any_port)
     return TestClient(app, base_url=f"http://127.0.0.1:{PORT}")
 
 
@@ -130,3 +130,36 @@ def test_gitlab_calling_gets_need_the_x_iss_header():
         assert r.json() == {"error": "this request needs the header X-Iss: 1"}
         assert c.get(path, headers={"x-iss": "1"}).status_code == 200
     assert c.get("/api/state").status_code == 200
+
+
+# --host other than loopback: the port is published under another number (a container)
+PUBLISHED = 10042
+
+
+def test_published_port_refused_by_default():
+    assert _client().get("/get", headers={"host": f"localhost:{PUBLISHED}"}).status_code == 403
+
+
+def test_any_port_accepts_a_loopback_host_on_the_published_port():
+    c = _client(any_port=True)
+    assert c.get("/get", headers={"host": f"localhost:{PUBLISHED}"}).status_code == 200
+    assert c.get("/get", headers={"host": f"127.0.0.1:{PUBLISHED}"}).status_code == 200
+
+
+def test_any_port_still_refuses_foreign_hosts():
+    c = _client(any_port=True)
+    for host in (f"evil.example:{PUBLISHED}", "localhost", f"localhost.evil.example:{PUBLISHED}", "0.0.0.0:8765"):
+        assert c.get("/get", headers={"host": host}).status_code == 403, host
+
+
+def test_any_port_accepts_the_origin_of_the_host_it_was_asked_as():
+    c = _client(any_port=True)
+    h = {"host": f"localhost:{PUBLISHED}", "origin": f"http://localhost:{PUBLISHED}"}
+    assert c.post("/post", headers=h).status_code == 200
+
+
+def test_any_port_refuses_another_loopback_origin():
+    c = _client(any_port=True)
+    for origin in ("http://localhost:9999", f"http://127.0.0.1:{PUBLISHED}", "http://evil.example", "null"):
+        r = c.post("/post", headers={"host": f"localhost:{PUBLISHED}", "origin": origin})
+        assert r.status_code == 403, origin

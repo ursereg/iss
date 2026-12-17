@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 from urllib.parse import quote
 
@@ -9,6 +10,32 @@ import requests
 from iss.config import Remote
 from iss.errors import ApiError, Unreachable
 from iss.util import fmt_dur, norm_text
+
+
+def token_env_name(remote: str) -> str:
+    """The variable that overrides a remote's token: ISS_TOKEN_NSF for `nsf`, ISS_TOKEN_MY_WORK
+    for `my-work`. With `_FILE` added: the path of a file that holds the token."""
+    return "ISS_TOKEN_" + re.sub(r"[^A-Za-z0-9]", "_", remote).upper()
+
+
+def token_override(remote: str) -> str | None:
+    """The remote's token from the environment (it wins over iss.yaml), or None when unset."""
+    name = token_env_name(remote)
+    value, path = os.environ.get(name), os.environ.get(f"{name}_FILE")
+    if value and path:
+        raise ApiError(f"use only one of {name} and {name}_FILE")
+    if value:
+        return value
+    if not path:
+        return None
+    try:
+        with open(path, encoding="utf-8") as f:
+            token = f.read().strip()
+    except (OSError, UnicodeDecodeError) as e:
+        raise ApiError(f"{name}_FILE: cannot read {path}: {e.__class__.__name__}: {e}") from None
+    if not token:
+        raise ApiError(f"{name}_FILE: {path} is empty")
+    return token
 
 
 class GitLab:
@@ -26,7 +53,10 @@ class GitLab:
     def token(self) -> str:
         if self._token is None:
             c = self.cfg
-            if c.token_env:
+            override = token_override(self.name)
+            if override is not None:
+                self._token = override
+            elif c.token_env:
                 self._token = os.environ.get(c.token_env) or ""
                 if not self._token:
                     raise ApiError(f"environment variable {c.token_env} is not set")
