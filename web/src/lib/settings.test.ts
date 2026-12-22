@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { DEFAULT_SETTINGS, effectiveTheme, parseSettings, toggledTheme } from "./settings";
+import { DEFAULT_SETTINGS, effectiveTheme, parseSettings } from "./settings";
 
 describe("settings", () => {
   test("parse defaults on garbage", () => {
@@ -10,10 +10,11 @@ describe("settings", () => {
     expect(parseSettings('{"density": 23, "theme": "blue"}')).toEqual(DEFAULT_SETTINGS);
     expect(
       parseSettings('{"density": 23, "theme": "light", "workspace": "work", "lastHeading": 7}'),
-    ).toEqual({ theme: "light", density: 22, workspace: "work", lastHeading: null });
+    ).toEqual({ theme: "light", density: 22, fontSize: 12, workspace: "work", lastHeading: null });
     expect(parseSettings('{"density": 26, "theme": "blue", "lastHeading": "Now"}')).toEqual({
       theme: "system",
       density: 26,
+      fontSize: 12,
       workspace: null,
       lastHeading: "Now",
     });
@@ -26,10 +27,10 @@ describe("settings", () => {
     expect(effectiveTheme("light", true)).toBe("light");
   });
 
-  test("toggle stores the opposite of what is shown", () => {
-    expect(toggledTheme("system", true)).toBe("light");
-    expect(toggledTheme("system", false)).toBe("dark");
-    expect(toggledTheme("light", true)).toBe("dark");
-    expect(toggledTheme("dark", false)).toBe("light");
+  test("font size is 12, 13 or 14", () => {
+    expect(parseSettings('{"fontSize": 14}').fontSize).toBe(14);
+    expect(parseSettings('{"fontSize": 13}').fontSize).toBe(13);
+    expect(parseSettings('{"fontSize": 15}').fontSize).toBe(12);
+    expect(parseSettings('{"fontSize": "14"}').fontSize).toBe(12);
   });
 });

@@ -1,17 +1,19 @@
-// Dock: Sync (design 2.5): start a sync or pull (all, one workspace, one remote; dry run, with
-// closed, label mode), its live progress, and the last report with links to the issues it names.
+// Dock: Sync (design 2.5): the options of the top bar's Pull and Sync (all, one workspace, one
+// remote; dry run, with closed, label mode), the live progress, and the last report with links to the issues it names.
 // Report text is rendered as text nodes.
-import { useQueryClient } from "@tanstack/solid-query";
-import { createMemo, createSignal, For, Show } from "solid-js";
-import type { SyncStartRequest } from "../api/types";
-import { startSync } from "../data/mutations";
+import { createMemo, For, Show } from "solid-js";
 import { useConfig, useServerState } from "../data/queries";
 import { openView } from "../lib/layout";
 import { reportOf, timeLabel } from "../lib/log";
 import { layoutStore } from "../state/layoutStore";
+import {
+  DEFAULT_SYNC_OPTIONS,
+  setSyncOptions,
+  syncOptions,
+  syncOptionsText,
+  type LabelMode,
+} from "../state/syncOptions";
 import "./sync.css";
-
-type LabelMode = "" | "refuse" | "project" | "group";
 
 const openIssue = (address: string) => layoutStore.update((l) => openView(l, { kind: "issue", address }));
 
@@ -24,32 +26,12 @@ function IssueLink(props: { address: string; text?: string }) {
 }
 
 export function SyncPanel() {
-  const qc = useQueryClient();
   const config = useConfig();
   const state = useServerState();
-
-  // Scope: "all", "ws:<name>" or "remote:<name>" (stage 4 Decision 15: one of the three).
-  const [scope, setScope] = createSignal("all");
-  const [dryRun, setDryRun] = createSignal(false);
-  const [allClosed, setAllClosed] = createSignal(false);
-  const [labels, setLabels] = createSignal<LabelMode>("");
 
   const sync = () => state.data?.sync;
   const running = () => sync()?.running ?? false;
   const last = () => sync()?.last ?? null;
-
-  const request = (push: boolean): SyncStartRequest => {
-    const s = scope();
-    return {
-      push,
-      dry_run: dryRun(),
-      all_closed: allClosed(),
-      new_labels: labels() || null,
-      workspaces: s.startsWith("ws:") ? [s.slice(3)] : null,
-      remotes: s.startsWith("remote:") ? [s.slice(7)] : null,
-    };
-  };
-  const go = (push: boolean) => void startSync(qc, request(push));
 
   const groups = createMemo(() => {
     const l = last();
@@ -72,7 +54,7 @@ export function SyncPanel() {
       <div class="sy-form">
         <label>
           <span class="dim">scope</span>{" "}
-          <select class="ctl" aria-label="Scope" value={scope()} onChange={(e) => setScope(e.currentTarget.value)}>
+          <select class="ctl" aria-label="Scope" value={syncOptions().scope} onChange={(e) => setSyncOptions({ scope: e.currentTarget.value })}>
             <option value="all">all</option>
             <For each={config.data?.workspaces ?? []}>
               {(w) => <option value={`ws:${w.name}`}>workspace: {w.name}</option>}
@@ -88,10 +70,10 @@ export function SyncPanel() {
           </select>
         </label>
         <label title="Show what would change, change nothing">
-          <input type="checkbox" checked={dryRun()} onChange={(e) => setDryRun(e.currentTarget.checked)} /> Dry run
+          <input type="checkbox" checked={syncOptions().dryRun} onChange={(e) => setSyncOptions({ dryRun: e.currentTarget.checked })} /> Dry run
         </label>
         <label title="Also fetch closed issues outside the closed-days window">
-          <input type="checkbox" checked={allClosed()} onChange={(e) => setAllClosed(e.currentTarget.checked)} /> With
+          <input type="checkbox" checked={syncOptions().allClosed} onChange={(e) => setSyncOptions({ allClosed: e.currentTarget.checked })} /> With
           closed
         </label>
         <label title="What to do with tags that are not labels in GitLab yet">
@@ -99,8 +81,8 @@ export function SyncPanel() {
           <select
             class="ctl"
             aria-label="Label mode"
-            value={labels()}
-            onChange={(e) => setLabels(e.currentTarget.value as LabelMode)}
+            value={syncOptions().labels}
+            onChange={(e) => setSyncOptions({ labels: e.currentTarget.value as LabelMode })}
           >
             <option value="">as configured</option>
             <option value="refuse">refuse</option>
@@ -108,17 +90,11 @@ export function SyncPanel() {
             <option value="group">group</option>
           </select>
         </label>
-        <button class="ctl" disabled={running()} title="Fetch from the remotes, push nothing" onClick={() => go(false)}>
-          Pull
-        </button>
-        <button
-          class="ctl"
-          disabled={running()}
-          title="Fetch from the remotes and push local edits"
-          onClick={() => go(true)}
-        >
-          Sync
-        </button>
+        <Show when={syncOptionsText()} fallback={<span class="dim">Pull and Sync in the top bar use these options</span>}>
+          <button class="ctl" title="Back to a full run" onClick={() => setSyncOptions(DEFAULT_SYNC_OPTIONS)}>
+            Reset options
+          </button>
+        </Show>
       </div>
 
       <Show when={running()}>

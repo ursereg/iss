@@ -138,15 +138,35 @@ export function selectedWorkspace(config: ConfigView | undefined, setting: strin
   return all.some((w) => w.name === setting) ? (setting as string) : (all[0]?.name ?? null);
 }
 
-/** A new project view (design 2.4): the selected workspace is its default scope; no workspace, all issues. */
-export function newProjectView(
+/** The workspace the switch shows pressed: the focused project view's own (none when it spans all),
+ * and in any other view the default for new views. */
+export function pressedWorkspace(
   config: ConfigView | undefined,
   setting: string | null | undefined,
-  mode: "board" | "list",
-): Extract<View, { kind: "project" }> {
-  const ws = selectedWorkspace(config, setting);
-  const scope: Scope = ws === null ? { kind: "all" } : { kind: "workspace", ws };
-  return { kind: "project", scope, mode: ws === null ? "list" : mode, closed: "recent" };
+  view: View | null,
+): string | null {
+  if (view?.kind !== "project" || !config) return selectedWorkspace(config, setting);
+  if (view.scope.kind === "all") return null;
+  return scopeWorkspaces(view.scope, config)[0]?.name ?? null;
+}
+
+/** A project view showing workspace `ws` instead of its scope; null for a view without a scope. */
+export function rescope(view: View, ws: string): View | null {
+  return view.kind === "project" ? { ...view, scope: { kind: "workspace", ws } } : null;
+}
+
+/** Whether the column's mark is drawn dashed: the first of several columns that share one mark
+ * (`backlog` and `todo` are both `[ ]` in the files). Display only. */
+export function dashedColumn(columns: ColumnView[], name: string): boolean {
+  const i = columns.findIndex((c) => c.name === name);
+  if (i < 0) return false;
+  const same = columns.filter((c) => c.mark === columns[i].mark);
+  return same.length > 1 && same[0].name === name;
+}
+
+/** `dashedColumn` for a column of a workspace, by the workspace's name. */
+export function dashedIn(config: ConfigView, workspace: string, column: string): boolean {
+  return dashedColumn(config.workspaces.find((w) => w.name === workspace)?.columns ?? [], column);
 }
 
 /** Column picker entries: the column's name (as board and list show it), its mark as the hint. */
@@ -154,10 +174,28 @@ export function columnChoices(columns: ColumnView[]): { key: string; label: stri
   return columns.map((c) => ({ key: c.name, label: c.name, hint: `[${c.mark}]` }));
 }
 
+export interface MarkChoice {
+  mark: string;
+  label: string;
+  /** The column it stands for: several columns can share a mark. Absent for plain tasks. */
+  column?: string;
+  dashed?: boolean;
+}
+
+/** A column as a mark menu entry. */
+export function markChoice(columns: ColumnView[], c: ColumnView): MarkChoice {
+  return { mark: c.mark, label: c.name, column: c.name, ...(dashedColumn(columns, c.name) ? { dashed: true } : {}) };
+}
+
 /** Mark menu entries of a workspace: each column's mark, labelled by the column's name. */
-export function workspaceMarks(config: ConfigView, workspace: string | undefined): { mark: string; label: string }[] {
+export function workspaceMarks(config: ConfigView, workspace: string | undefined): MarkChoice[] {
   const ws = config.workspaces.find((w) => w.name === workspace);
-  return (ws?.columns ?? []).map((c) => ({ mark: c.mark, label: c.name }));
+  return (ws?.columns ?? []).map((c, _, all) => markChoice(all, c));
+}
+
+/** Mark menu entries of a plain task: every mark, labelled by the columns it stands for. */
+export function taskMarks(config: ConfigView): MarkChoice[] {
+  return Object.entries(config.marks).map(([mark, cols]) => ({ mark, label: cols.join(", ") || `[${mark}]` }));
 }
 
 /** Board columns of a scope, or null when it has none in common (design 2.5: List mode only). */

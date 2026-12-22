@@ -37,38 +37,59 @@ export function noteRenamed(qc: QueryClient, map: Record<string, string>): void 
 }
 
 function patchState(qc: QueryClient, patch: Partial<StateView>): void {
-  qc.setQueryData<StateView>(qk.state, (s) => (s ? { ...s, ...patch } : s));
+  if (qc.getQueryData(qk.state) === undefined) refresh(qc, qk.state);
+  else qc.setQueryData<StateView>(qk.state, (s) => (s ? { ...s, ...patch } : s));
+}
+
+/** First loads that will be repeated once they answer. */
+const repeating = new WeakSet<object>();
+
+/** Marks what matches as out of date and refetches what is shown. A first load still on its way is
+ *  loaded once more when it answers: the query cache lets it finish instead of restarting it, and
+ *  its answer may predate the change (a Log opened during a write would miss that write). */
+function refresh(qc: QueryClient, queryKey: readonly unknown[], exact = false): void {
+  for (const q of qc.getQueryCache().findAll({ queryKey, exact })) {
+    if (q.state.data !== undefined || q.state.fetchStatus !== "fetching" || repeating.has(q)) continue;
+    repeating.add(q);
+    // `fetch` hands out the running load.
+    void q
+      .fetch()
+      .then(() => qc.invalidateQueries({ queryKey: q.queryKey, exact: true }), () => undefined)
+      .finally(() => repeating.delete(q));
+  }
+  void qc.invalidateQueries({ queryKey, exact });
 }
 
 export function applyEvent(qc: QueryClient, type: EventType, data: unknown, hooks: EventHooks): void {
   switch (type) {
     case "hello":
-      void qc.invalidateQueries();
+      refresh(qc, []);
       return;
     case "issues": {
       const ev = data as IssuesEvent;
-      qc.setQueryData<IssueList>(qk.issues, (l) => (l ? patchIssues(l, ev.changed, ev.removed) : l));
+      if (qc.getQueryData(qk.issues) === undefined) refresh(qc, qk.issues);
+      else qc.setQueryData<IssueList>(qk.issues, (l) => (l ? patchIssues(l, ev.changed, ev.removed) : l));
       const gone = renamedAway.get(qc);
       const removed = new Set(ev.removed.map((x) => x.address));
       for (const a of new Set([...ev.changed.map((x) => x.address), ...removed])) {
         if (removed.has(a) && gone?.delete(a)) continue;
-        void qc.invalidateQueries({ queryKey: qk.issue(a), exact: true });
+        refresh(qc, qk.issue(a), true);
       }
-      void qc.invalidateQueries({ queryKey: qk.conflicts });
-      void qc.invalidateQueries({ queryKey: ["search"] });
+      refresh(qc, qk.conflicts);
+      refresh(qc, ["search"]);
       return;
     }
     case "lists": {
       const ev = data as ListsEvent;
       patchState(qc, { todo_revision: ev.todo_revision, pending: ev.pending });
       const todo = qc.getQueryData<TodoView>(qk.todo);
-      if (todo && todo.revision !== ev.todo_revision) void qc.invalidateQueries({ queryKey: qk.todo });
-      void qc.invalidateQueries({ queryKey: qk.pending });
+      if (todo?.revision !== ev.todo_revision) refresh(qc, qk.todo);
+      refresh(qc, qk.pending);
       return;
     }
     case "config":
       for (const key of [qk.config, qk.state, qk.issues, qk.todo, qk.configFiles])
-        void qc.invalidateQueries({ queryKey: key });
+        refresh(qc, key);
       return;
     case "sync":
       patchState(qc, { sync: data as SyncEvent });
@@ -77,7 +98,7 @@ export function applyEvent(qc: QueryClient, type: EventType, data: unknown, hook
       patchState(qc, { remotes: (data as RemotesEvent).remotes });
       return;
     case "log":
-      void qc.invalidateQueries({ queryKey: ["log"] });
+      refresh(qc, ["log"]);
       return;
     case "renamed":
       noteRenamed(qc, (data as RenamedEvent).renamed);

@@ -8,6 +8,8 @@ export function ColumnPicker(props: {
   columns: ColumnView[];
   current: string;
   open: boolean;
+  /** Beside the cell instead of under it (in a row: the rows below stay readable). */
+  beside?: boolean;
   onPick(c: string): void;
   onClose(): void;
 }) {
@@ -15,6 +17,7 @@ export function ColumnPicker(props: {
     <Picker
       items={columnChoices(props.columns)}
       open={props.open}
+      beside={props.beside}
       current={props.current}
       digits
       onPick={props.onPick}

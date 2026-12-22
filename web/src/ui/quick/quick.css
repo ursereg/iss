@@ -32,6 +32,8 @@ button.quick-prio {
 
 button.mark {
   font-size: 9px;
+  /* Its clickable area is wider than the square. */
+  overflow: visible;
 }
 
 button.quick-prio {
@@ -125,6 +127,14 @@ button.mark {
  * to one glyph. */
 .board-item {
   container: card / inline-size;
+  position: relative;
+}
+
+/* The card's pickers are rendered after its row: one that opens beside starts at the card's end. */
+.board-item > .quick-anchor.beside {
+  position: absolute;
+  top: 0;
+  right: 0;
 }
 
 .issue-row > .ref,

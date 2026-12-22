@@ -66,13 +66,13 @@ afterEach(() => {
 });
 
 describe("issue requests", () => {
-  test("mark becomes column via marks", () => {
-    const r = issueEditRequest(summary(), "mark", "/", { config });
+  test("a column is sent by name", () => {
+    const r = issueEditRequest(summary(), "column", "doing", { config });
     expect(r).toEqual({ address: "me/api#1", revision: "r7", changes: { column: "doing" }, add_tags: [], remove_tags: [] });
   });
 
-  test("mark without column is an error", () => {
-    expect(issueEditRequest(summary(), "mark", "?", { config })).toEqual({ error: "workspace w has no column for [?]" });
+  test("a column the workspace lacks is an error", () => {
+    expect(issueEditRequest(summary(), "column", "hold", { config })).toEqual({ error: "workspace w has no column hold" });
   });
 
   test("due empty clears, bad date is an error", () => {

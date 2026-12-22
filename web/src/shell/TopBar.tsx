@@ -1,5 +1,6 @@
-// Top bar (design 2.4), left to right: name, workspace switch, go-to, filter of the focused tab,
-// New / Search / Undo / ?, remote states, edits to push, list edits waiting, Pull / Sync, theme toggle and settings menu.
+// Top bar (design 2.4), left to right: name, workspace switch, find box, New / Undo / ?, the notice
+// slot, remote states, edits to push, list edits waiting, Pull / Sync (with the options of Dock: Sync)
+// and the settings menu.
 import { DropdownMenu } from "@kobalte/core/dropdown-menu";
 import { useQueryClient } from "@tanstack/solid-query";
 import { createMemo, createSignal, For, Show } from "solid-js";
@@ -7,22 +8,24 @@ import { applyListEdits, startSync } from "../data/mutations";
 import { useConfig, useIssueMap, useIssues, useServerState } from "../data/queries";
 import { previewUndo, undoLast } from "../data/undo";
 import { tip } from "../lib/actions";
-import { FILTER_HELP, parseFilter } from "../lib/filter";
-import { focusedTab, setFilter } from "../lib/layout";
-import { toggledTheme, type Density, type ThemeSetting } from "../lib/settings";
-import { selectedWorkspace } from "../lib/views";
-import { runCommand } from "../state/commands";
+import { focusedTab, replaceView } from "../lib/layout";
+import type { Density, FontSize, ThemeSetting } from "../lib/settings";
+import { pressedWorkspace, rescope } from "../lib/views";
 import { openNewIssue } from "../state/dialogs";
 import { showDock } from "../state/dockFocus";
 import { layoutStore } from "../state/layoutStore";
 import { keysOpen, toggleKeys } from "../state/overlay";
-import { osDark, setSettings, settings, shownTheme } from "../state/settingsStore";
-import { GoTo } from "./GoTo";
+import { setSearchText } from "../state/searchStore";
+import { setSettings, settings } from "../state/settingsStore";
+import { syncOptionsText, syncRequest } from "../state/syncOptions";
+import { Notices } from "./Notices";
 import { RemoteStates } from "./RemoteStates";
+import { SearchBox } from "./SearchBox";
 import "./topbar.css";
 
 const THEMES: ThemeSetting[] = ["system", "dark", "light"];
 const DENSITIES: Density[] = [20, 22, 26];
+const FONT_SIZES: FontSize[] = [12, 13, 14];
 
 function SettingsMenu() {
   return (
@@ -64,6 +67,25 @@ function SettingsMenu() {
                       {settings().density === d ? "•" : ""}
                     </DropdownMenu.ItemIndicator>
                     {d} px
+                  </DropdownMenu.RadioItem>
+                )}
+              </For>
+            </DropdownMenu.RadioGroup>
+          </DropdownMenu.Group>
+          <DropdownMenu.Separator class="kmenu-sep" />
+          <DropdownMenu.Group>
+            <DropdownMenu.GroupLabel class="kmenu-label">text size</DropdownMenu.GroupLabel>
+            <DropdownMenu.RadioGroup
+              value={String(settings().fontSize)}
+              onChange={(v) => setSettings({ fontSize: Number(v) as FontSize })}
+            >
+              <For each={FONT_SIZES}>
+                {(f) => (
+                  <DropdownMenu.RadioItem class="kmenu-item" value={String(f)} closeOnSelect={false}>
+                    <DropdownMenu.ItemIndicator class="kmenu-check" forceMount>
+                      {settings().fontSize === f ? "•" : ""}
+                    </DropdownMenu.ItemIndicator>
+                    {f} px text
                   </DropdownMenu.RadioItem>
                 )}
               </For>
@@ -111,15 +133,25 @@ export function TopBar() {
   const issues = useIssues();
 
   const tab = createMemo(() => focusedTab(layoutStore.layout()));
-  const bad = createMemo(() => parseFilter(tab()?.filter ?? "").bad);
 
   const workspaces = () => config.data?.workspaces ?? [];
-  const selectedWs = () => selectedWorkspace(config.data, settings().workspace);
+  const pressedWs = () => pressedWorkspace(config.data, settings().workspace, tab()?.view ?? null);
+  /** The focused project view shows the workspace, and new views start with it. */
+  const pickWorkspace = (ws: string) => {
+    setSettings({ workspace: ws });
+    const t = tab();
+    const view = t && rescope(t.view, ws);
+    if (!t || !view) return;
+    layoutStore.update((l) => replaceView(l, t.id, view));
+    // A view of that workspace already open elsewhere is focused instead: this tab keeps its search.
+    if (layoutStore.layout().tabs[t.id]?.view === view) setSearchText(t.id, "");
+  };
 
   const toPush = createMemo(() => (issues.data?.issues ?? []).filter((s) => !s.local && s.unpushed.length > 0));
   const pending = () => state.data?.pending ?? 0;
   const sync = () => state.data?.sync;
   const running = () => sync()?.running ?? false;
+  const withOptions = (text: string) => (syncOptionsText() ? `${text}\nOptions: ${syncOptionsText()}` : text);
   // The full progress lives in Dock: Sync; this is a link to it (stage 4 Decision 15).
   const progress = () => {
     const p = sync()?.progress;
@@ -135,9 +167,13 @@ export function TopBar() {
             {(w) => (
               <button
                 class="ctl"
-                aria-pressed={selectedWs() === w.name}
-                title={`Workspace ${w.name}: default scope of new project views`}
-                onClick={() => setSettings({ workspace: w.name })}
+                aria-pressed={pressedWs() === w.name}
+                title={
+                  tab()?.view.kind === "project"
+                    ? `Show workspace ${w.name} in the focused view; new views start with it too`
+                    : `Workspace ${w.name}: new views start with it`
+                }
+                onClick={() => pickWorkspace(w.name)}
               >
                 {w.name}
               </button>
@@ -145,36 +181,15 @@ export function TopBar() {
           </For>
         </span>
       </Show>
-      <GoTo />
-      <input
-        id="filter"
-        class="ctl filter"
-        classList={{ bad: bad().length > 0 }}
-        type="search"
-        placeholder="filter…  (/)"
-        autocomplete="off"
-        spellcheck={false}
-        aria-label="Filter the focused view"
-        title={bad().length > 0 ? bad().map((b) => `${b.token}: ${b.reason}`).join("\n") : FILTER_HELP}
-        disabled={!tab()}
-        value={tab()?.filter ?? ""}
-        onInput={(e) => {
-          const id = tab()?.id;
-          const text = e.currentTarget.value;
-          if (id) layoutStore.update((l) => setFilter(l, id, text));
-        }}
-      />
+      <SearchBox />
       <button class="ctl" title={tip("New issue", "new")} onClick={openNewIssue}>
         New
-      </button>
-      <button class="ctl" title={tip("Search all issues", "search")} onClick={() => runCommand("search")}>
-        Search
       </button>
       <UndoButton />
       <button class="ctl" aria-label="Keys" aria-pressed={keysOpen()} title={tip("Keys", "keysHelp")} onClick={toggleKeys}>
         ?
       </button>
-      <span class="spacer" />
+      <Notices />
       <RemoteStates remotes={state.data?.remotes ?? []} />
       <Show when={toPush().length > 0}>
         <span class="to-push" title={toPush().map((s) => `${s.short_ref}: ${s.unpushed.join(", ")}`).join("\n")}>
@@ -202,28 +217,31 @@ export function TopBar() {
           {progress()}
         </button>
       </Show>
+      {/* Options set in the dock change what these two do, so they are named here. */}
+      <Show when={syncOptionsText()}>
+        <button
+          class="ctl sync-options"
+          title={`Pull and Sync run with: ${syncOptionsText()}. Change it in Dock: Sync`}
+          onClick={() => showDock("sync")}
+        >
+          {syncOptionsText()}
+        </button>
+      </Show>
       <button
         class="ctl"
         disabled={running()}
-        title="Fetch from the remotes, push nothing"
-        onClick={() => void startSync(qc, { push: false, dry_run: false, all_closed: false })}
+        title={withOptions("Fetch from the remotes, push nothing")}
+        onClick={() => void startSync(qc, syncRequest(false))}
       >
         Pull
       </button>
       <button
-        class="ctl"
+        class="ctl primary"
         disabled={running()}
-        title="Fetch from the remotes and push local edits"
-        onClick={() => void startSync(qc, { push: true, dry_run: false, all_closed: false })}
+        title={withOptions("Fetch from the remotes and push local edits")}
+        onClick={() => void startSync(qc, syncRequest(true))}
       >
         Sync
-      </button>
-      <button
-        class="ctl"
-        title="Switch theme"
-        onClick={() => setSettings({ theme: toggledTheme(settings().theme, osDark()) })}
-      >
-        {shownTheme() === "dark" ? "light" : "dark"}
       </button>
       <SettingsMenu />
     </div>

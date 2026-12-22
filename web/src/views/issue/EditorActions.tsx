@@ -143,6 +143,7 @@ export function EditorActions(props: { ed: Editor }) {
       <Show when={ed.issue() && canDelete(ed.issue()!)}>
         <button
           class="ctl"
+          title="Delete file…"
           disabled={confirming()}
           onClick={() => setConfirming(true)}
         >

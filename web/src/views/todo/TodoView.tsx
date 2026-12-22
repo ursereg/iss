@@ -17,6 +17,7 @@ import {
 } from "../../data/actions";
 import {
   editIssue,
+  notifyUndoable,
   todoAdd,
   todoAddHeading,
   todoEditTask,
@@ -60,7 +61,7 @@ import {
   type LineRef,
   type SlotUse,
 } from "../../lib/todo";
-import { workspaceMarks } from "../../lib/views";
+import { taskMarks, workspaceMarks, type MarkChoice } from "../../lib/views";
 import { dropTargetForElements } from "@atlaskit/pragmatic-drag-and-drop/adapter/element-adapter";
 import { readDrag, type DragData } from "../../shell/dnd";
 import { registerCommands, runCommandIn, type Handler } from "../../state/commands";
@@ -73,6 +74,7 @@ import { HeadingPicker } from "../../ui/quick/HeadingPicker";
 import { InlineEdit } from "../../ui/quick/InlineEdit";
 import { MoveRepoPicker } from "../../ui/quick/MoveRepoPicker";
 import { RepoPicker } from "../../ui/quick/RepoPicker";
+import { FilterBox, FilterProblems } from "../FilterBox";
 import { TodoRow } from "./TodoRow";
 import "./todo.css";
 
@@ -360,6 +362,7 @@ export function TodoView(props: { tab: Tab; focused: boolean }) {
     if (i === null || !l || !(isItem(l) || (l.kind === "heading" && k.field === "title")))
       return notify("Put the cursor on the line to apply it to, then Re-apply.");
     setKept(null);
+    if (k.field === "column") return startEdit(i, "mark"); // picked from the mark's menu
     startEdit(i, k.field, TEXT_FIELDS.has(k.field) ? k.text : undefined);
   };
   const copyKept = () => {
@@ -387,8 +390,13 @@ export function TodoView(props: { tab: Tab; focused: boolean }) {
     const t = todoQ.data;
     const l = t?.lines[i];
     if (!t || !l) return;
-    if (l.kind === "heading" && l.heading !== null) void todoRemoveHeading(qc, { name: l.heading, revision: t.revision });
-    else if (isItem(l)) void todoRemove(qc, { line: i, revision: t.revision });
+    const name = l.kind === "heading" ? `heading ${l.heading}` : (summaryOf(l)?.short_ref ?? `“${l.title ?? l.text}”`);
+    const said = (r: Awaited<ReturnType<typeof todoRemove>>) => {
+      if (r.ok) notifyUndoable(qc, `removed ${name} from the TODO`, r.value.entry_id);
+    };
+    if (l.kind === "heading" && l.heading !== null)
+      void todoRemoveHeading(qc, { name: l.heading, revision: t.revision }).then(said);
+    else if (isItem(l)) void todoRemove(qc, { line: i, revision: t.revision }).then(said);
   };
 
   const move = (i: number, target: { before: number } | { heading: string }, t = todoQ.data) => {
@@ -639,7 +647,7 @@ export function TodoView(props: { tab: Tab; focused: boolean }) {
     }),
     todo: () => notify("already on the TODO"),
     todoPick: () => notify("already on the TODO"),
-    move: (arg) => (arg === undefined ? openField("mark")() : onItem((i) => applyNow(i, "mark", arg))()),
+    move: (arg) => (arg === undefined ? openField("mark")() : onItem((i) => applyNow(i, lines()[i]?.kind === "issue" ? "column" : "mark", arg))()),
     editTitle: onCursor((i, l) => (l.kind === "heading" || isItem(l)) && startEdit(i, "title")),
     close: onItem((i) => crossOut(i)),
     prio0: onItem((i) => applyNow(i, "priority", 0)),
@@ -709,11 +717,11 @@ export function TodoView(props: { tab: Tab; focused: boolean }) {
     const s = summaryOf(l);
     const c = config.data;
     if (!c) return [];
-    const ms =
+    const ms: MarkChoice[] =
       l.kind === "issue" && s
         ? workspaceMarks(c, s.workspace)
-        : Object.entries(c.marks).map(([m, cols]) => ({ mark: m, label: cols[0] ?? `[${m}]` }));
-    return ms.map((m) => ({ label: m.label, arg: m.mark, hint: `[${m.mark}]` }));
+        : taskMarks(c);
+    return ms.map((m) => ({ label: m.label, arg: m.column ?? m.mark, hint: `[${m.mark}]` }));
   };
   onMount(() =>
     onCleanup(
@@ -836,9 +844,6 @@ export function TodoView(props: { tab: Tab; focused: boolean }) {
     <div class="view todo-view" data-tab-view={tabId()}>
       <div class="view-head">
         <span class="view-title">TODO</span>
-        <span class="dim count">
-          {itemCount()} {itemCount() === 1 ? "item" : "items"}
-        </span>
         <button class="ctl" title={tip("Add a task", "addTask")} onClick={() => startAdding("task")}>
           + task
         </button>
@@ -848,7 +853,12 @@ export function TodoView(props: { tab: Tab; focused: boolean }) {
         <button class="ctl" title={tip("Select all", "selectAll")} onClick={() => handlers.selectAll?.()}>
           Select all
         </button>
+        <FilterBox tab={props.tab} />
+        <span class="dim count">
+          {itemCount()} {itemCount() === 1 ? "item" : "items"}
+        </span>
       </div>
+      <FilterProblems tab={props.tab} />
       <BulkBar tabId={tabId()} context="todo" ids={selected(tabId())} onClear={() => setSelected(tabId(), new Set())} />
       <Show when={kept()}>
         {(k) => (

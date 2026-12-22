@@ -1,6 +1,6 @@
 /* Top bar parts (Task 10) and the Kobalte menus / popovers they open. */
 
-/* One line at 1280 px (usability spec): nothing wraps; the go-to and filter inputs give way. */
+/* One line at 1280 px (usability spec): nothing wraps; the find box and the notice slot give way. */
 .topbar {
   flex-wrap: nowrap;
   min-width: 0;
@@ -11,35 +11,123 @@
   white-space: nowrap;
 }
 
-.topbar > .goto-anchor {
-  flex: 0 1 140px;
-  min-width: 60px;
+.topbar > .find {
+  position: relative;
+  flex: 0 1 300px;
+  min-width: 100px;
 }
 
-.topbar > .filter {
-  flex: 0 1 260px;
-  min-width: 60px;
-}
-
-.topbar > .goto-anchor > .goto {
+.find > input {
   width: 100%;
   min-width: 0;
 }
 
-.topbar > .spacer {
+.find-results {
+  position: absolute;
+  top: calc(100% + 2px);
+  left: 0;
+  width: min(560px, 90vw);
+}
+
+.find-results .kmenu-item {
+  flex: none;
+}
+
+.find-results .kmenu-item.active {
+  background: var(--sel);
+}
+
+.find-results .kmenu-item > .ref,
+.find-message {
+  flex: none;
+}
+
+.find-title {
+  flex: 0 1 auto;
+  min-width: 8em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.find-note {
   flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.find-results .find-all {
+  color: var(--accent);
+}
+
+/* The bar's free space; with a notice in it, the find box gives up some of its own. */
+.topbar > .notices {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  justify-content: flex-end;
+}
+
+.topbar > .notices.on {
+  min-width: 200px;
+}
+
+.notice {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 0 6px;
+  height: var(--ctl-h);
+  border-radius: var(--radius);
+  background: var(--sel);
+}
+
+.notice-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.notice > .ctl {
+  flex: none;
+  height: calc(var(--ctl-h) - 4px);
+  line-height: calc(var(--ctl-h) - 6px);
+}
+
+.notice.error {
+  background: none;
+  box-shadow: inset 0 0 0 var(--line-w) var(--warn);
+  color: var(--warn);
+}
+
+/* Status, not controls: smaller, no box. */
+.topbar > .remotes,
+.topbar > .to-push,
+.topbar > .list-edits {
+  font-size: var(--fs-status);
+}
+
+.topbar > .sync-options {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-color: var(--warn);
+  color: var(--warn);
+}
+
+.topbar > .primary {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.topbar > .primary:disabled {
+  border-color: var(--line);
+  color: var(--dim);
 }
 
 .topbar button[aria-disabled="true"] {
   color: var(--dim);
-}
-
-.goto-anchor {
-  display: inline-flex;
-}
-
-.goto {
-  width: 140px;
 }
 
 .remotes {
@@ -128,8 +216,12 @@
   color: var(--dim);
 }
 
-.kmenu-indent {
+.kmenu-level-1 {
   padding-left: 20px;
+}
+
+.kmenu-level-2 {
+  padding-left: 32px;
   color: var(--dim);
 }
 

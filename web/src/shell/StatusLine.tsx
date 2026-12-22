@@ -1,12 +1,12 @@
-// The status line (11 px): latest notice, key hints of the focused view, connection state while
-// reconnecting, and the time of the last sync on the right.
-import { createContext, createMemo, For, Show, useContext, type Accessor } from "solid-js";
-import { notices } from "../data/notices";
+// The status line: the main keys of the focused view (a hint that does not fit is left out whole)
+// and `? all keys`, connection state while reconnecting, and the time of the last sync on the right.
+import { createContext, For, Show, useContext, type Accessor } from "solid-js";
 import { useServerState } from "../data/queries";
 import type { StreamStatus } from "../data/events";
 import { focusedTab } from "../lib/layout";
 import { hints, type HintView } from "../lib/keys";
 import { layoutStore } from "../state/layoutStore";
+import { toggleKeys } from "../state/overlay";
 
 export const StreamStatusContext = createContext<Accessor<StreamStatus>>((): StreamStatus => "live");
 
@@ -28,18 +28,10 @@ function syncTime(iso: string): string {
 export function StatusLine() {
   const state = useServerState();
   const stream = useContext(StreamStatusContext);
-  const notice = createMemo(() => notices().at(-1) ?? null);
   const last = () => state.data?.sync.last?.finished ?? null;
 
   return (
     <div class="status">
-      <Show when={notice()}>
-        {(n) => (
-          <span class="notice" classList={{ error: n().kind === "error" }}>
-            {n().text}
-          </span>
-        )}
-      </Show>
       <span class="hints">
         <For each={hints(hintView())}>
           {([key, label]) => (
@@ -49,6 +41,10 @@ export function StatusLine() {
           )}
         </For>
       </span>
+      <button class="hint all-keys" title="All keys of this view" onClick={toggleKeys}>
+        <kbd>?</kbd> all keys
+      </button>
+      <span class="spacer" />
       <Show when={stream() === "reconnecting"}>
         <span class="conn">reconnecting…</span>
       </Show>

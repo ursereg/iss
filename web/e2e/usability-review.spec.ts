@@ -16,6 +16,7 @@ import {
   tab,
   test,
   todoRow,
+  filterBox,
   viewOf,
 } from "./helpers";
 
@@ -86,9 +87,10 @@ test("Ctrl+Enter opens beside from the list and the TODO; the overlay lists it",
   await expect(groups.nth(1).locator(".editor")).toBeVisible();
   await expect(groups.nth(0).locator(".tab-title")).toHaveText(["TODO"]);
 
-  await page.goto("/");
-  await expect(todoRow(page, "api#1")).toBeVisible();
-  const m = await groups.count();
+  // Closed again: at three groups (the most there can be) beside means the next group, not a new one.
+  await groups.nth(1).locator(".tab-close").click();
+  await expect(groups).toHaveCount(n);
+  const m = n;
   const view = await openHomeList(page);
   await cursorOn(listRow(view, "Book dentist"));
   await page.keyboard.press("Control+Enter");
@@ -106,10 +108,10 @@ test("Ctrl+Enter inside a text field is the field's, not open beside", async ({ 
   const view = await openWorkBoard(page);
   const groups = page.locator(".group");
   const n = await groups.count();
-  await page.locator("#filter").focus();
+  await filterBox(page).focus();
   await page.keyboard.press("Control+Enter");
   await cursorOn(boardRow(view, "web#11"));
-  await page.locator("#filter").focus();
+  await filterBox(page).focus();
   await page.keyboard.press("Control+Enter");
   await page.waitForTimeout(300);
   await expect(groups).toHaveCount(n);

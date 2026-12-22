@@ -92,4 +92,16 @@ describe("layoutStore", () => {
     s.applyConfig(config(["home", "work"]));
     expect(s.layout()).toEqual(defaultLayout("home"));
   });
+
+  it("a fresh layout takes the given dock height, a stored one keeps its own", () => {
+    const s = createLayoutStore(memoryStorage(), () => null, () => 180.4);
+    expect(s.layout().dock).toEqual({ open: true, height: 180, tab: "preview" });
+    s.applyConfig(config(["home"]));
+    expect(Object.keys(s.layout().tabs)).toHaveLength(2);
+    expect(s.layout().dock.height).toBe(180);
+    const stored = createLayoutStore(
+      memoryStorage({ [LAYOUT_KEY]: JSON.stringify(defaultLayout("home")) }), () => null, () => 180,
+    );
+    expect(stored.layout().dock.height).toBe(220);
+  });
 });

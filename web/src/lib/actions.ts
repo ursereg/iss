@@ -32,12 +32,13 @@ export interface ActionDef {
   cmdKeys?: Partial<Record<Command, string>>;
   /** Menu, overlay and tooltip wording. */
   label: string;
+  /** The overlay's wording in one view, where the key does more than one thing. */
+  labelIn?: Partial<Record<HintView, string>>;
   /** Status-line word. */
   hint: string;
   hintIn?: Partial<Record<HintView, string>>;
   group: KeyGroup;
   views: readonly HintView[] | "all";
-  inHints?: boolean;
   inOverlay?: boolean;
 }
 
@@ -47,7 +48,6 @@ const ISSUE_ONLY_ROWS: readonly HintView[] = ["board", "list", "issue"];
 
 const k = (key: string): Binding[] => [{ key }];
 
-// In status-line order (TODO's first hint stays `j/k move`).
 export const ACTIONS: readonly ActionDef[] = [
   {
     id: "nav", commands: ["down", "up"],
@@ -57,7 +57,7 @@ export const ACTIONS: readonly ActionDef[] = [
   },
   {
     id: "column", commands: [], bind: {}, keys: "←/→", label: "Previous / next column", hint: "column",
-    group: "move", views: ["board"], inHints: false,
+    group: "move", views: ["board"],
   },
   {
     id: "reorder", commands: ["lineUp", "lineDown"],
@@ -93,16 +93,16 @@ export const ACTIONS: readonly ActionDef[] = [
     group: "todo", views: ISSUE_ONLY_ROWS,
   },
   {
-    id: "move", commands: ["move"], bind: { move: k("m") }, keys: "m", label: "Move to column / mark", hint: "column",
-    hintIn: { todo: "mark" }, group: "edit", views: ISSUE_ROWS,
+    id: "move", commands: ["move"], bind: { move: k("m") }, keys: "m", label: "Move to column", hint: "column",
+    labelIn: { todo: "Move to column (task: mark)" }, hintIn: { todo: "column/mark" }, group: "edit", views: ISSUE_ROWS,
   },
   {
     id: "editTitle", commands: ["editTitle"], bind: { editTitle: k("e") }, keys: "e", label: "Edit title", hint: "edit",
     group: "edit", views: ISSUE_ROWS,
   },
   {
-    id: "close", commands: ["close"], bind: { close: k("c") }, keys: "c", label: "Close", hint: "close",
-    hintIn: { todo: "cross out" }, group: "edit", views: ISSUE_ROWS,
+    id: "close", commands: ["close"], bind: { close: k("c") }, keys: "c", label: "Close / reopen issue", hint: "close",
+    labelIn: { todo: "Close issue / cross out task" }, hintIn: { todo: "close/cross out" }, group: "edit", views: ISSUE_ROWS,
   },
   {
     id: "priority", commands: ["prio0", "prio1", "prio2", "prio3"],
@@ -122,9 +122,9 @@ export const ACTIONS: readonly ActionDef[] = [
     group: "edit", views: ISSUE_ROWS,
   },
   {
-    // Unfold / fold the row's checklist. In `?` and the row menu; the status line is full.
+    // Unfold / fold the row's checklist. In `?` and the row menu.
     id: "checklist", commands: ["checklist"], bind: { checklist: k("l") }, keys: "l", label: "Checklist",
-    hint: "checklist", group: "edit", views: ROWS, inHints: false,
+    hint: "checklist", group: "edit", views: ROWS,
   },
   {
     id: "toHeading", commands: ["toHeading"], bind: { toHeading: k("h") }, keys: "h", label: "Move to heading",
@@ -140,9 +140,9 @@ export const ACTIONS: readonly ActionDef[] = [
     hint: "to issue", group: "todo", views: ["todo"],
   },
   {
-    // Delete only: Backspace is too easy to hit, and a removed line has no undo yet.
+    // Delete only: Backspace is too easy to hit.
     id: "remove", commands: ["remove"], bind: { remove: k("Delete") }, keys: "Del", label: "Remove from TODO",
-    hint: "remove", group: "todo", views: ["todo"],
+    labelIn: { todo: "Remove from TODO (issue stays)" }, hint: "remove", group: "todo", views: ["todo"],
   },
   {
     id: "splitAside", commands: ["splitAside"], bind: { splitAside: [{ key: "\\", mod: "ctrl" }] }, keys: "Ctrl+\\",
@@ -154,18 +154,16 @@ export const ACTIONS: readonly ActionDef[] = [
   },
   {
     id: "filter", commands: ["filter"], bind: { filter: k("/") }, keys: "/", label: "Filter", hint: "filter",
-    group: "global", views: "all",
-  },
-  {
-    id: "goto", commands: ["goto"], bind: { goto: k("g") }, keys: "g", label: "Go to", hint: "go to",
-    group: "global", views: "all",
+    group: "global", views: ROWS,
   },
   {
     id: "new", commands: ["new"], bind: { new: k("n") }, keys: "n", label: "New issue", hint: "new",
     group: "global", views: "all",
   },
   {
-    id: "search", commands: ["search"], bind: { search: k("F") }, keys: "F", label: "Search", hint: "search",
+    // The top bar's one find box: full-text search, and a ref, address or GitLab URL to jump to.
+    id: "search", commands: ["goto", "search"], bind: { goto: k("g"), search: k("F") }, keys: "g/F",
+    label: "Find an issue", hint: "find",
     group: "global", views: "all",
   },
   {
@@ -187,28 +185,24 @@ export const ACTIONS: readonly ActionDef[] = [
     label: "Show / hide the dock", hint: "dock", group: "dock", views: "all",
   },
   {
-    id: "dockTabs", commands: [], bind: {}, keys: "P L S C B", label: "Dock tab", hint: "dock tab",
-    group: "dock", views: "all", inOverlay: false,
-  },
-  {
     id: "dockPreview", commands: ["dockPreview"], bind: { dockPreview: k("P") }, keys: "P", label: "Preview",
-    hint: "preview", group: "dock", views: "all", inHints: false,
+    hint: "preview", group: "dock", views: "all",
   },
   {
     id: "dockLog", commands: ["dockLog"], bind: { dockLog: k("L") }, keys: "L", label: "Log", hint: "log",
-    group: "dock", views: "all", inHints: false,
+    group: "dock", views: "all",
   },
   {
     id: "dockSync", commands: ["dockSync"], bind: { dockSync: k("S") }, keys: "S", label: "Sync", hint: "sync",
-    group: "dock", views: "all", inHints: false,
+    group: "dock", views: "all",
   },
   {
     id: "dockConflicts", commands: ["dockConflicts"], bind: { dockConflicts: k("C") }, keys: "C", label: "Conflicts",
-    hint: "conflicts", group: "dock", views: "all", inHints: false,
+    hint: "conflicts", group: "dock", views: "all",
   },
   {
     id: "dockLabels", commands: ["dockLabels"], bind: { dockLabels: k("B") }, keys: "B", label: "Labels",
-    hint: "labels", group: "dock", views: "all", inHints: false,
+    hint: "labels", group: "dock", views: "all",
   },
   {
     id: "keysHelp", commands: ["keysHelp"], bind: { keysHelp: k("?") }, keys: "?", label: "Keys", hint: "keys",
@@ -217,19 +211,19 @@ export const ACTIONS: readonly ActionDef[] = [
   // No key: the bulk bar and the row menu.
   {
     id: "delete", commands: ["delete"], bind: {}, keys: "", label: "Delete…", hint: "delete",
-    group: "edit", views: ROWS, inHints: false, inOverlay: false,
+    group: "edit", views: ROWS, inOverlay: false,
   },
   {
     id: "moveRepo", commands: ["moveRepo"], bind: {}, keys: "", label: "Move to repo…", hint: "move to repo",
-    group: "edit", views: ISSUE_ROWS, inHints: false, inOverlay: false,
+    group: "edit", views: ISSUE_ROWS, inOverlay: false,
   },
   {
     id: "removeFromTodo", commands: ["removeFromTodo"], bind: {}, keys: "", label: "Remove from TODO",
-    hint: "remove from TODO", group: "todo", views: ROWS, inHints: false, inOverlay: false,
+    hint: "remove from TODO", group: "todo", views: ROWS, inOverlay: false,
   },
   {
     id: "removeTag", commands: ["removeTag"], bind: {}, keys: "", label: "Remove tag", hint: "remove tag",
-    group: "edit", views: ROWS, inHints: false, inOverlay: false,
+    group: "edit", views: ROWS, inOverlay: false,
   },
 ];
 
@@ -277,11 +271,21 @@ function inView(a: ActionDef, v: HintView): boolean {
   return a.views === "all" || a.views.includes(v);
 }
 
+// The few keys the status line names per view; the `?` overlay lists them all.
+const HINTS: Record<HintView, readonly string[]> = {
+  todo: ["nav", "open", "add", "move", "close", "toHeading"],
+  board: ["nav", "open", "move", "toTodo", "close", "filter"],
+  list: ["nav", "open", "move", "toTodo", "select", "filter"],
+  issue: ["editTitle", "move", "close", "toTodo", "splitAside", "undo"],
+  config: ["search", "new", "undo"],
+  none: ["search", "new", "undo"],
+};
+
 export function hintsFor(v: HintView): [key: string, label: string][] {
-  return ACTIONS.filter((a) => a.inHints !== false && a.keys !== "" && inView(a, v)).map((a) => [
-    a.keys,
-    a.hintIn?.[v] ?? a.hint,
-  ]);
+  return HINTS[v].map((id) => {
+    const { action: a } = findAction(id);
+    return [a.keys, a.hintIn?.[v] ?? a.hint];
+  });
 }
 
 const GROUPS: readonly [KeyGroup, string][] = [
@@ -309,6 +313,8 @@ export function overlayGroups(scope: HintView | "dock"): OverlayGroup[] {
   return GROUPS.map(([group, title]) => ({
     group,
     title,
-    items: shown.filter((a) => a.group === group).map((a) => ({ keys: a.keys, label: a.label })),
+    items: shown
+      .filter((a) => a.group === group)
+      .map((a) => ({ keys: a.keys, label: (scope !== "dock" && a.labelIn?.[scope]) || a.label })),
   })).filter((g) => g.items.length > 0);
 }

@@ -1,5 +1,5 @@
 // Command handlers: each tab registers its own while mounted; the focused tab's run first, then
-// the global ones. Commands nobody handles yet say so in the status line. A handler may take an
+// the global ones. Commands nobody handles yet say so in a notice. A handler may take an
 // argument (a row menu's submenu pick); keys run commands without one.
 import { notify } from "../data/notices";
 import { focusedTab } from "../lib/layout";

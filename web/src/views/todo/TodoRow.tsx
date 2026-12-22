@@ -9,7 +9,7 @@ import { Show, createMemo, createSignal, onCleanup, onMount, type JSX } from "so
 import type { ConfigView, IssueSummary, TodoLineView } from "../../api/types";
 import type { QuickField } from "../../data/actions";
 import { isItem, type DropWhere, type SlotUse } from "../../lib/todo";
-import { remoteColorVar, workspaceMarks } from "../../lib/views";
+import { dashedIn, remoteColorVar, taskMarks, workspaceMarks } from "../../lib/views";
 import { dragData, readDrag, type DragData } from "../../shell/dnd";
 import { DueCell } from "../../ui/quick/DueCell";
 import { EstCell } from "../../ui/quick/EstCell";
@@ -125,7 +125,7 @@ export function TodoRow(props: {
     if (issue() && props.summary) {
       return workspaceMarks(props.config, props.summary.workspace);
     }
-    return Object.entries(props.config.marks).map(([m, cols]) => ({ mark: m, label: cols[0] ?? `[${m}]` }));
+    return taskMarks(props.config);
   });
   // The `#column` tag repeats what the mark shows (Decision 12).
   const tags = createMemo(() => {
@@ -200,10 +200,12 @@ export function TodoRow(props: {
         <MarkCell
           mark={props.line.mark ?? " "}
           marks={marks()}
+          column={issue() ? props.summary?.column : undefined}
+          dashed={!!props.summary && dashedIn(props.config, props.summary.workspace, props.summary.column)}
           open={opened("mark")}
           onOpen={() => props.onEditStart("mark")}
           onClose={end}
-          onPick={(m) => props.onApply("mark", m)}
+          onPick={(m) => (issue() && m.column !== undefined ? props.onApply("column", m.column) : props.onApply("mark", m.mark))}
         />
         <Show when={issue()}>
           <Show

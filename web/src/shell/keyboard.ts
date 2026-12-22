@@ -1,20 +1,27 @@
 // One keydown listener for the whole app (design 2.8): key -> command -> focused tab's handler.
 import { notify } from "../data/notices";
-import { focusGroup, focusedTab, openView, setDock, splitAside } from "../lib/layout";
+import { focusGroup, focusedTab, setDock, splitAside } from "../lib/layout";
 import { isTextTarget, resolveKey, type Command } from "../lib/keys";
-import type { View } from "../lib/views";
 import { registerGlobal, runCommand } from "../state/commands";
 import { showDock } from "../state/dockFocus";
 import { layoutStore } from "../state/layoutStore";
 import { closeKeys, keysOpen, toggleKeys } from "../state/overlay";
+import { filterId } from "../views/FilterBox";
 
-function focusInput(id: string, missing: string): void {
+function focusInput(id: string): boolean {
   const el = document.getElementById(id);
-  if (el instanceof HTMLInputElement) {
-    el.focus();
-    el.select();
-  } else notify(`${missing}: not built yet`);
+  if (!(el instanceof HTMLInputElement)) return false;
+  el.focus();
+  el.select();
+  return true;
 }
+
+function focusFilter(): void {
+  const t = focusedTab(layoutStore.layout());
+  if (!t || !focusInput(filterId(t.id))) notify("this view has no filter");
+}
+
+const focusFind = () => void focusInput("search");
 
 // Enter and Space on a button or link keep their browser meaning.
 function isActivatable(el: Element | null): boolean {
@@ -53,19 +60,10 @@ function onKeyDown(e: KeyboardEvent): void {
   if (runCommand(cmd)) e.preventDefault();
 }
 
-// Search lives in the all-issues list (stage 4 Decision 19).
-const SEARCH_VIEW: View = { kind: "project", scope: { kind: "all" }, mode: "list", closed: "recent" };
-
-function search(): void {
-  layoutStore.update((l) => openView(l, SEARCH_VIEW, { group: l.focus }));
-  const t = focusedTab(layoutStore.layout());
-  // Next frame: the tab's view mounts first.
-  if (t) requestAnimationFrame(() => focusInput(`search-${t.id}`, "Search"));
-}
-
 const GLOBALS: Partial<Record<Command, () => void>> = {
-  filter: () => focusInput("filter", "Filter"),
-  goto: () => focusInput("goto", "Go to"),
+  filter: focusFilter,
+  goto: focusFind,
+  search: focusFind,
   splitAside: () => {
     const t = focusedTab(layoutStore.layout());
     if (t) layoutStore.update((l) => splitAside(l, t.id));
@@ -79,7 +77,6 @@ const GLOBALS: Partial<Record<Command, () => void>> = {
   dockSync: () => showDock("sync"),
   dockConflicts: () => showDock("conflicts"),
   dockLabels: () => showDock("labels"),
-  search,
   keysHelp: toggleKeys,
   escape: () => {
     const el = document.activeElement;

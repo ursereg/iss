@@ -4,7 +4,9 @@ import {
   boardColumns,
   columnChoices,
   inScope,
-  newProjectView,
+  dashedColumn,
+  pressedWorkspace,
+  rescope,
   remoteColorVar,
   scopeExists,
   scopeFromString,
@@ -14,6 +16,7 @@ import {
   viewKey,
   viewTitle,
   viewToLocation,
+  taskMarks,
   workspaceMarks,
   type Scope,
   type View,
@@ -162,21 +165,31 @@ describe("views", () => {
     expect(selectedWorkspace({ ...config, workspaces: [] }, "oss")).toBeNull();
   });
 
-  it("new project views take the selected workspace as their scope", () => {
-    expect(newProjectView(config, "home", "board")).toEqual({
-      kind: "project",
-      scope: { kind: "workspace", ws: "home" },
-      mode: "board",
-      closed: "recent",
-    });
-    expect(newProjectView(config, "gone", "list").scope).toEqual({ kind: "workspace", ws: "work" });
-    // No workspace: all issues, as a list (no board columns).
-    expect(newProjectView({ ...config, workspaces: [] }, "oss", "board")).toEqual({
-      kind: "project",
-      scope: { kind: "all" },
-      mode: "list",
-      closed: "recent",
-    });
+  it("the pressed workspace follows the focused project view, else the setting", () => {
+    const view = (scope: Scope): View => ({ kind: "project", scope, mode: "board", closed: "recent" });
+    const names = config.workspaces.map((w) => w.name);
+    const [a, b] = names;
+    expect(pressedWorkspace(config, a, view({ kind: "workspace", ws: b }))).toBe(b);
+    const w = config.workspaces.find((x) => x.projects.length > 0)!;
+    const p = w.projects[0];
+    expect(pressedWorkspace(config, null, view({ kind: "project", ws: w.name, project: p.name }))).toBe(w.name);
+    expect(pressedWorkspace(config, null, view({ kind: "repo", key: p.repos[0].key }))).toBe(w.name);
+    expect(pressedWorkspace(config, a, view({ kind: "all" }))).toBeNull();
+    expect(pressedWorkspace(config, b, { kind: "todo" })).toBe(b);
+    expect(pressedWorkspace(config, b, null)).toBe(b);
+  });
+
+  it("re-scoping keeps mode and closed, and leaves other views alone", () => {
+    const v: View = { kind: "project", scope: { kind: "all" }, mode: "list", closed: "all" };
+    expect(rescope(v, "home")).toEqual({ ...v, scope: { kind: "workspace", ws: "home" } });
+    expect(rescope({ kind: "todo" }, "home")).toBeNull();
+  });
+
+  it("the first of several columns sharing a mark is dashed", () => {
+    const cols = [col("backlog"), col("todo"), col("doing", "/")];
+    expect(cols.map((c) => dashedColumn(cols, c.name))).toEqual([true, false, false]);
+    expect(dashedColumn([col("todo"), col("doing", "/")], "todo")).toBe(false);
+    expect(dashedColumn(cols, "gone")).toBe(false);
   });
 
   it("column choices show the column name with its mark, never the GitLab label", () => {
@@ -192,12 +205,21 @@ describe("views", () => {
     ]);
   });
 
+  it("a plain task's mark names every column it can mean", () => {
+    const marks = { " ": ["backlog", "todo"], "/": ["doing"], "?": [] };
+    expect(taskMarks({ ...config, marks })).toEqual([
+      { mark: " ", label: "backlog, todo" },
+      { mark: "/", label: "doing" },
+      { mark: "?", label: "[?]" },
+    ]);
+  });
+
   it("workspace marks are labelled by column name, never the GitLab label", () => {
     const c: ConfigView = {
       ...config,
       workspaces: [{ ...config.workspaces[0], columns: [{ name: "doing", label: "status::doing", mark: "/" }] }],
     };
-    expect(workspaceMarks(c, "work")).toEqual([{ mark: "/", label: "doing" }]);
+    expect(workspaceMarks(c, "work")).toEqual([{ mark: "/", label: "doing", column: "doing" }]);
     expect(workspaceMarks(c, "gone")).toEqual([]);
   });
 });

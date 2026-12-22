@@ -2,17 +2,17 @@
 // issues in scope, closed ones only when recent (unless "all"), narrowed by the tab's filter.
 // Scope "all" is also the search view (design 2.6, stage 4 Decision 19): with search text the
 // candidates are the server's hits (closed ones included), List mode only, snippets as notes.
-import { createMemo, Show } from "solid-js";
+import { createMemo, For, Show } from "solid-js";
 import { useConfig, useIssueMap, useIssues, useSearch } from "../../data/queries";
 import { usernamesOf } from "../../lib/assignee";
 import { parseFilter, matches, subjectOfSummary } from "../../lib/filter";
 import { closeTab, replaceView, type Tab } from "../../lib/layout";
 import { boardColumns, inScope, scopeExists, viewTitle, type View } from "../../lib/views";
 import { layoutStore } from "../../state/layoutStore";
-import { hitNote, searchText } from "../../state/searchStore";
+import { hitNote, searchText, setSearchText } from "../../state/searchStore";
+import { FilterBox, FilterProblems } from "../FilterBox";
 import { BoardMode } from "./BoardMode";
 import { ListMode } from "./ListMode";
-import { SearchBar } from "./SearchBar";
 
 type ProjectViewT = Extract<View, { kind: "project" }>;
 
@@ -98,21 +98,51 @@ export function ProjectView(props: { tab: Tab; focused: boolean }) {
             List
           </button>
         </span>
-        <button
-          class="ctl"
-          disabled={searching()}
-          title={searching() ? "Search includes closed issues" : "Closed issues: recently closed only, or all"}
-          onClick={() => set({ closed: view().closed === "all" ? "recent" : "all" })}
+        <Show
+          when={!searching()}
+          fallback={
+            <span class="search-shown">
+              search: <b>{query()}</b>{" "}
+              <span class="dim search-hits">
+                <Show when={hits()} fallback={search.isFetching ? "searching…" : ""}>
+                  {(r) => `${r().truncated ? "first " : ""}${r().hits.length} hits`}
+                </Show>
+              </span>
+              <button
+                class="ctl"
+                title="Clear the search: show all issues"
+                aria-label="Clear the search"
+                onClick={() => setSearchText(props.tab.id, "")}
+              >
+                ×
+              </button>
+            </span>
+          }
         >
-          closed: {searching() ? "all" : view().closed}
-        </button>
-        <Show when={isAll()}>
-          <SearchBar tabId={props.tab.id} result={hits()} loading={search.isFetching} />
+          <span class="closed-choice" role="group" aria-label="Closed issues shown">
+            <span class="dim">show closed:</span>{" "}
+            <span class="seg">
+              <For each={["recent", "all"] as const}>
+                {(c) => (
+                  <button
+                    class="ctl"
+                    aria-pressed={view().closed === c}
+                    title={c === "recent" ? "Closed issues: only the recently closed" : "Closed issues: all"}
+                    onClick={() => set({ closed: c })}
+                  >
+                    {c}
+                  </button>
+                )}
+              </For>
+            </span>
+          </span>
         </Show>
+        <FilterBox tab={props.tab} />
         <span class="dim count">
           {shown().length} of {candidates().length}
         </span>
       </div>
+      <FilterProblems tab={props.tab} />
       <div class="view-body">
         <Show
           when={board()}

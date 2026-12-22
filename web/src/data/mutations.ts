@@ -218,6 +218,11 @@ export function undoEntry(qc: QueryClient, entryId: string): Promise<Result<OpRe
   );
 }
 
+/** Says what a one-key close or removal did, with an Undo button for that very operation. */
+export function notifyUndoable(qc: QueryClient, text: string, entryId: string | null | undefined): void {
+  notify(text, "info", entryId ? { label: "Undo", run: () => void undoEntry(qc, entryId) } : undefined);
+}
+
 export function applyListEdits(qc: QueryClient): Promise<Result<OpResponse>> {
   return run(
     () => api.applyListEdits(),
@@ -230,10 +235,12 @@ export function applyListEdits(qc: QueryClient): Promise<Result<OpResponse>> {
 // --- remotes -----------------------------------------------------------------------------------
 
 export function startSync(qc: QueryClient, req: SyncStartRequest): Promise<Result<SyncStateView>> {
+  const before = qc.getQueryData<StateView>(qk.state)?.sync;
   return run(
     () => api.startSync(req),
-    // Progress arrives as `sync` events; the response is the first state.
-    (sync) => qc.setQueryData<StateView>(qk.state, (s) => (s ? { ...s, sync } : s)),
+    // Progress arrives as `sync` events; the response is the first state. Events that came before it
+    // are newer: a quick sync is over by then and must not show as running again.
+    (sync) => qc.setQueryData<StateView>(qk.state, (s) => (s && s.sync === before ? { ...s, sync } : s)),
     genericError,
   );
 }

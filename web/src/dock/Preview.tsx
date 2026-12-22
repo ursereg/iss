@@ -1,6 +1,7 @@
 // Dock: Preview (design 2.5): what the focused tab's cursor is on. An issue: header, the quick
 // fields (editable in place), not-pushed fields, the start of the description and the latest
-// comment; Enter opens it as a tab. A plain task: its parts, editable, and "Into a local issue…".
+// comment; Enter opens it as a tab. Nothing when the focused tab is an issue: it would only repeat
+// it (the dock keeps its height, so nothing under the pointer moves as the focus does). A plain task: its parts, editable, and "Into a local issue…".
 // `IssueContent` is shared with the issue tab (stage 3 shows it full width there).
 // Issue text reaches innerHTML only through renderMarkdown (raw HTML off, safe links only).
 import { useQueryClient } from "@tanstack/solid-query";
@@ -14,7 +15,7 @@ import { focusedTab, openView } from "../lib/layout";
 import { excerpt, renderMarkdown } from "../lib/markdown";
 import { DescriptionHtml } from "../ui/DescriptionHtml";
 import { findLine, lineRef, type LineRef } from "../lib/todo";
-import { remoteColorVar, workspaceMarks } from "../lib/views";
+import { dashedIn, remoteColorVar, taskMarks, workspaceMarks } from "../lib/views";
 import { layoutStore } from "../state/layoutStore";
 import { cursor, cursorRef, setCursor } from "../state/selectionStore";
 import { DueCell } from "../ui/quick/DueCell";
@@ -26,7 +27,7 @@ import { RepoPicker } from "../ui/quick/RepoPicker";
 import { TagsCell } from "../ui/quick/TagsCell";
 import "./preview.css";
 
-type Target = { kind: "issue"; address: string } | { kind: "line"; tabId: string; ref: LineRef } | null;
+type Target = { kind: "shown" } | { kind: "issue"; address: string } | { kind: "line"; tabId: string; ref: LineRef } | null;
 
 function parseLineRef(c: string): LineRef | null {
   try {
@@ -41,7 +42,7 @@ export function Preview() {
   const target = createMemo<Target>(() => {
     const tab = focusedTab(layoutStore.layout());
     if (!tab) return null;
-    if (tab.view.kind === "issue") return { kind: "issue", address: tab.view.address };
+    if (tab.view.kind === "issue") return { kind: "shown" };
     const c = cursor(tab.id);
     if (!c) return null;
     if (!c.startsWith("line:")) return { kind: "issue", address: c };
@@ -60,6 +61,9 @@ export function Preview() {
   return (
     <div class="preview">
       <Switch fallback={<Nothing />}>
+        <Match when={target()?.kind === "shown"}>
+          <div class="view-empty dim">The focused tab shows this issue in full.</div>
+        </Match>
         <Match when={issueAddress()}>{(a) => <IssueContent address={a()} />}</Match>
         <Match when={lineTarget()}>{(t) => <TaskContent tabId={t().tabId} at={t().ref} />}</Match>
       </Switch>
@@ -123,7 +127,13 @@ export function IssueContent(props: { address: string; full?: boolean }) {
         return (
           <div class="pv-issue" classList={{ full: !!props.full }} data-address={cur().address}>
             <div class="row pv-head">
-              <MarkCell mark={cur().mark} marks={workspaceMarks(cfg(), cur().workspace)} onPick={(m) => apply("mark", m)} />
+              <MarkCell
+                mark={cur().mark}
+                marks={workspaceMarks(cfg(), cur().workspace)}
+                column={cur().column}
+                dashed={dashedIn(cfg(), cur().workspace, cur().column)}
+                onPick={(m) => apply("column", m.label)}
+              />
               <span class="ref" style={{ "--ref-color": remoteColorVar(cur().remote, cfg()) }}>
                 {cur().short_ref}
               </span>
@@ -222,10 +232,6 @@ function localRepos(config: ConfigView): RepoView[] {
 }
 
 /** Marks a task line can carry: those of the config, labelled by the columns they set. */
-function taskMarks(config: ConfigView) {
-  return Object.entries(config.marks).map(([mark, cols]) => ({ mark, label: cols.join(", ") || `[${mark}]` }));
-}
-
 function TaskContent(props: { tabId: string; at: LineRef }) {
   const qc = useQueryClient();
   const config = useConfig();
@@ -265,7 +271,7 @@ function TaskContent(props: { tabId: string; at: LineRef }) {
         return (
           <div class="pv-task">
             <div class="row pv-head">
-              <MarkCell mark={l().mark ?? " "} marks={taskMarks(cfg())} onPick={(m) => void apply("mark", m)} />
+              <MarkCell mark={l().mark ?? " "} marks={taskMarks(cfg())} onPick={(m) => void apply("mark", m.mark)} />
               <span class="dim">task</span>
               <InlineEdit
                 value={l().title ?? l().text}

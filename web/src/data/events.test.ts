@@ -1,5 +1,5 @@
-import { QueryClient } from "@tanstack/query-core";
-import { describe, expect, test } from "vitest";
+import { QueryClient, QueryObserver } from "@tanstack/query-core";
+import { describe, expect, test, vi } from "vitest";
 import { applyEvent, noteRenamed } from "./events";
 import { qk } from "./queryClient";
 
@@ -36,6 +36,41 @@ describe("applyEvent", () => {
     const { qc } = setup();
     applyEvent(qc, "log", {}, hooks);
     expect(invalidated(qc, qk.log("all", null))).toBe(true);
+  });
+
+  test("an event during a first load refetches it: its answer may predate the change", async () => {
+    const qc = new QueryClient();
+    let answer!: (v: unknown) => void;
+    const queryFn = vi.fn(() => new Promise((r) => (answer = r)));
+    const key = qk.log("all", null);
+    const off = new QueryObserver(qc, { queryKey: key, queryFn, staleTime: Infinity }).subscribe(() => undefined);
+    applyEvent(qc, "log", {}, hooks);
+    applyEvent(qc, "log", {}, hooks);
+    answer("old");
+    await vi.waitFor(() => expect(queryFn).toHaveBeenCalledTimes(2));
+    answer("new");
+    await vi.waitFor(() => expect(qc.getQueryData(key)).toBe("new"));
+    expect(queryFn).toHaveBeenCalledTimes(2);
+    off();
+  });
+
+  test("an issues, lists, sync or hello event during the first load refetches it too", async () => {
+    const events = [
+      [qk.issues, "issues", { changed: [], removed: [] }],
+      [qk.todo, "lists", { todo_revision: "r2", pending: 0 }],
+      [qk.state, "sync", { running: false }],
+      [qk.config, "hello", {}],
+    ] as const;
+    for (const [key, type, data] of events) {
+      const qc = new QueryClient();
+      let answer!: (v: unknown) => void;
+      const queryFn = vi.fn(() => new Promise((r) => (answer = r)));
+      const off = new QueryObserver(qc, { queryKey: key, queryFn, staleTime: Infinity }).subscribe(() => undefined);
+      applyEvent(qc, type, data, hooks);
+      answer({ issues: [], revision: "r1" });
+      await vi.waitFor(() => expect(queryFn, type).toHaveBeenCalledTimes(2));
+      off();
+    }
   });
 
   test("an issues event does not refetch an address a rename took away", () => {

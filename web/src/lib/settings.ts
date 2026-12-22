@@ -5,9 +5,12 @@
 export type ThemeSetting = "system" | "dark" | "light";
 export type Density = 20 | 22 | 26;
 
+export type FontSize = 12 | 13 | 14;
+
 export interface Settings {
   theme: ThemeSetting;
   density: Density;
+  fontSize: FontSize;
   workspace: string | null;
   lastHeading: string | null;
 }
@@ -17,12 +20,14 @@ export const SETTINGS_KEY = "iss.settings.v1";
 export const DEFAULT_SETTINGS: Settings = {
   theme: "system",
   density: 22,
+  fontSize: 12,
   workspace: null,
   lastHeading: null,
 };
 
 const THEMES: readonly ThemeSetting[] = ["system", "dark", "light"];
 const DENSITIES: readonly Density[] = [20, 22, 26];
+const FONT_SIZES: readonly FontSize[] = [12, 13, 14];
 
 const stringOrNull = (v: unknown): string | null => (typeof v === "string" ? v : null);
 
@@ -41,6 +46,7 @@ export function parseSettings(raw: string | null): Settings {
   return {
     theme: THEMES.includes(o.theme as ThemeSetting) ? (o.theme as ThemeSetting) : DEFAULT_SETTINGS.theme,
     density: DENSITIES.includes(o.density as Density) ? (o.density as Density) : DEFAULT_SETTINGS.density,
+    fontSize: FONT_SIZES.includes(o.fontSize as FontSize) ? (o.fontSize as FontSize) : DEFAULT_SETTINGS.fontSize,
     workspace: stringOrNull(o.workspace),
     lastHeading: stringOrNull(o.lastHeading),
   };
@@ -53,9 +59,4 @@ export function parseSettings(raw: string | null): Settings {
 export function effectiveTheme(s: ThemeSetting, osDark: boolean): "dark" | "light" {
   if (s === "system") return osDark ? "dark" : "light";
   return s;
-}
-
-/** The explicit theme the toggle stores: the opposite of the one shown. */
-export function toggledTheme(s: ThemeSetting, osDark: boolean): "dark" | "light" {
-  return effectiveTheme(s, osDark) === "dark" ? "light" : "dark";
 }

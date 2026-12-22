@@ -1,7 +1,7 @@
 // Top bar buttons, split aside, dock tooltips (usability plan Task 8, spec Call 6). Changes web#9
 // only: one priority edit, undone by the Undo button.
 import type { Locator, Page } from "@playwright/test";
-import { boardRow, dockTab, expect, issuePath, openWorkBoard, read, start, tab, test, viewOf } from "./helpers";
+import { boardRow, cursorOn, dockTab, expect, issuePath, openWorkBoard, read, start, tab, test, viewOf } from "./helpers";
 
 const WEB9 = "work/example/web/9";
 const bar = (page: Page): Locator => page.locator(".topbar");
@@ -20,21 +20,12 @@ test("New opens the new-issue dialog", async ({ page }) => {
   await expect(d).toBeHidden();
 });
 
-test("Search opens the all-issues search", async ({ page }) => {
-  await start(page);
-  await expect(button(page, "Search")).toHaveAttribute("title", "Search all issues (F)");
-  await button(page, "Search").click();
-  await expect(tab(page, "all list")).toBeVisible();
-  const id = (await tab(page, "all list").getAttribute("data-tab-id")) as string;
-  await expect(page.locator(`#search-${id}`)).toBeFocused();
-});
-
 test("Undo tooltip names the operation, and Undo undoes it", async ({ page }) => {
   await start(page);
   const before = content();
   expect(before).not.toMatch(/^priority: 2$/m);
   const view = await openWorkBoard(page);
-  await boardRow(view, "web#9").locator(".ref").click();
+  await cursorOn(boardRow(view, "web#9"));
   await expect(page.locator(".pv-issue .pv-fields")).toBeVisible();
   await page.locator(".pv-issue .pv-fields .quick-prio").click();
   await page.getByRole("menuitem", { name: /^2/ }).click();

@@ -8,7 +8,7 @@
 // can move to another local repo (Move to repo…).
 import { draggable, dropTargetForElements } from "@atlaskit/pragmatic-drag-and-drop/adapter/element-adapter";
 import { useQueryClient } from "@tanstack/solid-query";
-import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount } from "solid-js";
 import type { ColumnView, ConfigView, IssueSummary } from "../../api/types";
 import {
   applyIssueCloseToggle,
@@ -28,6 +28,7 @@ import { canMove } from "../../lib/moveTarget";
 import type { MenuContext, MenuTarget, RowFacts } from "../../lib/rowMenu";
 import { all, range, toggle } from "../../lib/selection";
 import { headings } from "../../lib/todo";
+import { dashedColumn } from "../../lib/views";
 import { registerCommands, runCommandIn } from "../../state/commands";
 import { layoutStore } from "../../state/layoutStore";
 import { openRowMenu, registerRowMenu } from "../../state/rowMenu";
@@ -83,6 +84,15 @@ export function BoardMode(props: { tab: Tab; focused: boolean; issues: IssueSumm
   );
   const order = createMemo(() => cols().flatMap((c) => c.issues.map((s) => s.address)));
   const byAddress = createMemo(() => new Map(props.issues.map((s) => [s.address, s])));
+
+  // Selection never holds an issue the board doesn't show (scope, filter, closed toggle), as in List.
+  createEffect(
+    on(order, (shown) => {
+      const has = new Set(shown);
+      const sel = selected(tabId());
+      if ([...sel].some((a) => !has.has(a))) setSelected(tabId(), new Set([...sel].filter((a) => has.has(a))));
+    }),
+  );
 
   // Where the cursor is: [column index, row index], or null when it is on nothing shown.
   const pos = createMemo((): [number, number] | null => {
@@ -335,6 +345,7 @@ export function BoardMode(props: { tab: Tab; focused: boolean; issues: IssueSumm
               {(c) => (
                 <BoardColumn
                   col={c.col}
+                  dashed={dashedColumn(props.columns, c.col.name)}
                   count={c.issues.length}
                   onDropIssue={(address) => {
                     const s = byAddress().get(address) ?? issueMap().get(address);
@@ -382,6 +393,7 @@ export function BoardMode(props: { tab: Tab; focused: boolean; issues: IssueSumm
                             columns={props.columns}
                             current={s.column}
                             open
+                            beside
                             onPick={(col) => {
                               setMoving(null);
                               moveToColumn(qc, s, col, conf());
@@ -414,7 +426,7 @@ export function BoardMode(props: { tab: Tab; focused: boolean; issues: IssueSumm
   );
 }
 
-function BoardColumn(props: { col: ColumnView; count: number; onDropIssue(address: string): void; children: unknown }) {
+function BoardColumn(props: { col: ColumnView; dashed: boolean; count: number; onDropIssue(address: string): void; children: unknown }) {
   let el!: HTMLDivElement;
   const [over, setOver] = createSignal(false);
   onMount(() => {
@@ -435,7 +447,9 @@ function BoardColumn(props: { col: ColumnView; count: number; onDropIssue(addres
   return (
     <div ref={el} class="board-col" classList={{ "drop-over": over() }} data-column={props.col.name}>
       <div class="board-head">
-        <span class="mark">{props.col.mark}</span>
+        <span class="mark" classList={{ dashed: props.dashed }}>
+          {props.col.mark}
+        </span>
         <span class="board-name" title={props.col.label ?? undefined}>
           {props.col.name}
         </span>

@@ -1,5 +1,5 @@
 // Browser settings in a Solid signal, remembered under SETTINGS_KEY (design 2.3, Decision 8).
-// An effect keeps <html data-theme data-density> current and follows the OS while theme is "system".
+// An effect keeps <html data-theme data-density data-fs> current and follows the OS while theme is "system".
 import { createEffect, createRoot, createSignal } from "solid-js";
 import { SETTINGS_KEY, effectiveTheme, parseSettings, type Settings } from "../lib/settings";
 
@@ -18,7 +18,6 @@ const [current, setCurrent] = createSignal<Settings>(parseSettings(readStored())
 const [osDarkSignal, setOsDark] = createSignal(true);
 
 export const settings = current;
-export const osDark = osDarkSignal;
 
 export function setSettings(patch: Partial<Settings>): void {
   const next = { ...current(), ...patch };
@@ -42,6 +41,7 @@ if (hasWindow) {
       const root = document.documentElement;
       root.dataset.theme = shownTheme();
       root.dataset.density = String(current().density);
+      root.dataset.fs = String(current().fontSize);
     });
   });
 }

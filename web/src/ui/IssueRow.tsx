@@ -10,7 +10,7 @@ import { applyIssueField, type QuickField } from "../data/actions";
 import { assigneeTip, usernamesOf } from "../lib/assignee";
 import { ChecklistProgress } from "./Checklist";
 import { MeMark } from "./MeMark";
-import { remoteColorVar, workspaceMarks } from "../lib/views";
+import { dashedIn, remoteColorVar, workspaceMarks } from "../lib/views";
 import { DueCell } from "./quick/DueCell";
 import { EstCell } from "./quick/EstCell";
 import { InlineEdit } from "./quick/InlineEdit";
@@ -74,7 +74,15 @@ export function IssueRow(props: {
         props.onOpen();
       }}
     >
-      <MarkCell mark={props.s.mark} marks={marks()} open={opened("mark")} onClose={end} onPick={(m) => apply("mark", m)} />
+      <MarkCell
+        mark={props.s.mark}
+        marks={marks()}
+        column={props.s.column}
+        dashed={dashedIn(props.config, props.s.workspace, props.s.column)}
+        open={opened("mark")}
+        onClose={end}
+        onPick={(m) => apply("column", m.label)}
+      />
       <RefLink address={props.s.address} text={props.s.short_ref} color={remoteColorVar(props.s.remote, props.config)} />
       <InlineEdit
         value={props.s.title}

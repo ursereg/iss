@@ -1,7 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { TodoLineView, WorkspaceView } from "../api/types";
 import {
-  columnForMark,
   dropAnchor,
   dropPlan,
   dropTarget,
@@ -147,12 +146,7 @@ describe("line identity", () => {
 });
 
 describe("marks", () => {
-  test("column for mark", () => {
-    expect(columnForMark(ws, marks, " ")).toBe("backlog");
-    expect(columnForMark(ws, marks, "/")).toBe("doing");
-    expect(columnForMark(ws, marks, "X")).toBe("done");
-    expect(columnForMark(ws, marks, "h")).toBeNull();
-    expect(columnForMark(ws, marks, "?")).toBeNull();
+  test("mark of a column", () => {
     expect(markOfColumn(ws, "doing")).toBe("/");
     expect(markOfColumn(ws, "nope")).toBe(" ");
   });

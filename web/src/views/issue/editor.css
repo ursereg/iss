@@ -40,8 +40,20 @@ input.ed-title {
   color: var(--dim);
 }
 
+/* Wraps at narrow widths, so no field or action is cut off. */
 .ed-row {
   overflow: visible;
+  flex-wrap: wrap;
+  row-gap: 2px;
+  height: auto;
+  min-height: var(--row);
+}
+
+.ed-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
 }
 
 .ed-row:hover {
@@ -82,8 +94,29 @@ input.ed-est {
   width: 4.5em;
 }
 
+/* Room for its longest text, so the actions after it don't move. */
 .ed-saving {
+  flex: none;
+  min-width: 6em;
   font-size: var(--fs-status);
+  color: var(--ok);
+}
+
+.ed-saving.unsaved {
+  color: var(--warn);
+}
+
+/* A label stays with its field when the row wraps. */
+.ed-field {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+}
+
+.ed-prio > .ctl {
+  min-width: 24px;
+  padding: 0 4px;
 }
 
 /* Tag input: the mirror under the transparent input carries the --warn underline of unknown tags. */

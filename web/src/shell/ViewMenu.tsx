@@ -1,28 +1,17 @@
-// The `+` menu of a tab group: open a view in that group (design 2.4, 2.5). Its first project
-// entries, "board" and "list", open the selected workspace (the top bar's switch): the default
-// scope of new project views.
+// The `+` menu of a tab group: open a view in that group (design 2.4, 2.5). TODO first, then every
+// workspace › project › repo as one indented tree (each opens its board), then the rest.
 import { DropdownMenu } from "@kobalte/core/dropdown-menu";
 import { For, Show } from "solid-js";
 import { useConfig } from "../data/queries";
 import { openView } from "../lib/layout";
-import { newProjectView, selectedWorkspace, type Scope, type View } from "../lib/views";
-import { runCommand } from "../state/commands";
+import type { Scope, View } from "../lib/views";
 import { layoutStore } from "../state/layoutStore";
-import { settings } from "../state/settingsStore";
 
 const project = (scope: Scope, mode: "board" | "list"): View => ({ kind: "project", scope, mode, closed: "recent" });
 
 export function ViewMenu(props: { groupId: string }) {
   const config = useConfig();
-  const selected = () => selectedWorkspace(config.data, settings().workspace);
-  const fresh = (mode: "board" | "list") => newProjectView(config.data, settings().workspace, mode);
-  // The selected workspace first, then the others.
-  const workspaces = () => {
-    const all = config.data?.workspaces ?? [];
-    const first = all.find((w) => w.name === selected());
-    return first ? [first, ...all.filter((w) => w !== first)] : all;
-  };
-  const others = () => workspaces().filter((w) => w.name !== selected());
+  const workspaces = () => config.data?.workspaces ?? [];
 
   const open = (v: View) =>
     layoutStore.update((l) => {
@@ -30,9 +19,20 @@ export function ViewMenu(props: { groupId: string }) {
       return openView(l, v, gi < 0 ? undefined : { group: gi });
     });
 
+  const board = (label: string, level: 0 | 1 | 2, scope: Scope, title: string) => (
+    <DropdownMenu.Item
+      class="kmenu-item"
+      classList={{ [`kmenu-level-${level}`]: level > 0 }}
+      title={title}
+      onSelect={() => open(project(scope, "board"))}
+    >
+      {label}
+    </DropdownMenu.Item>
+  );
+
   return (
     <DropdownMenu placement="bottom-start" gutter={2}>
-      <DropdownMenu.Trigger class="tab-add" title="Open a view" aria-label="Open a view">
+      <DropdownMenu.Trigger class="tab-add hit" title="Open a view" aria-label="Open a view">
         +
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
@@ -40,82 +40,27 @@ export function ViewMenu(props: { groupId: string }) {
           <DropdownMenu.Item class="kmenu-item" onSelect={() => open({ kind: "todo" })}>
             TODO
           </DropdownMenu.Item>
-          <Show when={selected()}>
-            {(ws) => (
+          <Show when={workspaces().length > 0}>
+            <DropdownMenu.Separator class="kmenu-sep" />
+          </Show>
+          <For each={workspaces()}>
+            {(w) => (
               <>
-                <DropdownMenu.Separator class="kmenu-sep" />
-                <DropdownMenu.Item class="kmenu-item" onSelect={() => open(fresh("board"))}>
-                  {ws()} board
-                </DropdownMenu.Item>
-                <DropdownMenu.Item class="kmenu-item" onSelect={() => open(fresh("list"))}>
-                  {ws()} list
-                </DropdownMenu.Item>
+                {board(w.name, 0, { kind: "workspace", ws: w.name }, `Board of workspace ${w.name}`)}
+                <For each={w.projects}>
+                  {(p) => (
+                    <>
+                      {board(p.name, 1, { kind: "project", ws: w.name, project: p.name }, `Board of project ${w.name}/${p.name}`)}
+                      <For each={p.repos}>{(r) => board(r.name, 2, { kind: "repo", key: r.key }, `Board of repo ${r.key}`)}</For>
+                    </>
+                  )}
+                </For>
               </>
             )}
-          </Show>
-          <Show when={workspaces().length > 0}>
-            <Show when={others().length > 0}>
-              <DropdownMenu.Separator class="kmenu-sep" />
-            </Show>
-            <For each={others()}>
-              {(w) => (
-                <DropdownMenu.Item
-                  class="kmenu-item"
-                  onSelect={() => open(project({ kind: "workspace", ws: w.name }, "board"))}
-                >
-                  {w.name} board
-                </DropdownMenu.Item>
-              )}
-            </For>
-            <DropdownMenu.Separator class="kmenu-sep" />
-            <For each={workspaces()}>
-              {(w) => (
-                <DropdownMenu.Sub overlap gutter={0}>
-                  <DropdownMenu.SubTrigger class="kmenu-item kmenu-sub">{w.name} list of…</DropdownMenu.SubTrigger>
-                  <DropdownMenu.Portal>
-                    <DropdownMenu.SubContent class="kmenu">
-                      <DropdownMenu.Item
-                        class="kmenu-item"
-                        onSelect={() => open(project({ kind: "workspace", ws: w.name }, "list"))}
-                      >
-                        all of {w.name}
-                      </DropdownMenu.Item>
-                      <For each={w.projects}>
-                        {(p) => (
-                          <>
-                            <DropdownMenu.Separator class="kmenu-sep" />
-                            <DropdownMenu.Item
-                              class="kmenu-item"
-                              onSelect={() => open(project({ kind: "project", ws: w.name, project: p.name }, "list"))}
-                            >
-                              {p.name}
-                            </DropdownMenu.Item>
-                            <For each={p.repos}>
-                              {(r) => (
-                                <DropdownMenu.Item
-                                  class="kmenu-item kmenu-indent"
-                                  title={r.key}
-                                  onSelect={() => open(project({ kind: "repo", key: r.key }, "list"))}
-                                >
-                                  {r.name}
-                                </DropdownMenu.Item>
-                              )}
-                            </For>
-                          </>
-                        )}
-                      </For>
-                    </DropdownMenu.SubContent>
-                  </DropdownMenu.Portal>
-                </DropdownMenu.Sub>
-              )}
-            </For>
-          </Show>
+          </For>
           <DropdownMenu.Separator class="kmenu-sep" />
           <DropdownMenu.Item class="kmenu-item" onSelect={() => open(project({ kind: "all" }, "list"))}>
             All issues
-          </DropdownMenu.Item>
-          <DropdownMenu.Item class="kmenu-item" onSelect={() => runCommand("search")}>
-            Search
           </DropdownMenu.Item>
           <DropdownMenu.Item class="kmenu-item" onSelect={() => open({ kind: "config" })}>
             Config files

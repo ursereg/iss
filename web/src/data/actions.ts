@@ -10,12 +10,13 @@ import type {
   TodoLineView,
   TodoView,
 } from "../api/types";
-import { columnForMark, headings } from "../lib/todo";
+import { headings } from "../lib/todo";
 import { setSettings, settings } from "../state/settingsStore";
-import { editIssue, moveIssue, todoAdd, todoAddHeading, todoEditTask } from "./mutations";
+import { editIssue, moveIssue, notifyUndoable, todoAdd, todoAddHeading, todoEditTask } from "./mutations";
 import { notify } from "./notices";
 
-export type QuickField = "title" | "mark" | "priority" | "due" | "estimate" | "tags";
+/** `column` is an issue's, by name; `mark` a plain task's. */
+export type QuickField = "title" | "mark" | "column" | "priority" | "due" | "estimate" | "tags";
 
 export type Refused = { error: string };
 
@@ -61,12 +62,14 @@ export function issueEditRequest(
     remove_tags: [],
   });
   switch (field) {
-    case "mark": {
-      const mark = String(value);
+    case "column": {
+      const column = String(value);
       const ws = ctx.config.workspaces.find((w) => w.name === s.workspace);
-      const column = ws ? columnForMark(ws, ctx.config.marks, mark) : null;
-      return column === null ? { error: `workspace ${s.workspace} has no column for [${mark}]` } : req({ column });
+      const known = ws?.columns.some((c) => c.name === column);
+      return known ? req({ column }) : { error: `workspace ${s.workspace} has no column ${column}` };
     }
+    case "mark":
+      return { error: "an issue is moved to a column, not marked" };
     case "priority": {
       const p = parsePriority(value);
       return refused(p) ? p : req({ priority: p });
@@ -104,6 +107,8 @@ export function taskEditRequest(
       const mark = String(value);
       return mark.length === 1 ? req({ mark }) : { error: `a mark is one character, not "${mark}"` };
     }
+    case "column":
+      return { error: "a plain task has no column" };
     case "priority": {
       const p = parsePriority(value);
       return refused(p) ? p : req({ priority: p });
@@ -170,11 +175,15 @@ export async function applyTaskField(
 }
 
 export async function applyIssueCloseToggle(qc: QueryClient, s: IssueSummary): Promise<boolean> {
-  return (await editIssue(qc, closeToggleRequest(s))).ok;
+  const r = await editIssue(qc, closeToggleRequest(s));
+  if (r.ok) notifyUndoable(qc, `${s.closed ? "reopened" : "closed"} ${s.short_ref}`, r.value.entry_id);
+  return r.ok;
 }
 
 export async function applyTaskCloseToggle(qc: QueryClient, line: TodoLineView, todoRevision: string): Promise<boolean> {
-  return (await todoEditTask(qc, closeToggleRequest(line, todoRevision))).ok;
+  const r = await todoEditTask(qc, closeToggleRequest(line, todoRevision));
+  if (r.ok) notifyUndoable(qc, `${line.struck ? "restored" : "crossed out"} “${line.title ?? line.text}”`, r.value.entry_id);
+  return r.ok;
 }
 
 /** The heading `t` sends to: the last one used while it still exists, else null (Decision 7). */
@@ -185,7 +194,7 @@ export function todoHeadingFor(todo: TodoView): string | null {
 
 /**
  * Send an issue to the TODO under `heading`. An issue already on the TODO is not sent again; the
- * status line says where it is. `heading` null with headings in the file means the caller must ask
+ * notice says where it is. `heading` null with headings in the file means the caller must ask
  * (HeadingPicker) — nothing is sent; with no heading in the file the line goes to the end.
  */
 export async function sendToTodo(

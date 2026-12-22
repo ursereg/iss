@@ -56,6 +56,8 @@ export interface MenuSubItem {
 export interface MenuItem {
   id: string;
   label: string;
+  /** Tooltip: what the item does, for the ones that finish or remove something. */
+  title?: string;
   /** Key text shown in the menu ("" for none). */
   keys: string;
   command?: Command;
@@ -131,7 +133,8 @@ function rowItems(f: RowFacts, ctx: MenuContext): MenuItem[] {
 
   const todo: MenuItem[] = [];
   if (onTodo) {
-    todo.push(item("remove", "remove"));
+    const title = f.kind === "task" ? "Remove task from TODO" : "Remove from TODO (issue stays)";
+    todo.push({ ...item("remove", "remove"), title });
     if (ctx.headings.length > 0) {
       todo.push({ ...item("toHeading", "toHeading"), sub: choiceSub("toHeading", ctx.headings.map((h) => ({ label: h, arg: h }))) });
     }
@@ -142,16 +145,17 @@ function rowItems(f: RowFacts, ctx: MenuContext): MenuItem[] {
 
   const fields: MenuItem[] = [];
   if (ctx.choices.length > 0) {
-    fields.push({ ...item("move", "move", onTodo ? "Mark" : "Move to column"), sub: choiceSub("move", ctx.choices) });
+    fields.push({ ...item("move", "move", f.kind === "task" ? "Mark" : "Move to column"), sub: choiceSub("move", ctx.choices) });
   }
   fields.push(priorityItem(), item("due", "due"), item("estimate", "estimate"), item("tags", "tags"));
   fields.push(item("editTitle", "editTitle"));
 
   const closeLabel = f.kind === "task" ? (f.closed ? "Restore" : "Cross out") : f.closed ? "Reopen" : "Close";
-  const state: MenuItem[] = [item("close", "close", closeLabel), item("select", "select")];
+  const closeTitle = `${closeLabel} ${f.kind}`;
+  const state: MenuItem[] = [{ ...item("close", "close", closeLabel), title: closeTitle }, item("select", "select")];
   if (f.movable) state.push(item("moveRepo", "moveRepo"));
 
-  const danger: MenuItem[] = f.deletable ? [{ ...item("delete", "delete"), danger: true }] : [];
+  const danger: MenuItem[] = f.deletable ? [{ ...item("delete", "delete"), title: "Delete file…", danger: true }] : [];
 
   return joinGroups([open, todo, fields, state, danger]);
 }
@@ -168,10 +172,10 @@ function selectionItems(f: RowFacts, ctx: MenuContext): MenuItem[] {
         sub: choiceSub("toHeading", ctx.headings.map((h) => ({ label: h, arg: h }))),
       });
     }
-    todo.push(item("remove", "remove"));
+    todo.push({ ...item("remove", "remove"), title: "Remove from TODO (issues stay)" });
   } else {
     todo.push(item("todoPick", "todoPick", labelOf("toTodo"), keysOf("toTodo")));
-    todo.push(item("removeFromTodo", "removeFromTodo"));
+    todo.push({ ...item("removeFromTodo", "removeFromTodo"), title: "Remove from TODO (issues stay)" });
   }
 
   const fields: MenuItem[] = [];
@@ -181,8 +185,8 @@ function selectionItems(f: RowFacts, ctx: MenuContext): MenuItem[] {
     fields.push({ ...item("removeTag", "removeTag"), sub: choiceSub("removeTag", ctx.tags.map((g) => ({ label: g, arg: g }))) });
   }
 
-  const state: MenuItem[] = [item("close", "close", "Close / Reopen")];
-  const danger: MenuItem[] = [{ ...item("delete", "delete"), danger: true }];
+  const state: MenuItem[] = [{ ...item("close", "close", "Close / Reopen"), title: "Close or reopen the selected issues" }];
+  const danger: MenuItem[] = [{ ...item("delete", "delete"), title: "Delete files…", danger: true }];
 
   return joinGroups([todo, fields, state, danger]);
 }

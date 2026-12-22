@@ -7,7 +7,7 @@ export function RowMore(props: { onOpen(x: number, y: number): void }) {
   return (
     <button
       type="button"
-      class="row-more"
+      class="row-more hit"
       aria-label="Row actions"
       title={tip("Actions", "rowMenu")}
       onMouseDown={(e) => e.stopPropagation()}

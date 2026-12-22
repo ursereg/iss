@@ -46,6 +46,8 @@ export const test = pwTest.extend<{ allowErrors: RegExp[] }>({
     });
     page.on("pageerror", (e) => errors.push(String(e)));
     await use(page);
+    // A mock still answering when a test ends must not fail that test or the next one.
+    await page.unrouteAll({ behavior: "ignoreErrors" });
     expect(outside, "requests outside the server's origin").toEqual([]);
     expect(errors, "console errors").toEqual([]);
   },
@@ -157,10 +159,17 @@ export async function start(page: Page): Promise<void> {
   await expect(todoRow(page, "api#1")).toBeVisible();
 }
 
-/** `+` of a group (0-based) → a menu item, by its exact name. */
-export async function openView(page: Page, groupIndex: number, menuItem: string): Promise<void> {
+/** The filter of the focused view. */
+export const filterBox = (page: Page): Locator => page.locator(".group.focused input.filter");
+
+/** `+` of a group (0-based) → a menu item, by its exact name. "<scope> board" and "<scope> list"
+ *  name the view: the menu's tree opens the scope's board, whose header switches it to the list. */
+export async function openView(page: Page, groupIndex: number, view: string): Promise<void> {
+  const [, scope, mode] = /^(\S+) (board|list)$/.exec(view) ?? [];
   await page.locator(".group").nth(groupIndex).getByRole("button", { name: "Open a view" }).click();
-  await page.getByRole("menuitem", { name: menuItem, exact: true }).click();
+  await page.getByRole("menuitem", { name: scope ?? view, exact: true }).first().click();
+  if (mode === "list")
+    await page.locator(".group.focused .view-head").getByRole("button", { name: "List", exact: true }).click();
 }
 
 /** `+` of group 2 → the work board (home is the default workspace: it sorts first). */

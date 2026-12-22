@@ -97,6 +97,26 @@ button.ctl:hover {
   overflow: hidden;
 }
 
+.mark.dashed {
+  border-style: dashed;
+}
+
+/* A small control with a clickable area of at least --hit each way; its look and size stay. In a
+   row the area is clipped to the row's height: rows touch, so none can reach into the next. */
+.hit {
+  position: relative;
+}
+
+.hit::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: max(100%, var(--hit));
+  height: max(100%, var(--hit));
+  transform: translate(-50%, -50%);
+}
+
 .ref {
   color: var(--ref-color, var(--accent));
 }

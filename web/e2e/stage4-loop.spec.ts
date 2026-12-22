@@ -176,7 +176,7 @@ test("sync dry run on the local-only folder", async ({ page }) => {
   await expect(dockTab(page, "Sync")).toHaveAttribute("aria-selected", "true");
   const panel = page.locator(".sync-panel");
   await panel.getByLabel("Dry run").check();
-  await panel.getByRole("button", { name: "Sync", exact: true }).click();
+  await page.locator(".topbar").getByRole("button", { name: "Sync", exact: true }).click();
   const report = panel.getByLabel("Last sync report");
   await expect(report.locator(".sy-badge")).toHaveText("dry run", { timeout: 10_000 });
   await expect(report.locator(".sy-ok")).toHaveText("ok");
@@ -205,7 +205,7 @@ test("new issue", async ({ page }) => {
   expect(fieldLine(text, "title")).toBe("title: Shortcut cheat sheet");
   expect(fieldLine(text, "column")).toBe("column: todo");
   expect(fieldLine(text, "priority")).toBe("priority: 1");
-  await expect(page.locator(".status .notice", { hasText: /^created web#\d+$/ })).toBeVisible();
+  await expect(page.locator(".topbar .notice", { hasText: /^created web#\d+$/ })).toBeVisible();
   expect(read("TODO.md")).toBe(todo);
 });
 
@@ -215,13 +215,13 @@ test("search finds the description typed earlier", async ({ page }) => {
   expect(search.hits.map((h: { address: string }) => h.address)).toEqual(["side:web#3"]);
 
   await start(page);
-  await todoView(page).locator(".view-head").click();
+  await todoView(page).locator(".view-title").click();
   await page.keyboard.press("Shift+F");
-  await expect(tab(page, "all list")).toBeVisible();
-  const id = await tab(page, "all list").getAttribute("data-tab-id");
-  const box = page.locator(`#search-${id}`);
+  const box = page.locator("#search");
   await expect(box).toBeFocused();
   await box.pressSequentially("power users");
+  await box.press("Enter");
+  await expect(tab(page, "all list")).toBeVisible();
   const view = await viewOf(page, "all list");
   await expect(view.locator(".list-row")).toHaveCount(1);
   await expect(view.locator(".list-row .ref")).toHaveText("web#3");
@@ -326,7 +326,7 @@ test("screenshots", async ({ page }) => {
     const report = sync.getByLabel("Last sync report");
     if ((await report.count()) === 0) {
       await sync.getByLabel("Dry run").check();
-      await sync.getByRole("button", { name: "Sync", exact: true }).click();
+      await page.locator(".topbar").getByRole("button", { name: "Sync", exact: true }).click();
     }
     await expect(report.locator(".sy-ok")).toHaveText("ok", { timeout: 10_000 });
     await shot(page, dir, `stage4-sync-${theme}.png`);
@@ -342,10 +342,10 @@ test("screenshots", async ({ page }) => {
     await expect(d).toBeHidden();
 
     // Search.
-    await todoView(page).locator(".view-head").click();
+    await todoView(page).locator(".view-title").click();
     await page.keyboard.press("Shift+F");
-    const id = await tab(page, "all list").getAttribute("data-tab-id");
-    await page.locator(`#search-${id}`).pressSequentially("power users");
+    await page.locator("#search").pressSequentially("power users");
+    await page.locator("#search").press("Enter");
     await expect((await viewOf(page, "all list")).locator(".list-row")).toHaveCount(1);
     await shot(page, dir, `stage4-search-${theme}.png`);
 

@@ -54,7 +54,7 @@ describe("cache", () => {
     const spy = vi.spyOn(qc, "invalidateQueries");
     applyEvent(qc, "hello", {}, noHooks);
     expect(spy).toHaveBeenCalledTimes(1);
-    expect(spy.mock.calls[0]).toEqual([]);
+    expect(spy.mock.calls[0]).toEqual([{ queryKey: [], exact: false }]); // the empty key matches every query
   });
 
   test("issues event patches list and invalidates full issue", () => {

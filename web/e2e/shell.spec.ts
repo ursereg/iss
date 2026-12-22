@@ -92,10 +92,13 @@ async function start(page: Page): Promise<void> {
   await expect(todoRow(page, "api#1")).toBeVisible();
 }
 
+/** The filter of the focused view. */
+const filterBox = (page: Page): Locator => page.locator(".group.focused input.filter");
+
 /** `+` of group 2 → the work board (home is the default workspace: it sorts first). */
 async function openWorkBoard(page: Page): Promise<Locator> {
   await page.locator(".group").nth(1).getByRole("button", { name: "Open a view" }).click();
-  await page.getByRole("menuitem", { name: "work board", exact: true }).click();
+  await page.getByRole("menuitem", { name: "work", exact: true }).click();
   await expect(tab(page, "work board")).toBeVisible();
   const view = await viewOf(page, "work board");
   await expect(boardRow(view, "api#1")).toBeVisible();
@@ -207,10 +210,10 @@ test("reorder a TODO line", async ({ page }) => {
 test("filter narrows the focused view", async ({ page }) => {
   await start(page);
   const view = await openWorkBoard(page);
-  const filter = page.locator("#filter");
+  const filter = filterBox(page);
   const before = read("TODO.md");
 
-  await todoView(page).locator(".view-head").click();
+  await todoView(page).locator(".view-title").click();
   await page.keyboard.press("/");
   await expect(filter).toBeFocused();
   await page.keyboard.type("#backend");
@@ -218,7 +221,7 @@ test("filter narrows the focused view", async ({ page }) => {
   await expect(todoView(page).locator(".todo-heading")).toHaveText([/Now/]);
   await expect(todoRow(page, "api#1")).toBeVisible();
 
-  // The box keeps its text per tab.
+  // Each view has its own box.
   await view.locator(".board-head").first().click();
   await expect(filter).toHaveValue("");
   await filter.click();
@@ -226,12 +229,13 @@ test("filter narrows the focused view", async ({ page }) => {
   await expect(boardRow(view, "api#1")).toHaveCount(0);
   await expect(boardRow(view, "api#3")).toBeVisible();
   await expect(boardRow(view, "api#4")).toBeVisible();
-  await todoView(page).locator(".view-head").click();
+  await todoView(page).locator(".view-title").click();
   await expect(filter).toHaveValue("#backend");
 
   await view.locator(".board-head").first().click();
   await filter.fill("due<2026-13-45");
   await expect(filter).toHaveClass(/\bbad\b/);
+  await expect(page.locator(".group.focused .filter-problems")).toContainText("due<2026-13-45");
   await page.keyboard.press("Escape");
   await expect(filter).not.toBeFocused();
 
@@ -244,11 +248,13 @@ test("filter narrows the focused view", async ({ page }) => {
   expect(read("TODO.md")).toBe(before);
 });
 
-test("theme toggle switches palettes and is remembered", async ({ page }) => {
+test("the theme setting switches palettes and is remembered", async ({ page }) => {
   await start(page);
   const bg = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
   expect(await bg()).toBe("rgb(23, 27, 34)");
-  await page.getByTitle("Switch theme").click();
+  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("menuitemradio", { name: "light" }).click();
+  await page.keyboard.press("Escape");
   await expect.poll(bg).toBe("rgb(238, 240, 243)");
   await page.reload();
   await expect(todoRow(page, "api#1")).toBeVisible();
@@ -311,7 +317,7 @@ test("typing is kept when its line changes underneath, and can be re-applied", a
   const row = todoRow(page, "learn to sharpen knives");
   await row.locator(".todo-title").click();
   await page.keyboard.press("e");
-  const input = todoView(page).locator("input");
+  const input = todoView(page).locator(".todo-row input");
   await expect(input).toBeFocused();
   await input.fill("learn to sharpen chisels");
 
@@ -326,7 +332,7 @@ test("typing is kept when its line changes underneath, and can be re-applied", a
   // Re-apply opens the field on the cursor line (the changed line) with the kept text.
   await kept.getByRole("button", { name: "Re-apply" }).click();
   await expect(kept).toHaveCount(0);
-  const again = todoView(page).locator("input");
+  const again = todoView(page).locator(".todo-row input");
   await expect(again).toHaveValue("learn to sharpen chisels");
   await again.press("Enter");
   await expect.poll(() => read("TODO.md")).toContain("- [ ] learn to sharpen chisels #skill\n");
@@ -389,7 +395,8 @@ test("board cards keep ten characters of title at the first-start layout", async
 test("list rows are exactly one row high, with or without priority", async ({ page }) => {
   await start(page);
   await page.locator(".group").nth(1).getByRole("button", { name: "Open a view" }).click();
-  await page.getByRole("menuitem", { name: "home list", exact: true }).click();
+  await page.getByRole("menuitem", { name: "home", exact: true }).click();
+  await page.locator(".group.focused .view-head").getByRole("button", { name: "List", exact: true }).click();
   const list = await viewOf(page, "home list");
   await expect(list.locator(".list-row").first()).toBeVisible();
   const rows = await list.evaluate((el) =>

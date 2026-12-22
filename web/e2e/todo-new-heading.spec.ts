@@ -83,7 +83,7 @@ test("T in a list: a new heading at the end of TODO.md, the issue under it, two 
   // before the response arrives, and a Ctrl+Z while one is running is ignored (data/undo.ts).
   await page.keyboard.press("Control+z");
   await expect.poll(() => tail(1)).toEqual(["## Fresh list"]);
-  await expect(page.locator(".status .notice", { hasText: /^Undone/ })).toBeVisible();
+  await expect(page.locator(".topbar .notice", { hasText: /^Undone/ })).toBeVisible();
   await page.keyboard.press("Control+z");
   await expect.poll(() => read("TODO.md")).toBe(before);
 });
@@ -155,7 +155,7 @@ test("new issue dialog: To TODO none by default, a new heading on create", async
   await d.getByLabel("Issue line").fill("Not for the TODO #todo");
   await d.getByLabel("Issue line").press("Enter");
   await expect(d).toBeHidden();
-  await expect(page.locator(".status .notice", { hasText: /^created api#\d+$/ }).last()).toBeVisible();
+  await expect(page.locator(".topbar .notice", { hasText: /^created api#\d+$/ }).last()).toBeVisible();
   expect(read("TODO.md")).not.toContain("Not for the TODO");
 });
 

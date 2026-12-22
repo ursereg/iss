@@ -3,12 +3,13 @@
 
 :root {
   --fs: 12px;
-  --fs-status: 11px;
-  --fs-title: 14px;
+  --fs-status: calc(var(--fs) - 1px);
+  --fs-title: calc(var(--fs) + 2px);
   --ctl-h: 20px;
   --radius: 3px;
   --grab: 4px;
   --mark: 11px;
+  --hit: 24px; /* smallest clickable area; the control inside may be smaller */
   --line-w: 1px;
   --row: 22px;
 }
@@ -16,6 +17,10 @@
 :root[data-density="20"] { --row: 20px; }
 :root[data-density="22"] { --row: 22px; }
 :root[data-density="26"] { --row: 26px; }
+
+:root[data-fs="12"] { --fs: 12px; }
+:root[data-fs="13"] { --fs: 13px; }
+:root[data-fs="14"] { --fs: 14px; }
 
 /* Dark is the designed default, so it also applies before data-theme is set. */
 :root,

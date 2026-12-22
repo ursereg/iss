@@ -107,6 +107,7 @@ export function RowMenu() {
                             class="kmenu-item"
                             classList={{ "row-menu-danger": !!it.danger }}
                             data-id={it.id}
+                            title={it.title}
                             onSelect={() => choose(s().tabId, s().address, it)}
                           >
                             <span class="row-menu-label">{it.label}</span>

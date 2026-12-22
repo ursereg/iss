@@ -7,7 +7,7 @@
 import { useQueryClient } from "@tanstack/solid-query";
 import { createEffect, createSignal, on, onCleanup, untrack } from "solid-js";
 import type { EditRequest, IssueFull, IssueResponse } from "../../api/types";
-import { editIssue, type Result } from "../../data/mutations";
+import { editIssue, notifyUndoable, type Result } from "../../data/mutations";
 import { useIssue, useIssueMap } from "../../data/queries";
 import {
   DESCRIPTION_PAUSE_MS,
@@ -217,7 +217,10 @@ export function useEditor(tab: () => Tab): Editor & EditorQuery {
           add_tags: [],
           remove_tags: [],
         }),
-        answer,
+        (s, res) => {
+          if (res.issue) notifyUndoable(qc, `${res.issue.closed ? "closed" : "reopened"} ${res.issue.short_ref}`, res.entry_id);
+          return answer(s, res);
+        },
       );
     },
     revert(field) {

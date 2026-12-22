@@ -30,7 +30,7 @@ test("the editor shows the issue's fields", async ({ page }) => {
   await expect(titleInput(page)).toHaveValue("Upgrade ORM to 3.x");
   const ed = page.locator(".editor");
   await expect(ed.locator(".ed-column")).toHaveText("backlog");
-  await expect(ed.locator(".quick-prio")).toHaveText("!!!");
+  await expect(ed.locator('.ed-prio [aria-pressed="true"]')).toHaveText("!!!");
 });
 
 test("a field is written when it is left", async ({ page }) => {
@@ -57,7 +57,7 @@ test("untouched fields reload and the typed field offers both versions", async (
   await title.press("End");
   await title.pressSequentially(" later");
   rewrite(API9(), { priority: "1", title: "ORM upgrade (outside)" });
-  await expect(ed.locator(".quick-prio")).toHaveText("!", { timeout: 5000 });
+  await expect(ed.locator('.ed-prio [aria-pressed="true"]')).toHaveText("!", { timeout: 5000 });
   const both = ed.locator(".both-versions");
   await expect(both).toBeVisible({ timeout: 5000 });
   await expect(both).toContainText("ORM upgrade (outside)");

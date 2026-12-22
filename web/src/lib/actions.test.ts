@@ -104,26 +104,45 @@ describe("action table", () => {
     expect(() => keysOf("nope")).toThrow();
   });
 
-  test("open beside is Ctrl+Enter on the row views, in hints and the overlay", () => {
+  test("open beside is Ctrl+Enter on the row views, in the overlay", () => {
     expect(keysOf("openAside")).toBe("Ctrl+Enter");
     for (const v of ["todo", "board", "list"] as const) {
-      expect(hintsFor(v).map(([key]) => key)).toContain("Ctrl+Enter");
       const items = overlayGroups(v).flatMap((g) => g.items);
       expect(items).toContainEqual({ keys: "Ctrl+Enter", label: "Open beside" });
     }
   });
 
-  test("board hints have X and Esc", () => {
-    expect(hintsFor("board")).toContainEqual(["X", "all"]);
-    expect(hintsFor("board")).toContainEqual(["Esc", "clear"]);
+  test("at most six hints per view, each a key of that view's overlay", () => {
+    for (const v of ["todo", "board", "list", "issue", "config", "none"] as const) {
+      const hints = hintsFor(v);
+      expect(hints.length, v).toBeGreaterThan(1);
+      expect(hints.length, v).toBeLessThanOrEqual(6);
+      const keys = overlayGroups(v).flatMap((g) => g.items.map((i) => i.keys));
+      for (const [k] of hints) expect(keys, `${v}: ${k}`).toContain(k);
+    }
   });
 
-  test("todo says mark and cross out, board says column and close", () => {
-    expect(hintsFor("todo")).toContainEqual(["m", "mark"]);
-    expect(hintsFor("todo")).toContainEqual(["c", "cross out"]);
-    expect(hintsFor("board")).toContainEqual(["m", "column"]);
-    expect(hintsFor("board")).toContainEqual(["c", "close"]);
+  test("one word per concept: issues move to a column, only plain tasks are marked", () => {
+    const label = (v: HintView, keys: string) =>
+      overlayGroups(v).flatMap((g) => g.items).find((i) => i.keys === keys)?.label;
+    for (const v of ["board", "list", "issue"] as const) {
+      expect(label(v, "m"), v).toBe("Move to column");
+      expect(label(v, "c"), v).toBe("Close / reopen issue");
+    }
+    expect(label("todo", "m")).toBe("Move to column (task: mark)");
+    expect(label("todo", "c")).toBe("Close issue / cross out task");
+    expect(label("todo", "Del")).toBe("Remove from TODO (issue stays)");
     expect(hintsFor("todo")[0]).toEqual(["j/k", "move"]);
+  });
+
+  test("g and F are one action: find", () => {
+    expect(keysOf("search")).toBe("g/F");
+    expect(tip("Find an issue", "search")).toBe("Find an issue (g/F)");
+  });
+
+  test("the filter key is listed only where there is a filter", () => {
+    const has = (v: HintView) => overlayGroups(v).some((g) => g.items.some((i) => i.keys === "/"));
+    expect((["todo", "board", "list", "issue", "config"] as const).map(has)).toEqual([true, true, true, false, false]);
   });
 
   test("overlay for the board lists ←/→ and X", () => {

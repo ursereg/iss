@@ -20,7 +20,7 @@ import {
   todoView,
   under,
   viewOf,
-  writeTodo,
+  writeTodo, filterBox,
 } from "./helpers";
 
 async function openWorkList(page: Page): Promise<Locator> {
@@ -113,10 +113,11 @@ async function appendTodo(page: Page, section: string): Promise<() => Promise<vo
   return () => writeTodo(page, original);
 }
 
-/** Selects TODO rows with `x` (clicked at their left edge, away from the inline editors). */
+/** Selects TODO rows with `x` (clicked in the empty space after the title, away from the inline
+ *  editors and the mark, whose clickable area reaches the left edge). */
 async function selectRows(page: Page, texts: string[]): Promise<void> {
   for (const text of texts) {
-    await todoRow(page, text).click({ position: { x: 2, y: 4 } });
+    await todoRow(page, text).click({ position: { x: 400, y: 4 } });
     await page.keyboard.press("x");
   }
   await expect(bar(page).locator(".bulk-count")).toHaveText(`${texts.length} selected`);
@@ -141,7 +142,7 @@ test("bulk on the TODO takes plain tasks", async ({ page }) => {
     await expect(bar(page).locator(".bulk-summary")).toHaveText("2 unchanged");
     expect(reopens()).toBe(1);
     expect(read("TODO.md")).toBe(before);
-    await todoView(page).locator(".view-head").click();
+    await todoView(page).locator(".view-title").click();
 
     await page.keyboard.press("c");
     await expect.poll(() => mine(read("TODO.md")).filter((l) => l.includes("~~")).length).toBe(2);
@@ -161,7 +162,7 @@ test("bulk on the TODO takes plain tasks", async ({ page }) => {
     await expect(todoView(page).locator(".todo-row.selected")).toHaveCount(2);
 
     // Ctrl+Z twice undoes both bulk changes.
-    await todoView(page).locator(".view-head").click();
+    await todoView(page).locator(".view-title").click();
     await page.keyboard.press("Control+z");
     await expect.poll(() => read("TODO.md")).toBe(struck);
     // The file is written before the undo's log entry: the next Ctrl+Z must see that entry, or it
@@ -249,9 +250,9 @@ test.describe(() => {
 test("X selects all shown and Escape clears", async ({ page }) => {
   await start(page);
   const view = await openWorkList(page);
-  await page.locator("#filter").fill("#a11y");
+  await filterBox(page).fill("#a11y");
   await expect(view.locator(".list-row")).toHaveCount(2);
-  await page.locator("#filter").press("Escape");
+  await filterBox(page).press("Escape");
   const shown = await view.locator(".list-row").count();
 
   await page.keyboard.press("X");

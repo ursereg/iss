@@ -28,6 +28,7 @@
   gap: 6px;
   height: calc(var(--row) + 6px);
   padding: 0 6px;
+  background: var(--raised);
   border-bottom: var(--line-w) solid var(--line);
 }
 
@@ -35,8 +36,24 @@
   font-weight: 600;
 }
 
-.filter {
-  width: 260px;
+/* In a view's header, at the right, beside the count. */
+.view-head > .filter {
+  flex: 1 1 110px;
+  max-width: 220px;
+  margin-left: auto;
+}
+
+.filter-problems {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0 12px;
+  padding: 0 6px;
+  font-size: var(--fs-status);
+  line-height: 1.6;
+  color: var(--warn);
+  border-bottom: var(--line-w) solid var(--line);
 }
 
 .filter.bad {
@@ -67,11 +84,16 @@
   border-top: var(--line-w) solid transparent;
   border-bottom: var(--line-w) solid var(--line);
   background: var(--bg);
-  overflow: hidden;
+  /* Clipped sideways only, and over the view below: the clickable area of × and + sticks out by a
+     pixel or two. */
+  position: relative;
+  z-index: 1;
+  overflow-x: clip;
 }
 
 .tabstrip.focused {
   border-top-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 22%, var(--bg));
 }
 
 .tab {
@@ -80,7 +102,7 @@
   gap: 4px;
   min-width: 0;
   max-width: 180px;
-  padding: 0 2px 0 8px;
+  padding: 0 0 0 8px;
   border-right: var(--line-w) solid var(--line);
   color: var(--dim);
   cursor: default;
@@ -98,6 +120,17 @@
 
 .tabstrip.drop-end > .tab:last-of-type {
   box-shadow: inset -2px 0 0 var(--accent);
+}
+
+/* As wide as their clickable area, so neighbours' areas don't overlap. */
+.tab-close,
+.tab-add {
+  flex: none;
+  min-width: var(--hit);
+}
+
+.tab-split {
+  font-size: var(--fs-status);
 }
 
 .tab-title {
@@ -158,8 +191,10 @@
   flex: none;
   display: flex;
   align-items: center;
-  gap: 6px;
-  height: 20px;
+  /* A narrow group takes a second line rather than cutting the filter or the count off. */
+  flex-wrap: wrap;
+  gap: 0 6px;
+  min-height: 20px;
   padding: 0 6px;
   border-bottom: var(--line-w) solid var(--line);
 }
@@ -174,7 +209,33 @@
 }
 
 .view-head .count {
-  margin-left: auto;
+  flex: none;
+}
+
+/* A view's own controls are flat; only the choice in force has a ground. */
+.view-head > .ctl:not(input),
+.view-head .seg > .ctl {
+  border-color: transparent;
+  background: none;
+}
+
+.view-head > .ctl:not(input):hover,
+.view-head .seg > .ctl:hover {
+  background: var(--raised);
+}
+
+.view-head .seg > .ctl[aria-pressed="true"] {
+  background: var(--sel);
+}
+
+.view-head > * {
+  white-space: nowrap;
+}
+
+.closed-choice,
+.search-shown {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .seg {
@@ -235,6 +296,7 @@
 
 .dock-tab {
   padding: 0 8px;
+  font-size: var(--fs-status);
 }
 
 .dock-tab.active {
@@ -263,15 +325,27 @@
   overflow: hidden;
 }
 
+/* One line high: a hint that doesn't fit wraps out of sight whole, never cut in the middle. */
 .status .hints {
-  flex: 1;
+  flex: 0 1 auto;
   min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 10px;
+  height: calc(var(--fs-status) + 3px);
+  line-height: calc(var(--fs-status) + 3px);
   overflow: hidden;
-  text-overflow: ellipsis;
 }
 
-.status .hint + .hint {
-  margin-left: 8px;
+.status .all-keys {
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  line-height: calc(var(--fs-status) + 3px);
+  color: inherit;
+  cursor: pointer;
 }
 
 .status kbd {
@@ -279,12 +353,6 @@
   color: var(--text);
 }
 
-.status .notice {
-  color: var(--text);
-  flex: none;
-}
-
-.status .notice.error,
 .status .conn {
   color: var(--warn);
 }

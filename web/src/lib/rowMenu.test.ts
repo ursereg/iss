@@ -92,12 +92,26 @@ describe("rowMenuItems", () => {
     expect(ids(items)).not.toContain("delete");
   });
 
-  it("TODO issue row: Open and Mark, Close, no Into a local issue", () => {
+  it("TODO issue row: Open and Move to column, Close, no Into a local issue", () => {
     const items = rowMenuItems({ ...todoTask, kind: "issue", address: "home:mgmt#2" }, row, ctx);
     expect(ids(items).slice(0, 2)).toEqual(["open", "openBeside"]);
-    expect(byId(items, "move")!.label).toBe("Mark");
+    expect(byId(items, "move")!.label).toBe("Move to column");
     expect(byId(items, "close")!.label).toBe("Close");
     expect(ids(items)).not.toContain("toIssue");
+  });
+
+  it("finish actions say their effect", () => {
+    const titles = (f: RowFacts) => {
+      const items = rowMenuItems(f, row, ctx);
+      return ["close", "remove", "delete"].map((id) => items.find((i) => i.id === id)?.title);
+    };
+    expect(titles({ ...boardIssue, deletable: true })).toEqual(["Close issue", undefined, "Delete file…"]);
+    expect(titles({ ...boardIssue, closed: true, deletable: false })).toEqual(["Reopen issue", undefined, undefined]);
+    expect(titles({ ...boardIssue, view: "todo", deletable: false })).toEqual([
+      "Close issue", "Remove from TODO (issue stays)", undefined,
+    ]);
+    expect(titles(todoTask)).toEqual(["Cross out task", "Remove task from TODO", undefined]);
+    expect(titles({ ...todoTask, closed: true })[0]).toBe("Restore task");
   });
 
   it("TODO heading row: Rename heading and Remove heading only", () => {

@@ -39,6 +39,8 @@ export function Picker(props: {
    *  content: mounted outside it, the dialog marks the popover aria-hidden and its focus trap
    *  takes the focus back from the popover's input. */
   mount?: Node;
+  /** Opens to the right of where it is rendered instead of under it. */
+  beside?: boolean;
   onPick(key: string): void;
   onClose(): void;
 }) {
@@ -95,8 +97,13 @@ export function Picker(props: {
   };
 
   return (
-    <Popover open={props.open} onOpenChange={(o) => !o && props.onClose()} placement="bottom-start" gutter={0}>
-      <Popover.Anchor as="span" class="quick-anchor" />
+    <Popover
+      open={props.open}
+      onOpenChange={(o) => !o && props.onClose()}
+      placement={props.beside ? "right-start" : "bottom-start"}
+      gutter={props.beside ? 4 : 0}
+    >
+      <Popover.Anchor as="span" class={props.beside ? "quick-anchor beside" : "quick-anchor"} />
       <Popover.Portal mount={props.mount}>
         <Popover.Content
           class={props.class ? `quick-pop ${props.class}` : "quick-pop"}

@@ -150,13 +150,6 @@ export function relocate(lines: TodoLineView[], seen: Pick<TodoLineView, "index"
   return found;
 }
 
-/** The column a mark sets in this workspace: the first of `marks[mark]` the workspace has (as iss does). */
-export function columnForMark(ws: WorkspaceView, marks: Record<string, string[]>, mark: string): string | null {
-  const key = !(mark in marks) && mark === "X" ? "x" : mark;
-  const names = new Set(ws.columns.map((c) => c.name));
-  return (marks[key] ?? []).find((c) => names.has(c)) ?? null;
-}
-
 /** The mark shown for a column of this workspace (`" "` when unknown, as iss does). */
 export function markOfColumn(ws: WorkspaceView, column: string): string {
   return ws.columns.find((c) => c.name === column)?.mark ?? " ";

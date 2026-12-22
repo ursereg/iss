@@ -27,8 +27,21 @@ if (fs.existsSync(rootFile)) {
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "iss-e2e-"));
 fs.writeFileSync(rootFile, dir);
 
+// Starting iss takes over a second and the fixture needs some 45 commands: one Python runs them all
+// (`flush`) when the one iss runs in is known, or Playwright's wait for the server would run out.
+const venvPython = path.join(path.dirname(ISS[0]), "python");
+const python = path.isAbsolute(ISS[0]) && fs.existsSync(venvPython) ? venvPython : null;
+const RUN_ALL = "import json, sys\nfrom iss.cli import main\nfor a in json.load(sys.stdin):\n    if main(a): sys.exit(f'iss {a} failed')";
+let queued = [];
 function iss(...args) {
-  execFileSync(ISS[0], [...ISS.slice(1), ...args], { cwd: dir, stdio: ["ignore", "ignore", "inherit"] });
+  queued.push(args);
+}
+/** Runs the queued commands, in order. */
+function flush() {
+  const run = (cmd, args, input) => execFileSync(cmd, args, { cwd: dir, input, stdio: ["pipe", "ignore", "inherit"] });
+  if (python) run(python, ["-c", RUN_ALL], JSON.stringify(queued));
+  else for (const args of queued) run(ISS[0], [...ISS.slice(1), ...args], "");
+  queued = [];
 }
 const write = (rel, text) => {
   fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
@@ -36,6 +49,7 @@ const write = (rel, text) => {
 };
 
 iss("init", dir);
+flush();
 write("iss.yaml", "remotes:\n  me:\n    local: true\n  side:\n    local: true\n");
 write("work/example/project.yaml", "repos:\n  api: me:api\n  web: side:web\n");
 write("home/workspace.yaml", fs.readFileSync(path.join(dir, "work/workspace.yaml"), "utf8"));
@@ -87,6 +101,8 @@ iss("new", "home/misc/mgmt", "Book dentist #backlog");
 iss("new", "home/misc/mgmt", "Sort tax papers #doing est:2h");
 iss("new", "home/misc/mgmt", "Fix bike brakes #on_hold");
 
+flush();
+
 // The TODO: the spec's two headings first, then more headings with plain tasks.
 // Issue lines must match the issues' current fields, or `iss board` reads a list edit.
 const todo = path.join(dir, "TODO.md");
@@ -116,6 +132,7 @@ fs.writeFileSync(
 `,
 );
 iss("board");
+flush();
 
 const child = spawn(ISS[0], [...ISS.slice(1), "serve", "--port", PORT], { cwd: dir, stdio: "inherit" });
 for (const sig of ["SIGINT", "SIGTERM"]) {

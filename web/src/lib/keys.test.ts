@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { type Command, type HintView, type KeyInput, hints, isTextTarget, resolveKey } from "./keys";
+import { overlayGroups } from "./actions";
 
 function k(key: string, mods: Partial<Omit<KeyInput, "key">> = {}): KeyInput {
   return { key, ctrl: false, alt: false, shift: false, meta: false, inText: false, composing: false, ...mods };
@@ -108,7 +109,7 @@ describe("resolveKey", () => {
 
 describe("hints", () => {
   test("hints exist for each view", () => {
-    const views: HintView[] = ["todo", "board", "list", "issue", "none"];
+    const views: HintView[] = ["todo", "board", "list", "issue", "config", "none"];
     for (const v of views) {
       const h = hints(v);
       expect(h.length).toBeGreaterThan(0);
@@ -117,31 +118,16 @@ describe("hints", () => {
         expect(label).not.toBe("");
       }
     }
-    expect(hints("todo")).toContainEqual(["Alt+↑↓", "reorder"]);
+    expect(hints("todo").map(([k]) => k)).toContain("c");
     expect(hints("board")).toContainEqual(["t/T", "to TODO"]);
   });
 
-  test("todo hints name c, and groups are Ctrl+1..3 (design 2.8)", () => {
-    expect(hints("todo").map(([k]) => k)).toContain("c");
-    for (const v of ["todo", "board", "list", "issue", "none"] as HintView[]) {
-      expect(hints(v)).toContainEqual(["Ctrl+1..3", "group"]);
-      expect(hints(v).some(([k]) => k.startsWith("Alt+1"))).toBe(false);
-    }
-  });
-
-  test("hints list n and Ctrl+Z for every view", () => {
-    for (const v of ["todo", "board", "list", "issue", "none"] as HintView[]) {
-      const h = hints(v);
-      expect(h).toContainEqual(["n", "new"]);
-      expect(h).toContainEqual(["Ctrl+Z", "undo"]);
-      expect(h).toContainEqual(["F", "search"]);
-      expect(h).toContainEqual(["P L S C B", "dock tab"]);
-      expect(h.filter(([key]) => key === "n").length).toBe(1);
-    }
-    for (const v of ["todo", "list"] as HintView[]) {
-      expect(hints(v)).toContainEqual(["X", "all"]);
-      expect(hints(v)).toContainEqual(["Esc", "clear"]);
-    }
+  test("what the status line leaves out is in the overlay", () => {
+    const keysIn = (v: HintView) => overlayGroups(v).flatMap((g) => g.items.map((i) => i.keys));
+    expect(keysIn("todo")).toContain("Alt+↑↓");
+    for (const v of ["todo", "board", "list", "issue", "config"] as const)
+      for (const k of ["Ctrl+1..3", "n", "Ctrl+Z", "?"]) expect(keysIn(v), `${v} ${k}`).toContain(k);
+    for (const v of ["todo", "board", "list"] as const) for (const k of ["X", "Esc"]) expect(keysIn(v)).toContain(k);
   });
 
   test("returned hints are copies", () => {

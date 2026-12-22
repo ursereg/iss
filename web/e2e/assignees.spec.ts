@@ -3,7 +3,7 @@
 // The issues come from e2e/lab.ts (a GitLab remote added for this file and taken away after).
 import type { Locator, Page } from "@playwright/test";
 import { LAB1, LAB2, LAB3, LAB4, addLab, removeLab } from "./lab";
-import { boardRow, expect, openView, openWorkBoard, start, tab, test, todoView, viewOf } from "./helpers";
+import { boardRow, expect, openView, openWorkBoard, start, tab, test, todoView, viewOf, filterBox } from "./helpers";
 
 test.describe.configure({ mode: "serial" });
 
@@ -77,7 +77,7 @@ test("@me on the TODO row", async ({ page }) => {
 test("filter @me narrows the board; -@me and @none too", async ({ page }) => {
   await start(page);
   const view = await openWorkBoard(page);
-  const filter = page.locator("#filter");
+  const filter = filterBox(page);
   await expect(filter).toHaveAttribute("title", /@me, @username, @none/);
   const all = await view.locator(".issue-row").count();
   expect(all).toBeGreaterThan(3);

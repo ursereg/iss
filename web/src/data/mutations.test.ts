@@ -211,6 +211,22 @@ describe("mutations", () => {
     expect(notices()).toHaveLength(1);
   });
 
+  test("a sync that finished before its start was answered stays finished", async () => {
+    const qc = new QueryClient();
+    const idle = { running: false, params: null, started: null, progress: null, last: null };
+    const running = { ...idle, running: true, started: "now" };
+    qc.setQueryData(qk.state, { sync: idle });
+    const done = { ...idle, last: { ok: true } };
+    vi.stubGlobal("fetch", vi.fn(async () => {
+      // The event stream is ahead of the answer.
+      qc.setQueryData(qk.state, { sync: done });
+      return new Response(JSON.stringify(running), { status: 200, headers: { "Content-Type": "application/json" } });
+    }));
+    const req = { push: true, dry_run: true, all_closed: false, remotes: null, workspaces: null, new_labels: null };
+    expect((await startSync(qc, req as unknown as Parameters<typeof startSync>[1])).ok).toBe(true);
+    expect(qc.getQueryData<{ sync: unknown }>(qk.state)!.sync).toEqual(done);
+  });
+
   test("startSync sends the whole request", async () => {
     const fetchMock = respond(202, { running: true });
     vi.stubGlobal("fetch", fetchMock);

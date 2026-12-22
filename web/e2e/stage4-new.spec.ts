@@ -35,7 +35,7 @@ test("n on the home board creates in mgmt by default", async ({ page }) => {
   expect(text).toMatch(/^estimate: 1h$/m);
   expect(text).toMatch(/^column: todo$/m);
   expect(text).toContain("Kitchen sink leaks");
-  await expect(page.locator(".status .notice", { hasText: /^created mgmt#\d+$/ })).toBeVisible();
+  await expect(page.locator(".topbar .notice", { hasText: /^created mgmt#\d+$/ })).toBeVisible();
   await expect(board.locator('.board-col[data-column="todo"]', { hasText: "Call plumber" })).toBeVisible();
 });
 
@@ -65,7 +65,7 @@ test("create and open opens the editor tab", async ({ page }) => {
   await d.getByRole("button", { name: "Create and open" }).click();
   await expect(d).toBeHidden();
 
-  const notice = page.locator(".status .notice", { hasText: /^created web#\d+$/ });
+  const notice = page.locator(".topbar .notice", { hasText: /^created web#\d+$/ });
   await expect(notice).toBeVisible();
   const ref = ((await notice.textContent()) ?? "").replace("created ", "");
   await expect(tab(page, ref)).toHaveAttribute("aria-selected", "true");

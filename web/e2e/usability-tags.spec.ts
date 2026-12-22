@@ -92,7 +92,9 @@ test("pills are readable in both themes", async ({ page }) => {
   await openWorkList(page);
   for (const theme of ["dark", "light"]) {
     if (theme === "light") {
-      await page.getByRole("button", { name: "light", exact: true }).click();
+      await page.getByRole("button", { name: "Settings" }).click();
+      await page.getByRole("menuitemradio", { name: "light" }).click();
+      await page.keyboard.press("Escape");
       await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
     }
     const pills = await pillRatios(page);

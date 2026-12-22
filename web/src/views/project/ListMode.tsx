@@ -26,7 +26,7 @@ import type { MenuContext, MenuTarget, RowFacts } from "../../lib/rowMenu";
 import { all, range, toggle } from "../../lib/selection";
 import { canMove } from "../../lib/moveTarget";
 import { headings } from "../../lib/todo";
-import { remoteColorVar } from "../../lib/views";
+import { dashedColumn, markChoice, remoteColorVar } from "../../lib/views";
 import { registerCommands, runCommandIn } from "../../state/commands";
 import { layoutStore } from "../../state/layoutStore";
 import {
@@ -608,7 +608,7 @@ function ListRow(props: {
     () => props.config.workspaces.find((w) => w.name === props.s.workspace)?.columns ?? [],
   );
   // A column's `label` is its GitLab label; the list shows the column's name.
-  const marks = createMemo(() => columns().map((c) => ({ mark: c.mark, label: c.name })));
+  const marks = createMemo(() => columns().map((c, _, all) => markChoice(all, c)));
   const names = () => usernamesOf(props.config);
   const apply = (f: QuickField, v: string | number) => void applyIssueField(qc, props.s, f, v, props.config);
   const opened = (f: Editing["field"]) => props.edit === f;
@@ -737,12 +737,19 @@ function ListRow(props: {
         <TagsCell tags={props.s.tags} repo={props.s.repo} open={opened("tags")} onClose={end} onCommit={(v) => apply("tags", v)} />
       </span>
       <span class="list-clip list-column">
-        <MarkCell mark={props.s.mark} marks={marks()} onPick={(m) => apply("mark", m)} />
+        <MarkCell
+          mark={props.s.mark}
+          marks={marks()}
+          column={props.s.column}
+          dashed={dashedColumn(columns(), props.s.column)}
+          onPick={(m) => apply("column", m.label)}
+        />
         <span class="dim">{props.s.column}</span>
         <ColumnPicker
           columns={columns()}
           current={props.s.column}
           open={opened("column")}
+          beside
           onPick={props.onColumn}
           onClose={end}
         />

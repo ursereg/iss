@@ -311,10 +311,10 @@ export function BulkBar(props: {
               title={`${tip("Estimate like 3h", "estimate")}, Enter applies, empty clears`}
               onKeyDown={(e) => onField(e, (v) => ({ kind: "estimate", value: v }))}
             />
-            <button class="ctl" title={tip("Close", "close")} onClick={() => void run({ kind: "close" })}>
+            <button class="ctl" title={tip("Close issues, cross out tasks", "close")} onClick={() => void run({ kind: "close" })}>
               Close
             </button>
-            <button class="ctl" title={tip("Reopen", "close")} onClick={() => void run({ kind: "reopen" })}>
+            <button class="ctl" title={tip("Reopen issues, restore tasks", "close")} onClick={() => void run({ kind: "reopen" })}>
               Reopen
             </button>
             <Show when={isList()}>
@@ -332,12 +332,12 @@ export function BulkBar(props: {
             </Show>
             <button
               class="ctl"
-              title={tip("Remove from the TODO", isList() ? "removeFromTodo" : "remove")}
+              title={tip("Remove from TODO (issues stay)", isList() ? "removeFromTodo" : "remove")}
               onClick={() => void run({ kind: "removeFromTodo" })}
             >
               Remove from TODO
             </button>
-            <button class="ctl" title={tip("Delete", isList() ? "remove" : "delete")} onClick={askDelete}>
+            <button class="ctl" title={tip("Delete files…", isList() ? "remove" : "delete")} onClick={askDelete}>
               Delete…
             </button>
             <span class="bulk-fill" />
